@@ -47,10 +47,13 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
   const sidebarActiveView = ref<SidebarView>('connections')
   const bottomActiveView = ref<SidebarView | null>(null)
   const rightActiveView = ref<SidebarView | null>('ai')
-  // True once init() has hydrated bottomActiveView from device-local state;
-  // the persistence watcher below stays quiet until then so hydration itself
-  // is not written back as a user change.
-  let bottomActiveHydrated = false
+  // True once init() has hydrated bottomActiveView from device-local state.
+  // Reactive so the dock strips can defer their "active view valid?" fallback
+  // until hydration has run (otherwise startup would replace the saved tab
+  // with the first tab before settings finish loading). The persistence
+  // watcher below stays quiet until then so hydration itself is not written
+  // back as a user change.
+  const bottomActiveHydrated = ref(false)
   // View id currently being dragged between the strips (null otherwise).
   // Lets a hidden dock reveal itself as a drop target while dragging.
   const draggingPanel = ref<string | null>(null)
@@ -290,12 +293,12 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
         panelLocation(v) === 'bottom')
       bottomActiveView.value = (fallback as SidebarView) ?? null
     }
-    bottomActiveHydrated = true
+    bottomActiveHydrated.value = true
   }
 
   // Persist the bottom dock's selected tab (device-local, never synced).
   watch(bottomActiveView, (view) => {
-    if (!bottomActiveHydrated) return
+    if (!bottomActiveHydrated.value) return
     void localState.update({ bottomActiveView: view || '' })
   })
 
@@ -303,6 +306,7 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
     sidebarActiveView,
     bottomActiveView,
     rightActiveView,
+    bottomActiveHydrated,
     draggingPanel,
     bottomPanelBodyReady,
     rightPanelBodyReady,

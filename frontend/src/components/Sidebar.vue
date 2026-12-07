@@ -362,9 +362,15 @@ function onTabClick(key: string) {
 // (moved elsewhere / hidden / none docked yet), fall back to the first tab
 // so the panel never shows an empty body. The left dock keeps
 // 'connections' as its last resort.
+//
+// Wait for both the hydrated dock state and the loaded settings before
+// judging validity: at startup the tabs are still the default set and the
+// saved bottom tab (e.g. 'files', moved there by the user) can look invalid,
+// which would replace it with the first default tab.
 watch(
-  () => [tabKeys.value, activeView.value] as const,
-  ([keys, active]) => {
+  () => [tabKeys.value, activeView.value, uiLayout.bottomActiveHydrated, settingsStore.loaded] as const,
+  ([keys, active, layoutReady, settingsLoaded]) => {
+    if (!layoutReady || !settingsLoaded) return
     if (keys.length > 0 && !(active && keys.includes(active))) {
       setDockActive((props.dock === 'sidebar' ? keys.includes('connections') ? 'connections' : keys[0] : keys[0]) as SidebarView)
     }
