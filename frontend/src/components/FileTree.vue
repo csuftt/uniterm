@@ -93,10 +93,8 @@ const showHidden = computed(() => props.mode === 'local'
   : !!localStateStore.state.sftpShowHiddenRemote)
 
 // The tree rows follow the same row-density preference as the file list.
-const rowDensity = computed(() => {
-  const value = localStateStore.state.fileRowDensity
-  return value === 'standard' || value === 'relaxed' ? value : 'compact'
-})
+const rowDensity = computed(() =>
+  localStateStore.state.fileRowDensity === 'standard' ? 'standard' : 'compact')
 
 const children = ref<Record<string, TreeNode[]>>({})
 const expanded = ref<Record<string, boolean>>({})
@@ -316,15 +314,12 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   cursor: default;
 }
-/* Row density follows the file list's setting (compact / standard / relaxed). */
+/* Row density follows the file list's setting (compact / standard). */
 .file-tree.density-compact .ft-row {
   height: 1.25rem;
 }
 .file-tree.density-standard .ft-row {
   height: 1.875rem;
-}
-.file-tree.density-relaxed .ft-row {
-  height: 2.375rem;
 }
 .ft-row:hover {
   background: var(--bg-hover);

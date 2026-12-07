@@ -405,4 +405,26 @@ watch(() => props.visible, (v) => {
   align-items: center;
   gap: 0.375rem;
 }
+/* Checkable rows (column visibility, row density, ...): a fixed leading slot
+   keeps every label aligned whether or not the row is checked; .checked
+   renders the check glyph. Defined for both the root menu and submenu
+   flyouts because the latter live in their own teleported container. */
+.conn-context-menu .menu-item.checkable,
+.menu-submenu .menu-item.checkable {
+  display: flex;
+  align-items: center;
+}
+.conn-context-menu .menu-item.checkable::before,
+.menu-submenu .menu-item.checkable::before {
+  content: '';
+  width: 1rem;
+  flex-shrink: 0;
+  display: inline-flex;
+}
+.conn-context-menu .menu-item.checkable.checked::before,
+.menu-submenu .menu-item.checkable.checked::before {
+  content: '✓';
+  color: var(--accent);
+  font-weight: 500;
+}
 </style>

@@ -41,6 +41,7 @@
         </span>
         <span v-if="idx < visibleParts.length - 1" class="separator" @click.stop>&gt;</span>
       </template>
+      <slot name="trailing" />
       <button
         v-if="bookmarkMode"
         class="bookmark-btn"

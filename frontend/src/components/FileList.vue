@@ -43,7 +43,7 @@
         v-if="flatToolbar"
         class="filter-icon-btn"
         @click.stop="densityMenuRef?.toggle($event.currentTarget as HTMLElement)"
-        :title="t('sftp.rowDensity')"
+        :title="t('common.rowDensity')"
       >
         <el-icon><Rows3 :size="'0.875rem'" /></el-icon>
       </button>
@@ -80,7 +80,16 @@
       @navigate="(p: string) => emit('navigate', p)"
       @save-bookmark="(p: string) => emit('saveBookmark', p)"
       @remove-bookmark="(p: string) => emit('removeBookmark', p)"
-    />
+    >
+      <!-- Entry count + selection stats live on the breadcrumb row, left of
+           the bookmark button, instead of taking a full footer row. -->
+      <template #trailing>
+        <span class="list-summary">
+          <span>{{ itemCountText }}</span>
+          <span v-if="selectionStats.count > 0 && selectionStats.size > 0">{{ formatSize(selectionStats.size) }}</span>
+        </span>
+      </template>
+    </PathBreadcrumb>
     <div v-if="clipboardCount" class="clipboard-bar">
       <span class="clipboard-info">{{ clipboardMode === 'cut' ? t('common.cut') : t('common.copy') }} ({{ clipboardCount }})</span>
       <el-button type="primary" @click="emit('paste')">{{ t('common.paste') }}</el-button>
@@ -166,12 +175,6 @@
       :style="{ left: bandRect.x + 'px', top: bandRect.y + 'px', width: bandRect.w + 'px', height: bandRect.h + 'px' }"
     />
       </div>
-    </div>
-    <!-- Always-visible footer: entry count, plus the selection stats when a
-         selection exists (kept below the table so it can never cover rows). -->
-    <div class="selection-bar">
-      <span class="selection-info">{{ itemCountText }}</span>
-      <span v-if="selectionStats.count > 0 && selectionStats.size > 0">{{ formatSize(selectionStats.size) }}</span>
     </div>
 
     <Menu ref="ctxMenuRef" v-model:visible="ctxMenuVisible">
@@ -297,7 +300,7 @@
         <MenuItem v-if="supportsSymlink" @click="doSymlink">{{ t('sftp.newLink') }}</MenuItem>
       </MenuSubmenu>
       <MenuDivider />
-      <MenuSubmenu :label="t('sftp.rowDensity')">
+      <MenuSubmenu :label="t('common.rowDensity')">
         <MenuItem
           v-for="density in ROW_DENSITIES"
           :key="density"
@@ -442,19 +445,16 @@ const localStateStore = useLocalStateStore()
 // Row density is a user preference shared by the sidebar and the SFTP tab:
 // compact (default) fits more entries per screen, standard matches the old
 // look, relaxed adds breathing room.
-const ROW_DENSITIES = ['compact', 'standard', 'relaxed'] as const
+const ROW_DENSITIES = ['compact', 'standard'] as const
 type RowDensity = typeof ROW_DENSITIES[number]
-const rowDensity = computed<RowDensity>(() => {
-  const value = localStateStore.state.fileRowDensity
-  return (ROW_DENSITIES as readonly string[]).includes(value) ? value as RowDensity : 'compact'
-})
+const rowDensity = computed<RowDensity>(() =>
+  localStateStore.state.fileRowDensity === 'standard' ? 'standard' : 'compact')
 function setRowDensity(density: RowDensity): void {
   void localStateStore.update({ fileRowDensity: density })
 }
 const rowDensityLabel: Record<RowDensity, string> = {
-  compact: 'sftp.densityCompact',
-  standard: 'sftp.densityStandard',
-  relaxed: 'sftp.densityRelaxed',
+  compact: 'common.densityCompact',
+  standard: 'common.densityStandard',
 }
 
 // Directory-tree pane width (percent of the row wrapper). 21% keeps the
@@ -1408,17 +1408,18 @@ function applyBandSelection(baseRect: DOMRect) {
   flex: 1;
   color: var(--text-secondary);
 }
-.selection-bar {
-  display: flex;
+/* Entry count + selection stats, inline at the breadcrumb's right edge
+   (left of the bookmark button) instead of a dedicated bottom row. */
+.list-summary {
+  margin-left: auto;
+  display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.375rem 0.375rem;
-  border-top: 1px solid var(--border-subtle);
-  font-size: 0.75rem;
+  padding-left: 0.5rem;
   color: var(--text-secondary);
-}
-.selection-info {
-  flex: 1;
+  font-family: var(--font-ui);
+  font-size: 0.6875rem;
+  flex-shrink: 0;
 }
 .band-rect {
   position: absolute;
@@ -1529,13 +1530,6 @@ function applyBandSelection(baseRect: DOMRect) {
 .sftp-file-list.density-compact .el-table .cell {
   line-height: 18px;
 }
-.sftp-file-list.density-relaxed .el-table .el-table__cell {
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-.sftp-file-list.density-relaxed .el-table .cell {
-  line-height: 26px;
-}
 .loading-overlay {
   position: absolute;
   inset: 0;
@@ -1617,27 +1611,6 @@ function applyBandSelection(baseRect: DOMRect) {
 }
 .el-table tr.cut-item-row {
   opacity: 0.4;
-}
-
-/* Column-visibility menu rows: a leading check slot shows the current state
-   (icon spans the width so labels stay left-aligned with or without check). */
-.conn-context-menu .menu-item.checkable,
-.menu-submenu .menu-item.checkable {
-  display: flex;
-  align-items: center;
-}
-.conn-context-menu .menu-item.checkable::before,
-.menu-submenu .menu-item.checkable::before {
-  content: '';
-  width: 1rem;
-  flex-shrink: 0;
-  display: inline-flex;
-}
-.conn-context-menu .menu-item.checkable.checked::before,
-.menu-submenu .menu-item.checkable.checked::before {
-  content: '✓';
-  color: var(--accent);
-  font-weight: 500;
 }
 
 /* Make table fill pane and keep scrollbar at bottom */

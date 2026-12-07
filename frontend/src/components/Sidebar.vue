@@ -80,6 +80,18 @@
                 @click="settingsStore.settings.connectionsDisplayMode = 'compact'; settingsStore.save()"
               >{{ t('sidebar.displayModeCompact') }}</MenuItem>
             </MenuSubmenu>
+            <MenuSubmenu :label="t('common.rowDensity')">
+              <MenuItem
+                iconic
+                :icon="connectionsRowDensity === 'compact' ? Check : undefined"
+                @click="setConnectionsRowDensity('compact')"
+              >{{ t('common.densityCompact') }}</MenuItem>
+              <MenuItem
+                iconic
+                :icon="connectionsRowDensity === 'standard' ? Check : undefined"
+                @click="setConnectionsRowDensity('standard')"
+              >{{ t('common.densityStandard') }}</MenuItem>
+            </MenuSubmenu>
             <!-- Host rows show the hover star/⋯ buttons unless the menu style
                  is 'rightclick' (same rule as the connection list). -->
             <MenuItem
@@ -247,6 +259,14 @@ const { t, locale } = useI18n()
 const uiLayout = useUiLayoutStore()
 const settingsStore = useSettingsStore()
 const localState = useLocalStateStore()
+
+// Connection-row spacing (independent of connectionsDisplayMode, which only
+// shows/hides the subtitle). Exposed in the panel's "Display style" menu.
+const connectionsRowDensity = computed<'compact' | 'standard'>(() =>
+  localState.state.connectionsRowDensity === 'standard' ? 'standard' : 'compact')
+function setConnectionsRowDensity(density: 'compact' | 'standard'): void {
+  void localState.update({ connectionsRowDensity: density })
+}
 const companionStore = useCompanionStore()
 const panelStore = usePanelStore()
 

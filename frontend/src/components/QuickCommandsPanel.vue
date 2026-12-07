@@ -11,6 +11,14 @@
         class="qc-search-input"
         @keydown="onListKeydown"
       />
+      <button
+        class="qc-icon-btn"
+        :class="{ active: groupStyle === 'tabs' }"
+        :title="groupStyle === 'tabs' ? t('quickCommands.accordionView') : t('quickCommands.tabView')"
+        @click="toggleGroupStyle"
+      >
+        <LayoutPanelTop :size="'0.9375rem'" />
+      </button>
       <button class="qc-icon-btn" :title="t('quickCommands.addCommand')" @click.stop="addMenuRef?.toggle($event.currentTarget)">
         <Plus :size="'0.9375rem'" />
       </button>
@@ -20,10 +28,33 @@
       </Menu>
     </div>
 
+    <!-- Top tab bar (FinalShell-style): one group at a time. Drag a command
+         onto a tab to move it to that group. -->
+    <div v-if="groupStyle === 'tabs'" class="qc-tabs" role="tablist">
+      <button
+        v-for="tab in tabs"
+        :key="tab.id"
+        class="qc-tab"
+        :class="{ active: activeGroupId === tab.id, 'drag-over': dragOverGroupId === tab.id }"
+        role="tab"
+        :aria-selected="activeGroupId === tab.id"
+        @click="activeGroupId = tab.id"
+        @contextmenu.prevent="onTabContextMenu($event, tab)"
+        @dragover.prevent="onGroupDragOver($event, tab.id)"
+        @dragleave="onGroupDragLeave(tab.id)"
+        @drop.prevent="onGroupDrop(tab.id, $event)"
+      >
+        <el-icon v-if="tab.id !== '__ungrouped__'"><Folder :size="'0.8125rem'" /></el-icon>
+        <span class="qc-tab-name">{{ tab.name }}</span>
+        <span v-if="searchQuery.trim() && groupMatchCount(tab.id) > 0" class="qc-tab-count">{{ groupMatchCount(tab.id) }}</span>
+      </button>
+    </div>
+
     <!-- Command list -->
     <div class="qc-list" :class="{ 'qc-buttons': isButtonMode }" ref="listRef" tabindex="0" @keydown="onListKeydown">
       <template v-for="group in store.groups" :key="group.id">
         <div
+          v-if="groupStyle === 'accordion'"
           class="qc-group-header"
           :class="{ 'drag-over': dragOverGroupId === group.id }"
           @click="toggleGroup(group.id)"
@@ -40,7 +71,7 @@
 
         </div>
 
-        <template v-if="expandedGroups.has(group.id)">
+        <template v-if="groupStyle === 'tabs' ? activeGroupId === group.id : expandedGroups.has(group.id)">
           <div
             v-for="cmd in store.getCommandsByGroup(group.id).filter(matchesSearch)"
             :key="cmd.id"
@@ -57,8 +88,8 @@
           >
             <template v-if="!isButtonMode">
             <div class="qc-item-content">
-              <div v-if="cmd.name" class="qc-item-name">{{ cmd.name }}</div>
-              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }">{{ cmd.command }}</div>
+              <div v-if="cmd.name" class="qc-item-name"><HighlightText :text="cmd.name" :query="searchQuery" /></div>
+              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="cmd.command" :query="searchQuery" /></div>
             </div>
             <div v-if="selectedId === cmd.id || hoveredId === cmd.id" class="qc-item-actions">
               <button class="btn btn-ghost btn-icon qc-action-btn run" @click.stop="runCommand(cmd)" :title="t('quickCommands.run')">
@@ -72,13 +103,13 @@
               </button>
             </div>
             </template>
-            <span v-else class="qc-chip-label">{{ cmd.name || cmd.command }}</span>
+            <HighlightText v-else class="qc-chip-label" :text="cmd.name || cmd.command" :query="searchQuery" />
           </div>
         </template>
       </template>
 
       <!-- Flat ungrouped commands (only when no real groups exist) -->
-      <template v-if="store.groups.length === 0">
+      <template v-if="store.groups.length === 0 && (groupStyle === 'accordion' || activeGroupId === '__ungrouped__')">
         <div
           v-for="cmd in store.getCommandsByGroup(undefined).filter(matchesSearch)"
           :key="cmd.id"
@@ -95,8 +126,8 @@
         >
           <template v-if="!isButtonMode">
           <div class="qc-item-content">
-            <div v-if="cmd.name" class="qc-item-name">{{ cmd.name }}</div>
-            <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }">{{ cmd.command }}</div>
+            <div v-if="cmd.name" class="qc-item-name"><HighlightText :text="cmd.name" :query="searchQuery" /></div>
+            <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="cmd.command" :query="searchQuery" /></div>
           </div>
           <div v-if="selectedId === cmd.id || hoveredId === cmd.id" class="qc-item-actions">
             <button class="btn btn-ghost btn-icon qc-action-btn run" @click.stop="runCommand(cmd)" :title="t('quickCommands.run')">
@@ -110,13 +141,14 @@
             </button>
           </div>
           </template>
-          <span v-else class="qc-chip-label">{{ cmd.name || cmd.command }}</span>
+          <HighlightText v-else class="qc-chip-label" :text="cmd.name || cmd.command" :query="searchQuery" />
         </div>
       </template>
 
       <!-- Virtual (No Group) group - only when real groups exist -->
       <template v-if="store.groups.length > 0 && store.getCommandsByGroup(undefined).filter(matchesSearch).length > 0">
         <div
+          v-if="groupStyle === 'accordion'"
           class="qc-group-header"
           :class="{ 'drag-over': dragOverGroupId === '__ungrouped__' }"
           @click="toggleGroup('__ungrouped__')"
@@ -130,7 +162,7 @@
           </span>
           <span class="qc-group-name">{{ t('quickCommands.noGroup') }}</span>
         </div>
-        <template v-if="expandedGroups.has('__ungrouped__')">
+        <template v-if="groupStyle === 'tabs' ? activeGroupId === '__ungrouped__' : expandedGroups.has('__ungrouped__')">
           <div
             v-for="cmd in store.getCommandsByGroup(undefined).filter(matchesSearch)"
             :key="cmd.id"
@@ -147,8 +179,8 @@
           >
             <template v-if="!isButtonMode">
             <div class="qc-item-content">
-              <div v-if="cmd.name" class="qc-item-name">{{ cmd.name }}</div>
-              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }">{{ cmd.command }}</div>
+              <div v-if="cmd.name" class="qc-item-name"><HighlightText :text="cmd.name" :query="searchQuery" /></div>
+              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="cmd.command" :query="searchQuery" /></div>
             </div>
             <div v-if="selectedId === cmd.id || hoveredId === cmd.id" class="qc-item-actions">
               <button class="btn btn-ghost btn-icon qc-action-btn run" @click.stop="runCommand(cmd)" :title="t('quickCommands.run')">
@@ -162,14 +194,14 @@
               </button>
             </div>
             </template>
-            <span v-else class="qc-chip-label">{{ cmd.name || cmd.command }}</span>
+            <HighlightText v-else class="qc-chip-label" :text="cmd.name || cmd.command" :query="searchQuery" />
           </div>
         </template>
       </template>
 
       <!-- Empty state -->
-      <div v-if="store.commands.length === 0" class="qc-empty">
-        {{ t('quickCommands.empty') }}
+      <div v-if="emptyVisible" class="qc-empty">
+        {{ searchQuery.trim() ? t('quickCommands.noMatch') : t('quickCommands.empty') }}
       </div>
     </div>
 
@@ -237,7 +269,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import {
   Plus, Play, Clipboard, Copy,
-  ChevronDown, ChevronRight
+  ChevronDown, ChevronRight, Folder, LayoutPanelTop
 } from '@lucide/vue'
 import {
   useQuickCommandStore, type QuickCommand, type QuickCommandGroup,
@@ -252,6 +284,7 @@ import { msg } from '../services/message'
 import { focusActivePanelTerminal } from '../composables/useFocusTerminal'
 import { writeClipboard } from '../composables/useClipboardWrite'
 import QuickCommandEditDialog from './QuickCommandEditDialog.vue'
+import HighlightText from './HighlightText.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'
@@ -274,6 +307,66 @@ const hoveredId = ref<string | null>(null)
 const searchQuery = ref('')
 const searchInputRef = ref<any>(null)
 const expandedGroups = ref<Set<string>>(new Set())
+
+// Group layout: accordion (default) or one-group-per-tab (FinalShell-style).
+const groupStyle = computed<'accordion' | 'tabs'>(() =>
+  localState.state.quickCommandsGroupStyle === 'tabs' ? 'tabs' : 'accordion')
+const activeGroupId = ref<string>('__ungrouped__')
+
+interface QCTab { id: string; name: string }
+const tabs = computed<QCTab[]>(() => {
+  const list = store.groups.map(g => ({ id: g.id, name: g.name }))
+  // Keep the virtual ungrouped tab while it has commands (or when the store
+  // is empty, so the panel still has a landing tab).
+  if (list.length === 0 || store.getCommandsByGroup(undefined).length > 0) {
+    list.push({ id: '__ungrouped__', name: t('quickCommands.noGroup') })
+  }
+  return list
+})
+const activeTabCommands = computed(() => activeGroupId.value === '__ungrouped__'
+  ? store.getCommandsByGroup(undefined)
+  : store.getCommandsByGroup(activeGroupId.value))
+const activeTabMatchCount = computed(() => activeTabCommands.value.filter(matchesSearch).length)
+const totalMatchCount = computed(() => store.commands.filter(matchesSearch).length)
+const emptyVisible = computed(() => groupStyle.value === 'tabs'
+  ? activeTabMatchCount.value === 0
+  : store.commands.length === 0 || (searchQuery.value.trim() !== '' && totalMatchCount.value === 0))
+
+function groupMatchCount(id: string): number {
+  const cmds = id === '__ungrouped__' ? store.getCommandsByGroup(undefined) : store.getCommandsByGroup(id)
+  return cmds.filter(matchesSearch).length
+}
+
+// Tab mode shows one group at a time; switching keeps the active tab valid
+// when groups are added/removed.
+watch(tabs, (list) => {
+  if (!list.some(tab => tab.id === activeGroupId.value)) {
+    activeGroupId.value = list[0]?.id || '__ungrouped__'
+  }
+})
+watch(activeGroupId, () => {
+  const ids = getAllVisibleIds()
+  focusedId.value = ids[0] || null
+  selectedId.value = ids[0] || null
+})
+
+function toggleGroupStyle(): void {
+  const next = groupStyle.value === 'tabs' ? 'accordion' : 'tabs'
+  if (next === 'tabs') {
+    // Land on the group that owns the current selection.
+    const selected = store.commands.find(c => c.id === (selectedId.value || focusedId.value))
+    activeGroupId.value = selected
+      ? (selected.groupId || '__ungrouped__')
+      : (tabs.value[0]?.id || '__ungrouped__')
+  }
+  void localState.update({ quickCommandsGroupStyle: next })
+}
+
+function onTabContextMenu(e: MouseEvent, tab: QCTab): void {
+  if (tab.id === '__ungrouped__') return
+  const group = store.groups.find(g => g.id === tab.id)
+  if (group) onGroupContextMenu(e, group)
+}
 
 function focusSearch() {
   const input = searchInputRef.value?.$el?.querySelector('input')
@@ -328,6 +421,7 @@ onMounted(async () => {
     allExpandableIds(),
     localState.state.collapsedQuickCommandGroupIds ?? []
   )
+  activeGroupId.value = tabs.value[0]?.id || '__ungrouped__'
 })
 
 
@@ -339,13 +433,18 @@ function toggleGroup(id: string) {
 
 function matchesSearch(cmd: QuickCommand): boolean {
   if (!searchQuery.value.trim()) return true
-  const q = searchQuery.value.toLowerCase()
+  const q = searchQuery.value.trim().toLowerCase()
   if (cmd.name && cmd.name.toLowerCase().includes(q)) return true
   if (cmd.command.toLowerCase().includes(q)) return true
   return false
 }
 
 function getAllVisibleIds(): string[] {
+  // Tab mode: only the active group is on screen, so search and keyboard
+  // navigation stay scoped to it.
+  if (groupStyle.value === 'tabs') {
+    return activeTabCommands.value.filter(matchesSearch).map(c => c.id)
+  }
   const ids: string[] = []
   for (const g of store.groups) {
     if (expandedGroups.value.has(g.id)) {
@@ -507,7 +606,11 @@ const addMenuRef = ref<InstanceType<typeof Menu> | null>(null)
 const addMenuVisible = ref(false)
 function onAddCommand() {
   addMenuVisible.value = false
-  addCommand()
+  // Tab mode: the toolbar "+" adds to the active tab, so the new command is
+  // visible where the user expects it.
+  addCommand(groupStyle.value === 'tabs' && activeGroupId.value !== '__ungrouped__'
+    ? activeGroupId.value
+    : undefined)
 }
 function onAddGroup() {
   addMenuVisible.value = false
@@ -528,6 +631,7 @@ function doSaveGroupName() {
   else {
     const g = store.addGroup(name)
     expandedGroups.value.add(g.id)
+    activeGroupId.value = g.id
   }
   groupNameDialogVisible.value = false
 }
@@ -575,9 +679,10 @@ async function onGroupDrop(groupId: string, e: DragEvent) {
   }
 }
 
-// Search: expand all groups and auto-select first match
+// Search: in accordion mode expand all groups so matches are visible; in tab
+// mode the filter applies to the active tab (other tabs show match counts).
 watch(searchQuery, (q) => {
-  if (q.trim()) {
+  if (q.trim() && groupStyle.value === 'accordion') {
     store.groups.forEach(g => expandedGroups.value.add(g.id))
     expandedGroups.value.add('__ungrouped__')
   }
@@ -629,6 +734,71 @@ watch(searchQuery, (q) => {
 .qc-icon-btn:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
+}
+
+.qc-icon-btn.active {
+  color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+/* Top tab bar: one group per tab, horizontally scrollable when the panel is
+   narrow. The active tab's underline matches the accent used elsewhere. */
+.qc-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.125rem;
+  padding: 0 0.375rem;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.qc-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.375rem 0.5rem 0.3125rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.qc-tab:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.qc-tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.qc-tab.drag-over {
+  color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+/* Match count badge shown on every tab while a search is active, so a
+   per-tab search still makes results in other groups discoverable. */
+.qc-tab-count {
+  min-width: 1rem;
+  padding: 0 0.25rem;
+  border-radius: 62.4375rem;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 0.625rem;
+  line-height: 1rem;
+  text-align: center;
+}
+
+.qc-tab.active .qc-tab-count {
+  background: var(--accent-subtle);
+  color: var(--accent);
 }
 
 .qc-list {

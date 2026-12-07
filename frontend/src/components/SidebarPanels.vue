@@ -46,7 +46,7 @@
         </Menu>
       </div>
 
-    <div class="connection-list" :class="{ compact: settingsStore.settings.connectionsDisplayMode === 'compact' }" tabindex="0" @keydown="onListKeydown" @contextmenu.prevent="onEmptyAreaContextMenu">
+    <div class="connection-list" :class="[{ compact: settingsStore.settings.connectionsDisplayMode === 'compact' }, 'density-' + connectionsRowDensity]" tabindex="0" @keydown="onListKeydown" @contextmenu.prevent="onEmptyAreaContextMenu">
       <!-- Virtual favorites group — persisted in favorites.json, rendered above all groups -->
       <template v-if="favoriteConns.length > 0">
         <div class="group-header" @click="favoritesExpanded = !favoritesExpanded" @contextmenu.prevent>
@@ -498,6 +498,13 @@ const emit = defineEmits(['connect', 'connectToWorkspace', 'createWorkspace', 'c
 const connectionStore = useConnectionStore()
 const favoriteStore = useFavoriteStore()
 const settingsStore = useSettingsStore()
+const localStateStore = useLocalStateStore()
+
+// Connection-row spacing, independent of connectionsDisplayMode (which only
+// shows/hides the subtitle). The switcher lives in the dock's "Display style"
+// menu (Sidebar.vue); this only drives the list's density class.
+const connectionsRowDensity = computed(() =>
+  localStateStore.state.connectionsRowDensity === 'standard' ? 'standard' : 'compact')
 // SSH tunnels bind their forward ports on the worker host, which a browser
 // user cannot reach — the whole tunnels UI is desktop-only.
 const webServerMode = ref(false)
@@ -1777,6 +1784,16 @@ defineExpose({
      and shrink it when the "显示浮动按钮" toggle hides them — pin compact
      rows to the with-buttons height so both states keep equal heights. */
   min-height: 2rem;
+}
+
+/* Row-spacing selector: independent of the display mode above (which only
+   shows/hides the subtitle). Group headers keep their standard spacing; only
+   connection rows tighten, including the inter-row gap. */
+.connection-list.density-compact :deep(.connection-item) {
+  padding-top: 0.0625rem;
+  padding-bottom: 0.0625rem;
+  margin-bottom: 0;
+  min-height: 0;
 }
 
 /* ── Group header ── */

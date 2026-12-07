@@ -24,6 +24,10 @@ interface LocalState {
   notesCategoriesCollapsed: boolean
   collapsedGroupIds: string[]
   collapsedQuickCommandGroupIds: string[]
+  // Quick-commands group layout: 'accordion' (default) stacks collapsible
+  // group headers; 'tabs' shows one group at a time behind a top tab bar.
+  // Local-only UI preference, never synced.
+  quickCommandsGroupStyle: 'accordion' | 'tabs'
   windowX: number
   windowY: number
   windowWidth: number
@@ -49,7 +53,10 @@ interface LocalState {
   fileSidebarView: 'list' | 'tree'
   // SFTP file-list row density, shared by the sidebar and the SFTP tab.
   // Local-only UI preference, never synced.
-  fileRowDensity: 'compact' | 'standard' | 'relaxed'
+  fileRowDensity: 'compact' | 'standard'
+  // Connections sidebar row spacing, independent of the display mode
+  // (which only shows/hides the subtitle). Local-only, never synced.
+  connectionsRowDensity: 'compact' | 'standard'
   // Files sidebar directory tree width, in percent of the list width
   // (0 = default). Local-only UI preference, never synced.
   fileTreePaneWidth: number
@@ -100,6 +107,7 @@ const DEFAULT: LocalState = {
   notesCategoriesCollapsed: false,
   collapsedGroupIds: [],
   collapsedQuickCommandGroupIds: [],
+  quickCommandsGroupStyle: 'accordion',
   windowX: 0,
   windowY: 0,
   windowWidth: 0,
@@ -117,6 +125,7 @@ const DEFAULT: LocalState = {
   sftpShowHiddenRemote: false,
   fileSidebarView: 'list',
   fileRowDensity: 'compact',
+  connectionsRowDensity: 'compact',
   fileTreePaneWidth: 21,
   sftpDialogDir: '',
   mcp: { ...DEFAULT_MCP_SETTINGS },

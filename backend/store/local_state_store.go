@@ -41,6 +41,11 @@ type LocalState struct {
 	// Collapsed quick-command group ids (plus "__ungrouped__"). Local-only
 	// UI state, never synced; groups absent from the list stay expanded.
 	CollapsedQuickCommandGroupIds []string `json:"collapsedQuickCommandGroupIds"`
+	// QuickCommandsGroupStyle selects the quick-commands panel layout: "" or
+	// "accordion" (default) stacks collapsible group headers; "tabs" shows one
+	// group at a time behind a top tab bar. Local-only UI preference, never
+	// synced.
+	QuickCommandsGroupStyle string `json:"quickCommandsGroupStyle,omitempty"`
 	WindowX                       int      `json:"windowX"`
 	WindowY                       int      `json:"windowY"`
 	WindowWidth                   int      `json:"windowWidth"`
@@ -72,9 +77,14 @@ type LocalState struct {
 	// beside it. Local-only UI preference, never synced.
 	FileSidebarView string `json:"fileSidebarView,omitempty"`
 	// FileRowDensity selects the SFTP file-list row density: "" or "compact"
-	// (default), "standard", "relaxed". Shared by the sidebar and the SFTP
-	// tab; local-only UI preference, never synced.
+	// (default), "standard". Shared by the sidebar and the SFTP tab;
+	// local-only UI preference, never synced.
 	FileRowDensity string `json:"fileRowDensity,omitempty"`
+	// ConnectionsRowDensity selects the connections sidebar's row spacing:
+	// "" or "compact" (default), "standard". Independent of
+	// ConnectionsDisplayMode, which only shows/hides the subtitle. Local-only
+	// UI preference, never synced.
+	ConnectionsRowDensity string `json:"connectionsRowDensity,omitempty"`
 	// FileTreePaneWidth is the files-sidebar directory tree's share of the
 	// list width, in percent (0 = default, generally 21%). Local-only UI
 	// preference, never synced; the splitter drags it.
