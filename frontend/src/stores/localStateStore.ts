@@ -44,6 +44,15 @@ interface LocalState {
   // preference, never synced.
   sftpShowHiddenLocal: boolean
   sftpShowHiddenRemote: boolean
+  // Files sidebar layout: 'list' (default, flat list) or 'tree' (directory
+  // tree beside the list). Local-only UI preference, never synced.
+  fileSidebarView: 'list' | 'tree'
+  // SFTP file-list row density, shared by the sidebar and the SFTP tab.
+  // Local-only UI preference, never synced.
+  fileRowDensity: 'compact' | 'standard' | 'relaxed'
+  // Files sidebar directory tree width, in percent of the list width
+  // (0 = default). Local-only UI preference, never synced.
+  fileTreePaneWidth: number
   // Last directory used by the SFTP upload/download pickers (shared by both).
   // Per device — never synced.
   sftpDialogDir: string
@@ -106,6 +115,9 @@ const DEFAULT: LocalState = {
   sftpHiddenColumns: [],
   sftpShowHiddenLocal: false,
   sftpShowHiddenRemote: false,
+  fileSidebarView: 'list',
+  fileRowDensity: 'compact',
+  fileTreePaneWidth: 21,
   sftpDialogDir: '',
   mcp: { ...DEFAULT_MCP_SETTINGS },
   lastTabsSnapshot: null,

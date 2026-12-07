@@ -2,6 +2,7 @@
   <div
     ref="listRootRef"
     class="sftp-file-list"
+    :class="'density-' + rowDensity"
     tabindex="0"
     @keydown="onListKeydown"
     @click="onListClick"
@@ -38,6 +39,14 @@
       >
         <el-icon><Eye :size="'0.875rem'" /></el-icon>
       </button>
+      <button
+        v-if="flatToolbar"
+        class="filter-icon-btn"
+        @click.stop="densityMenuRef?.toggle($event.currentTarget as HTMLElement)"
+        :title="t('sftp.rowDensity')"
+      >
+        <el-icon><Rows3 :size="'0.875rem'" /></el-icon>
+      </button>
       <!-- Transfer group: upload. -->
       <span v-if="flatToolbar && mode === 'remote'" class="toolbar-divider" />
       <button v-if="mode === 'remote'" class="filter-icon-btn" @click="emit('upload')" :title="t('sftp.upload')">
@@ -55,6 +64,9 @@
       <button v-if="flatToolbar && supportsSymlink" class="filter-icon-btn" @click="doSymlink" :title="t('sftp.newLink')">
         <el-icon><Link :size="'0.875rem'" /></el-icon>
       </button>
+      <!-- Host-specific toolbar actions (e.g. the files sidebar's tree-view
+           toggle). The dual-pane tab passes nothing. -->
+      <slot name="toolbar-extra" />
       <button v-if="!flatToolbar" class="filter-icon-btn" @click.stop="moreMenuRef?.toggle($event.currentTarget as HTMLElement)" :title="t('common.more')">
         <el-icon><MoreHorizontal :size="'0.875rem'" /></el-icon>
       </button>
@@ -74,7 +86,17 @@
       <el-button type="primary" @click="emit('paste')">{{ t('common.paste') }}</el-button>
       <el-button @click="emit('clearClipboard')">{{ t('common.cancel') }}</el-button>
     </div>
-    <div class="table-wrapper" @contextmenu.prevent="onEmptyAreaContextMenu" @mousedown="onTableMouseDown">
+    <div class="list-body" :class="{ 'resizing-pane': resizingPane }">
+      <div v-if="showSide" class="side-pane" :style="{ flexBasis: sidePaneWidth + '%' }">
+        <slot name="side" />
+      </div>
+      <div
+        v-if="showSide"
+        class="side-resizer"
+        :class="{ resizing: resizingPane }"
+        @pointerdown="startSideResize"
+      />
+      <div class="table-wrapper" @contextmenu.prevent="onEmptyAreaContextMenu" @mousedown="onTableMouseDown">
       <div v-if="loading || pasteLoading" class="loading-overlay">
         <div class="loading-content">
           <div class="loading-spinner"></div>
@@ -143,6 +165,7 @@
       class="band-rect"
       :style="{ left: bandRect.x + 'px', top: bandRect.y + 'px', width: bandRect.w + 'px', height: bandRect.h + 'px' }"
     />
+      </div>
     </div>
     <!-- Always-visible footer: entry count, plus the selection stats when a
          selection exists (kept below the table so it can never cover rows). -->
@@ -274,10 +297,30 @@
         <MenuItem v-if="supportsSymlink" @click="doSymlink">{{ t('sftp.newLink') }}</MenuItem>
       </MenuSubmenu>
       <MenuDivider />
+      <MenuSubmenu :label="t('sftp.rowDensity')">
+        <MenuItem
+          v-for="density in ROW_DENSITIES"
+          :key="density"
+          :class="{ checkable: true, checked: rowDensity === density }"
+          @click="setRowDensity(density)"
+        >{{ t(rowDensityLabel[density]) }}</MenuItem>
+      </MenuSubmenu>
+      <MenuDivider />
       <MenuItem class="iconic" :class="{ active: showHidden }" @click="toggleShowHidden">
         <el-icon><Eye :size="'0.875rem'" /></el-icon>
         {{ showHidden ? t('sftp.hideHidden') : t('sftp.showHidden') }}
       </MenuItem>
+    </Menu>
+
+    <!-- Row-density menu for the flat (dual-pane) toolbar. The compact layout
+         reaches the same preference through its more-menu. -->
+    <Menu v-if="flatToolbar" ref="densityMenuRef" v-model:visible="densityMenuVisible">
+      <MenuItem
+        v-for="density in ROW_DENSITIES"
+        :key="density"
+        :class="{ checkable: true, checked: rowDensity === density }"
+        @click="setRowDensity(density)"
+      >{{ t(rowDensityLabel[density]) }}</MenuItem>
     </Menu>
 
     <!-- Column visibility menu (header right-click, Explorer-style). The name
@@ -296,7 +339,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { isWebServerMode } from '../services/webSftpBridge'
-import { Folder, File, Link, RefreshCw, Eye, Upload, FilePlus2, FolderPlus, MoreHorizontal, ChevronLeft, ChevronRight, CornerLeftUp } from '@lucide/vue'
+import { Folder, File, Link, RefreshCw, Eye, Upload, FilePlus2, FolderPlus, MoreHorizontal, ChevronLeft, ChevronRight, CornerLeftUp, Rows3 } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
 import { joinPath } from '../composables/useFilePanel'
@@ -349,6 +392,9 @@ const props = withDefaults(defineProps<{
    *  download) as icon buttons in the filter bar; 'compact' (default) keeps them
    *  in the more-menu only. */
   toolbarLayout?: 'flat' | 'compact'
+  /** Render the #side slot as a pane beside the table (files sidebar tree
+   *  view). Off by default so the dual-pane tab keeps its full width. */
+  showSide?: boolean
 }>(), {
   showSendToOther: true,
 })
@@ -393,6 +439,66 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const localStateStore = useLocalStateStore()
 
+// Row density is a user preference shared by the sidebar and the SFTP tab:
+// compact (default) fits more entries per screen, standard matches the old
+// look, relaxed adds breathing room.
+const ROW_DENSITIES = ['compact', 'standard', 'relaxed'] as const
+type RowDensity = typeof ROW_DENSITIES[number]
+const rowDensity = computed<RowDensity>(() => {
+  const value = localStateStore.state.fileRowDensity
+  return (ROW_DENSITIES as readonly string[]).includes(value) ? value as RowDensity : 'compact'
+})
+function setRowDensity(density: RowDensity): void {
+  void localStateStore.update({ fileRowDensity: density })
+}
+const rowDensityLabel: Record<RowDensity, string> = {
+  compact: 'sftp.densityCompact',
+  standard: 'sftp.densityStandard',
+  relaxed: 'sftp.densityRelaxed',
+}
+
+// Directory-tree pane width (percent of the row wrapper). 21% keeps the
+// default roughly half the old fixed 42%; the splitter drags and persists it.
+const DEFAULT_SIDE_PANE_WIDTH = 21
+const MIN_SIDE_PANE_PX = 88
+const MAX_SIDE_PANE_PERCENT = 60
+const draggingSideWidth = ref<number | null>(null)
+const resizingPane = ref(false)
+const sidePaneWidth = computed(() => {
+  const raw = draggingSideWidth.value ?? localStateStore.state.fileTreePaneWidth
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_SIDE_PANE_WIDTH
+  return Math.min(MAX_SIDE_PANE_PERCENT, Math.max(8, raw))
+})
+
+function startSideResize(event: PointerEvent): void {
+  const body = (event.currentTarget as HTMLElement).parentElement
+  if (!body) return
+  event.preventDefault()
+  resizingPane.value = true
+  const rect = body.getBoundingClientRect()
+  const onMove = (ev: PointerEvent) => {
+    // Keep the pane usable in px terms; percentage storage lets the split
+    // stay proportional when the sidebar is resized.
+    const px = Math.max(MIN_SIDE_PANE_PX, Math.min(rect.width * 0.6, ev.clientX - rect.left))
+    draggingSideWidth.value = (px / rect.width) * 100
+  }
+  const finish = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', finish)
+    window.removeEventListener('pointercancel', finish)
+    window.removeEventListener('blur', finish)
+    resizingPane.value = false
+    const width = Math.round(sidePaneWidth.value)
+    void localStateStore.update({ fileTreePaneWidth: width }).finally(() => {
+      draggingSideWidth.value = null
+    })
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', finish)
+  window.addEventListener('pointercancel', finish)
+  window.addEventListener('blur', finish)
+}
+
 const filterText = ref('')
 // Clearing the name filter when the directory changes (issue #1572): a filter
 // left over from the previous folder empties the new listing. Refreshing the
@@ -427,6 +533,8 @@ const ctxMenuVisible = ref(false)
 const menuType = ref<'file' | 'dir' | 'batch' | 'empty'>('file')
 const moreMenuRef = ref<InstanceType<typeof Menu> | null>(null)
 const moreMenuVisible = ref(false)
+const densityMenuRef = ref<InstanceType<typeof Menu> | null>(null)
+const densityMenuVisible = ref(false)
 const tableRef = ref<any>(null)
 
 const sendToKey = computed(() => props.mode === 'local' ? 'sftp.sendToRemote' : 'sftp.sendToLocal')
@@ -1359,12 +1467,74 @@ function applyBandSelection(baseRect: DOMRect) {
 
 <style>
 /* Custom loading overlay */
+/* Row wrapper: the optional #side pane (files sidebar tree view) sits left of
+   the table, under the shared filter bar and breadcrumb. Without the slot the
+   wrapper is a single full-width column and behaves exactly as before. */
+.list-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.side-pane {
+  /* flex-basis is set inline (percentage), so the splitter can drag it. */
+  flex: 0 0 auto;
+  min-width: 5.5rem;
+  max-width: 60%;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+/* Invisible 5px drag strip with a 1px divider line: the narrow hit area
+   matches the other panel splitters but stays easy to grab. */
+.side-resizer {
+  flex: 0 0 5px;
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+.side-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--border-subtle);
+  transition: background 0.12s ease, width 0.12s ease;
+}
+.side-resizer:hover::before,
+.side-resizer.resizing::before {
+  left: 1px;
+  width: 2px;
+  background: var(--accent);
+}
+.list-body.resizing-pane {
+  cursor: col-resize;
+  user-select: none;
+}
 .table-wrapper {
   flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+/* Row density (files sidebar and SFTP tab). Element Plus size="small" uses
+   4px cell padding + 23px line-height; these override both. */
+.sftp-file-list.density-compact .el-table .el-table__cell {
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+.sftp-file-list.density-compact .el-table .cell {
+  line-height: 18px;
+}
+.sftp-file-list.density-relaxed .el-table .el-table__cell {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.sftp-file-list.density-relaxed .el-table .cell {
+  line-height: 26px;
 }
 .loading-overlay {
   position: absolute;
@@ -1451,17 +1621,20 @@ function applyBandSelection(baseRect: DOMRect) {
 
 /* Column-visibility menu rows: a leading check slot shows the current state
    (icon spans the width so labels stay left-aligned with or without check). */
-.conn-context-menu .menu-item.checkable {
+.conn-context-menu .menu-item.checkable,
+.menu-submenu .menu-item.checkable {
   display: flex;
   align-items: center;
 }
-.conn-context-menu .menu-item.checkable::before {
+.conn-context-menu .menu-item.checkable::before,
+.menu-submenu .menu-item.checkable::before {
   content: '';
   width: 1rem;
   flex-shrink: 0;
   display: inline-flex;
 }
-.conn-context-menu .menu-item.checkable.checked::before {
+.conn-context-menu .menu-item.checkable.checked::before,
+.menu-submenu .menu-item.checkable.checked::before {
   content: '✓';
   color: var(--accent);
   font-weight: 500;

@@ -67,6 +67,18 @@ type LocalState struct {
 	// local-only UI preference, never synced.
 	SftpShowHiddenLocal  bool `json:"sftpShowHiddenLocal"`
 	SftpShowHiddenRemote bool `json:"sftpShowHiddenRemote"`
+	// FileSidebarView selects the files sidebar layout: "" or "list"
+	// (default) shows the flat list; "tree" shows a lazy directory tree
+	// beside it. Local-only UI preference, never synced.
+	FileSidebarView string `json:"fileSidebarView,omitempty"`
+	// FileRowDensity selects the SFTP file-list row density: "" or "compact"
+	// (default), "standard", "relaxed". Shared by the sidebar and the SFTP
+	// tab; local-only UI preference, never synced.
+	FileRowDensity string `json:"fileRowDensity,omitempty"`
+	// FileTreePaneWidth is the files-sidebar directory tree's share of the
+	// list width, in percent (0 = default, generally 21%). Local-only UI
+	// preference, never synced; the splitter drags it.
+	FileTreePaneWidth int `json:"fileTreePaneWidth,omitempty"`
 	// SftpDialogDir is the last directory used by the SFTP upload/download
 	// pickers (one shared path for both). Local-only, never synced. The
 	// backend skips it when it no longer exists (resolveDialogDir).

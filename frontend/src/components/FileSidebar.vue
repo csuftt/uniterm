@@ -52,6 +52,7 @@
           mode="remote"
           breadcrumb-mode="remote"
           :show-send-to-other="false"
+          :show-side="fileViewMode === 'tree'"
           :breadcrumb-path="cwd"
           :breadcrumb-saved-paths="settingsStore.sftpBookmarks.remotePaths"
           :files="files"
@@ -91,7 +92,29 @@
           @save-bookmark="onSaveBookmark"
           @remove-bookmark="onRemoveBookmark"
           @copy-path-to-terminal="onCopyPathToTerminal"
-        />
+        >
+          <template #toolbar-extra>
+            <button
+              class="filter-icon-btn"
+              :class="{ active: fileViewMode === 'tree' }"
+              :title="fileViewMode === 'tree' ? t('sftp.listView') : t('sftp.treeView')"
+              @click="toggleFileViewMode"
+            ><el-icon><ListTree :size="'0.875rem'" /></el-icon></button>
+          </template>
+          <!-- Two-level layout (FinalShell-style): lazy directory tree on the
+               left, the existing list on the right. Off by default. -->
+          <template #side>
+            <FileTree
+              v-if="sessionId"
+              :session-id="sessionId"
+              :cwd="cwd"
+              mode="remote"
+              :refresh-token="treeRefreshTick"
+              @navigate="onNavigate"
+              @contextmenu="onTreeContextMenu"
+            />
+          </template>
+        </FileList>
       </div>
 
       <!-- Transfer history / progress panel (pinned at the sidebar bottom).
@@ -169,11 +192,34 @@
       mode="remote"
       @saved="onRefresh"
     />
+
+    <!-- Directory-tree context menu: every action targets the right-clicked
+         node (its path), not the list's current directory. -->
+    <Menu ref="treeMenuRef" v-model:visible="treeMenuVisible">
+      <MenuItem @click="treeOpen">{{ t('sftp.openMenu') }}</MenuItem>
+      <MenuDivider />
+      <MenuSubmenu :label="t('sftp.newMenu')">
+        <MenuItem @click="treeNewFile">{{ t('sftp.newFile') }}</MenuItem>
+        <MenuItem @click="treeNewDir">{{ t('sftp.newDirectory') }}</MenuItem>
+        <MenuItem @click="treeNewLink">{{ t('sftp.newLink') }}</MenuItem>
+      </MenuSubmenu>
+      <MenuDivider />
+      <MenuItem @click="treeCopy(false)">{{ t('common.copy') }}</MenuItem>
+      <MenuItem @click="treeCopy(true)">{{ t('common.cut') }}</MenuItem>
+      <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && treePaste()">{{ t('common.paste') }}</MenuItem>
+      <MenuDivider />
+      <MenuItem @click="treeCopyPath">{{ t('sftp.copyPath') }}</MenuItem>
+      <MenuItem @click="treeRename">{{ t('sftp.rename') }}</MenuItem>
+      <MenuItem @click="treeDelete">{{ t('common.delete') }}</MenuItem>
+      <MenuItem @click="treeChmod">{{ t('sftp.changePermission') }}</MenuItem>
+      <MenuDivider />
+      <MenuItem shortcut="F5" @click="treeRefreshNode">{{ t('common.refresh') }}</MenuItem>
+    </Menu>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ExternalLink, FolderLock, FolderSync, LoaderCircle, Terminal, TriangleAlert } from '@lucide/vue'
+import { ExternalLink, FolderLock, FolderSync, ListTree, LoaderCircle, Terminal, TriangleAlert } from '@lucide/vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
@@ -181,6 +227,7 @@ import { msg } from '../services/message'
 import { backendErrorText } from '../utils/backendError'
 import { fileTransferProto, fileTransferDisabled } from '../utils/fileTransferUtils'
 import { useCompanionStore } from '../stores/companionStore'
+import { useLocalStateStore } from '../stores/localStateStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import {
@@ -189,16 +236,22 @@ import {
 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import {
   useFilePanel, useConflictDialog, useFileDialogs, useFileListing, useChmodDialog,
-  useEditorBridge, useDragOver, useNativeFileDrop, remoteFileOps, resolveRemoteTarget, joinPath,
+  useEditorBridge, useDragOver, useNativeFileDrop, remoteFileOps, resolveRemoteTarget, joinPath, autoRename,
 } from '../composables/useFilePanel'
 import { bindExtEditUploadedToast } from '../composables/useFilePanel'
+import { writeClipboard } from '../composables/useClipboardWrite'
 import FileList from './FileList.vue'
 import type { FileItem } from './FileList.vue'
+import FileTree from './FileTree.vue'
 import TransferPanel from './TransferPanel.vue'
 import FileChmodDialog from './FileChmodDialog.vue'
 import FileEditorDialog from './FileEditorDialog.vue'
 import FileGenericDialog from './FileGenericDialog.vue'
 import FileConflictDialog from './FileConflictDialog.vue'
+import Menu from './Menu.vue'
+import MenuItem from './MenuItem.vue'
+import MenuDivider from './MenuDivider.vue'
+import MenuSubmenu from './MenuSubmenu.vue'
 import { Events } from '@wailsio/runtime'
 import { watchNewTransferTasks } from '../composables/useTransferTasks'
 import { registerTransferRoute } from '../services/transferTaskCenter'
@@ -207,8 +260,237 @@ import { queuedSessionWrite } from '../services/sessionWriter'
 const { t } = useI18n()
 bindExtEditUploadedToast()
 const companionStore = useCompanionStore()
+const localStateStore = useLocalStateStore()
 const panelStore = usePanelStore()
 const settingsStore = useSettingsStore()
+
+// Files layout: 'list' is the flat list (default); 'tree' adds a lazy
+// directory tree pane beside it. Persisted per device in local_state.json.
+const fileViewMode = computed<'list' | 'tree'>(() =>
+  localStateStore.state.fileSidebarView === 'tree' ? 'tree' : 'list')
+function toggleFileViewMode(): void {
+  void localStateStore.update({
+    fileSidebarView: fileViewMode.value === 'tree' ? 'list' : 'tree',
+  })
+}
+// Bumped after every successful listing refresh so the tree picks up new or
+// removed directories without being remounted.
+const treeRefreshTick = ref(0)
+
+// Directory-tree context menu: the right-clicked node plus the pointer
+// position the teleported menu opens at.
+interface TreeMenuTarget {
+  name: string
+  path: string
+  mode: string
+  owner: string
+  group: string
+  isLink: boolean
+  x: number
+  y: number
+}
+const treeMenuRef = ref<InstanceType<typeof Menu> | null>(null)
+const treeMenuVisible = ref(false)
+const treeMenuNode = ref<TreeMenuTarget | null>(null)
+function onTreeContextMenu(payload: TreeMenuTarget): void {
+  treeMenuNode.value = payload
+  treeMenuRef.value?.openAt(payload.x, payload.y)
+}
+/** Parent directory of an absolute remote/drive path. */
+function parentDirOf(path: string): string {
+  const p = path.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (/^[A-Za-z]:$/.test(p)) return '/'
+  const idx = p.lastIndexOf('/')
+  return idx <= 0 ? '/' : p.slice(0, idx)
+}
+async function listNamesIn(dir: string): Promise<string[]> {
+  const sid = sessionId.value
+  if (!sid) return []
+  try {
+    const res: any = await SftpListRemote(sid, dir)
+    return (res?.files ?? []).map((f: any) => f.name)
+  } catch {
+    return []
+  }
+}
+function treeRefreshNode(): void {
+  treeMenuVisible.value = false
+  treeRefreshTick.value++
+}
+/** Compare two listing directories, ignoring trailing separators. */
+function sameListingDir(a: string, b: string): boolean {
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+  return norm(a) === norm(b)
+}
+/** After creating an entry through the tree menu: reload expanded tree nodes,
+ *  and refresh the right-hand list when the entry landed in its directory. */
+function refreshAfterTreeCreate(dir: string): void {
+  treeRefreshTick.value++
+  if (sameListingDir(dir, cwd.value)) scheduleRefresh()
+}
+function treeOpen(): void {
+  const node = treeMenuNode.value
+  treeMenuVisible.value = false
+  if (node) onNavigate(node.path)
+}
+async function treeNewFile(): Promise<void> {
+  const node = treeMenuNode.value
+  const sid = sessionId.value
+  treeMenuVisible.value = false
+  if (!node || !sid) return
+  const r = await fileDialogs.openGeneric({ title: t('sftp.newFile'), inputValue: 'newfile.txt' })
+  if (!r.ok || !r.value) return
+  const name = r.value.trim()
+  if (!name) { msg.warning(t('sftp.dialog.newFileEmpty')); return }
+  if (name.includes('/') || name.includes('\\')) { msg.warning(t('sftp.dialog.newFileInvalid')); return }
+  try {
+    const finalName = autoRename(name, await listNamesIn(node.path))
+    await remoteFileOps.putContent(sid, joinPath(node.path, finalName), '')
+    refreshAfterTreeCreate(node.path)
+  } catch (e: any) {
+    msg.error(e?.toString?.() || 'Failed to create file')
+  }
+}
+async function treeNewDir(): Promise<void> {
+  const node = treeMenuNode.value
+  const sid = sessionId.value
+  treeMenuVisible.value = false
+  if (!node || !sid) return
+  const r = await fileDialogs.openGeneric({ title: t('sftp.dialog.mkdirTitle'), placeholder: t('sftp.dialog.mkdirPrompt') })
+  if (!r.ok || !r.value) return
+  try {
+    await remoteFileOps.makeDir(sid, joinPath(node.path, r.value))
+    refreshAfterTreeCreate(node.path)
+  } catch (e: any) {
+    msg.error(e?.toString?.() || 'Failed to create directory')
+  }
+}
+async function treeNewLink(): Promise<void> {
+  const node = treeMenuNode.value
+  const sid = sessionId.value
+  treeMenuVisible.value = false
+  if (!node || !sid) return
+  const r = await fileDialogs.openGeneric({
+    title: t('sftp.dialog.symlinkTitle'),
+    placeholder: t('sftp.dialog.symlinkName'),
+    input2Placeholder: t('sftp.dialog.symlinkTarget'),
+  })
+  if (!r.ok || !r.value) return
+  const name = r.value.trim()
+  const target = (r.value2 || '').trim()
+  if (!name) { msg.warning(t('sftp.dialog.newFileEmpty')); return }
+  if (name.includes('/') || name.includes('\\')) { msg.warning(t('sftp.dialog.newFileInvalid')); return }
+  if (!target) { msg.warning(t('sftp.dialog.symlinkTargetEmpty')); return }
+  try {
+    await remoteFileOps.symlink?.(sid, target, joinPath(node.path, name))
+    refreshAfterTreeCreate(node.path)
+  } catch (e: any) {
+    msg.error(e?.toString?.() || 'Failed to create link')
+  }
+}
+async function treeRename(): Promise<void> {
+  const node = treeMenuNode.value
+  const sid = sessionId.value
+  treeMenuVisible.value = false
+  if (!node || !sid) return
+  const r = await fileDialogs.openGeneric({
+    title: t('sftp.dialog.renameTitle'),
+    inputValue: node.name,
+    placeholder: t('sftp.dialog.renamePrompt', { name: node.name }),
+  })
+  if (!r.ok || !r.value || r.value === node.name) return
+  try {
+    await remoteFileOps.rename(sid, node.path, joinPath(parentDirOf(node.path), r.value))
+    treeRefreshTick.value++
+    scheduleRefresh()
+  } catch (e: any) {
+    msg.error(e?.toString?.() || 'Failed to rename')
+  }
+}
+async function treeDelete(): Promise<void> {
+  const node = treeMenuNode.value
+  const sid = sessionId.value
+  treeMenuVisible.value = false
+  if (!node || !sid) return
+  const r = await fileDialogs.openGeneric({
+    type: 'message',
+    title: t('common.delete'),
+    message: t('sftp.dialog.deleteConfirmDir', { count: 1 }),
+  })
+  if (!r.ok) return
+  try {
+    await remoteFileOps.remove(sid, node.path, true)
+    treeRefreshTick.value++
+    scheduleRefresh()
+  } catch (e: any) {
+    msg.error(e?.toString?.() || 'Failed to delete')
+  }
+}
+function treeCopy(cut: boolean): void {
+  const node = treeMenuNode.value
+  treeMenuVisible.value = false
+  if (!node) return
+  clipboard.value = { items: [node.name], sourceDir: parentDirOf(node.path), mode: cut ? 'cut' : 'copy' }
+  msg.success(t(cut ? 'common.cut' : 'common.copy'))
+}
+async function treePaste(): Promise<void> {
+  const node = treeMenuNode.value
+  const sid = sessionId.value
+  const clip = clipboard.value
+  treeMenuVisible.value = false
+  if (!node || !sid || !clip) return
+  const existing = await listNamesIn(node.path)
+  const clashes = clip.items.filter(name => existing.includes(name))
+  let action: 'overwrite' | 'rename' | 'cancel' = 'overwrite'
+  if (clashes.length) action = await conflicts.showConflictDialog(clashes)
+  if (action === 'cancel') return
+  const names = [...existing]
+  for (const name of clip.items) {
+    const source = joinPath(clip.sourceDir, name)
+    const target = joinPath(node.path, name)
+    if (source === target && clip.mode === 'cut') continue
+    let resolved = name
+    if (source === target || (action === 'rename' && names.includes(name))) {
+      resolved = autoRename(name, names)
+    }
+    names.push(resolved)
+    try {
+      if (clip.mode === 'copy') {
+        await remoteFileOps.copy(sid, source, joinPath(node.path, resolved))
+      } else {
+        await remoteFileOps.move(sid, source, joinPath(node.path, resolved))
+      }
+    } catch (e: any) {
+      msg.error(e?.toString?.() || 'Failed to paste')
+    }
+  }
+  if (clip.mode === 'cut') clipboard.value = null
+  treeRefreshTick.value++
+  scheduleRefresh()
+}
+async function treeCopyPath(): Promise<void> {
+  const node = treeMenuNode.value
+  treeMenuVisible.value = false
+  if (!node) return
+  await writeClipboard(node.path)
+  msg.success(t('sftp.copyPath'))
+}
+function treeChmod(): void {
+  const node = treeMenuNode.value
+  treeMenuVisible.value = false
+  if (!node) return
+  onChmod({
+    name: node.name,
+    size: 0,
+    modTime: '',
+    mode: node.mode,
+    isDir: true,
+    isHidden: false,
+    owner: node.owner,
+    group: node.group,
+    __path: node.path,
+  } as FileItem)
+}
 
 const connecting = ref(false)
 const connectError = ref('')
@@ -330,7 +612,10 @@ const listing = useFileListing({
   changeDir: SftpChangeRemoteDir,
   resolveTarget: resolveRemoteTarget,
   listTimeoutMs: LIST_TIMEOUT_MS,
-  onListSuccess: () => { connectError.value = '' },
+  onListSuccess: () => {
+    connectError.value = ''
+    treeRefreshTick.value++
+  },
   onListError: (err) => {
     if (/not connected/i.test(err)) {
       // The companion session is gone (e.g. the owning SSH session was
@@ -532,7 +817,11 @@ function onCopyPathToTerminal(text: string) {
 const chmod = useChmodDialog({
   target: (item) => {
     const sid = sessionId.value
-    return sid ? { sid, path: joinPath(cwd.value, item.name) } : null
+    if (!sid) return null
+    // Tree-context-menu entries carry an explicit target path; list entries
+    // resolve against the current directory.
+    const explicit = (item as FileItem & { __path?: string }).__path
+    return { sid, path: explicit || joinPath(cwd.value, item.name) }
   },
   refresh: scheduleRefresh,
 })
