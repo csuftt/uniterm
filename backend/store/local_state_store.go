@@ -11,9 +11,12 @@ type LocalState struct {
 	AI               *AILocalState `json:"ai,omitempty"`
 	SidebarVisible   bool          `json:"sidebarVisible"`
 	AISidebarVisible bool          `json:"aiSidebarVisible"`
-	// Bottom panel (docked panel under the tab area) visibility. Local-only
-	// UI state, never synced.
-	BottomPanelVisible bool `json:"bottomPanelVisible"`
+	// Bottom panel (docked panel under the tab area) visibility, height and
+	// active tab. Local-only UI state, never synced. Height is px; 0 means an
+	// older config and keeps the frontend default.
+	BottomPanelVisible bool   `json:"bottomPanelVisible"`
+	BottomPanelHeight  int    `json:"bottomPanelHeight"`
+	BottomActiveView   string `json:"bottomActiveView,omitempty"`
 	// PanelTabLabels controls the dock-strip tabs' text labels: "" or
 	// "active" (default) shows the active tab's panel name, "all" labels
 	// every tab, "none" is icon-only. Local-only UI preference, never synced.

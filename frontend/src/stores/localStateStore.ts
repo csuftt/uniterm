@@ -68,11 +68,12 @@ interface LocalState {
   // Open-tabs snapshot for "reopen last session's tabs". Opaque shape
   // (types/tabSnapshot.ts); local-only, never synced.
   lastTabsSnapshot: SavedTabsSnapshot | null
-  // Bottom panel (docked panel under the tab area) visibility/height.
-  // Local-only UI state, never synced. Height is px; 0 means an older
-  // config and keeps the frontend default.
+  // Bottom panel (docked panel under the tab area) visibility/height and the
+  // active tab in that dock. Local-only UI state, never synced. Height is px;
+  // 0 means an older config and keeps the frontend default.
   bottomPanelVisible: boolean
   bottomPanelHeight: number
+  bottomActiveView: string
   // Dock-strip tab labels mode: "active" (default, only the active tab
   // shows its panel name), "all" (every tab labeled) or "none" (icon-only).
   // Local-only UI preference, never synced.
@@ -132,6 +133,7 @@ const DEFAULT: LocalState = {
   lastTabsSnapshot: null,
   bottomPanelVisible: true,
   bottomPanelHeight: 220,
+  bottomActiveView: '',
   panelTabLabels: 'active',
   panelToggleLayout: 'right',
   commandSendDraft: '',

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useLocalStateStore } from './localStateStore'
 import { useSettingsStore } from './settingsStore'
 import { PANEL_LOCATION_DEFAULTS, SIDEBAR_TAB_ORDER } from '../types/settings'
@@ -47,6 +47,10 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
   const sidebarActiveView = ref<SidebarView>('connections')
   const bottomActiveView = ref<SidebarView | null>(null)
   const rightActiveView = ref<SidebarView | null>('ai')
+  // True once init() has hydrated bottomActiveView from device-local state;
+  // the persistence watcher below stays quiet until then so hydration itself
+  // is not written back as a user change.
+  let bottomActiveHydrated = false
   // View id currently being dragged between the strips (null otherwise).
   // Lets a hidden dock reveal itself as a drop target while dragging.
   const draggingPanel = ref<string | null>(null)
@@ -275,7 +279,25 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
     // Hydrate the device-local bottom-panel fields (settings load on their
     // own through settingsStore).
     await localState.init()
+    const saved = localState.state.bottomActiveView as SidebarView | ''
+    if (saved && SIDEBAR_TAB_ORDER.some(tab => tab.key === saved)) {
+      bottomActiveView.value = saved
+    } else {
+      // First run with no saved tab (or a removed view): pick the first
+      // visible bottom tab so the panel is not blank.
+      const fallback = orderedViews.value.find(v =>
+        (settingsStore.settings.sidebarTabs?.[v] ?? true) &&
+        panelLocation(v) === 'bottom')
+      bottomActiveView.value = (fallback as SidebarView) ?? null
+    }
+    bottomActiveHydrated = true
   }
+
+  // Persist the bottom dock's selected tab (device-local, never synced).
+  watch(bottomActiveView, (view) => {
+    if (!bottomActiveHydrated) return
+    void localState.update({ bottomActiveView: view || '' })
+  })
 
   return {
     sidebarActiveView,
