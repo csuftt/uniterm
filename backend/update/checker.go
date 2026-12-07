@@ -19,6 +19,16 @@ import (
 	"github.com/ys-ll/uniterm/backend/log"
 )
 
+// Personal fork: self-updates come from this repository's GitHub releases
+// only (no Gitee mirror). Upstream builds resolve ys-ll/uniterm instead.
+const (
+	updateRepoOwner      = "csuftt"
+	updateRepoName       = "uniterm"
+	updateAPIURL         = "https://api.github.com/repos/" + updateRepoOwner + "/" + updateRepoName + "/releases/latest"
+	updateDownloadPrefix = "/" + updateRepoOwner + "/" + updateRepoName + "/releases/download/"
+	updateReleasePage    = "https://github.com/" + updateRepoOwner + "/" + updateRepoName + "/releases/latest"
+)
+
 // release mirrors the GitHub/Gitee release payload subset. Both APIs expose
 // the same shape: tag_name, body and an assets list of
 // {name, browser_download_url}.
@@ -201,19 +211,16 @@ func saveCache(source string, entry *cacheEntry) {
 	_ = os.WriteFile(path, data, 0600)
 }
 
-// sourceAPIURL returns the latest-release API endpoint for a source.
-// UNITERM_UPDATE_API_BASE overrides the API base for both sources — used by
-// the local end-to-end autotest (autotest_update.go) and by self-hosted
-// mirror setups; production builds leave it unset. The base must serve a
-// GitHub-style GET <base>/releases/latest payload.
+// sourceAPIURL returns the latest-release API endpoint. This personal fork
+// always uses its own GitHub releases; UNITERM_UPDATE_API_BASE still overrides
+// the base for the local end-to-end autotest and self-hosted mirrors, which
+// must serve a GitHub-style GET <base>/releases/latest payload.
 func sourceAPIURL(source string) string {
 	if base := os.Getenv("UNITERM_UPDATE_API_BASE"); base != "" {
 		return strings.TrimRight(base, "/") + "/releases/latest"
 	}
-	if source == "gitee" {
-		return "https://gitee.com/api/v5/repos/ys-l/uniterm/releases/latest"
-	}
-	return "https://api.github.com/repos/ys-ll/uniterm/releases/latest"
+	_ = source
+	return updateAPIURL
 }
 
 // updateAPIBase returns the configured self-hosted/test API base scheme and
@@ -245,8 +252,7 @@ func configuredHostAllowsScheme(scheme, host string) bool {
 }
 
 const (
-	githubDownloadPrefix = "/ys-ll/uniterm/releases/download/"
-	giteeDownloadPrefix  = "/ys-l/uniterm/releases/download/"
+	githubDownloadPrefix = updateDownloadPrefix
 )
 
 // allowedDownloadURL validates a candidate's first network hop: HTTPS (or the
@@ -280,15 +286,8 @@ func validateUpdateURL(raw string, firstHop bool) error {
 		return fmt.Errorf("update URL %q is not HTTPS", raw)
 	}
 	if firstHop {
-		switch host {
-		case "github.com":
-			if strings.HasPrefix(u.Path, githubDownloadPrefix) {
-				return nil
-			}
-		case "gitee.com":
-			if strings.HasPrefix(u.Path, giteeDownloadPrefix) {
-				return nil
-			}
+		if host == "github.com" && strings.HasPrefix(u.Path, githubDownloadPrefix) {
+			return nil
 		}
 		return fmt.Errorf("update URL %q is not an official release download", raw)
 	}
@@ -299,12 +298,11 @@ func validateUpdateURL(raw string, firstHop bool) error {
 	return fmt.Errorf("update redirect to %q is not an official host", raw)
 }
 
-// sourceReleaseURL returns the human-facing release page for a source.
+// sourceReleaseURL returns the human-facing release page. This fork always
+// links its own GitHub releases.
 func sourceReleaseURL(source string) string {
-	if source == "gitee" {
-		return "https://gitee.com/ys-l/uniterm/releases/latest"
-	}
-	return "https://github.com/ys-ll/uniterm/releases/latest"
+	_ = source
+	return updateReleasePage
 }
 
 // fetchRelease fetches the latest release from a source, honouring the
@@ -520,28 +518,18 @@ func candidatesFor(osName, arch string, ch Channel, primary string, rels map[str
 	return out
 }
 
-// Check compares the current version against the latest release from the given
-// source. When an update is available it also collects downloadable assets for
-// the current platform from BOTH sources (primary first, fallback mirror
-// second) so the downloader can fail over automatically.
+// Check compares the current version against the latest release from this
+// fork's GitHub repository. Assets are collected for the current platform and
+// update channel; there is no mirror source in personal fork builds.
 func Check(currentVersion, source string) (*UpdateInfo, error) {
-	if source == "" {
-		source = "github"
-	}
+	// Personal fork builds update from GitHub only.
+	source = "github"
 
-	log.Writef("[update] Check called, current=%s, source=%s", currentVersion, source)
+	log.Writef("[update] Check called, current=%s", currentVersion)
 
 	primary, err := fetchRelease(source)
 	if err != nil {
-		// The preferred source is unreachable — fail the whole check over to
-		// the mirror instead of erroring out.
-		if rel2, err2 := fetchRelease(otherSource(source)); err2 == nil {
-			log.Writef("[update] %s failed (%v); using %s", source, err, otherSource(source))
-			source = otherSource(source)
-			primary = rel2
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	result := UpdateInfo{
@@ -556,35 +544,8 @@ func Check(currentVersion, source string) (*UpdateInfo, error) {
 		return &result, nil
 	}
 
-	// Collect assets from both sources: primary first, then the mirror. The
-	// mirror fetch is capped at 3s so a blocked source (e.g. GitHub behind
-	// the GFW when Gitee is primary) never stalls the check response; the
-	// goroutine still finishes in the background and warms the disk cache.
-	other := otherSource(source)
 	rels := map[string]*release{source: primary}
-	mirrorCh := make(chan *release, 1)
-	go func() {
-		rel2, err := fetchRelease(other)
-		if err == nil {
-			mirrorCh <- rel2
-		} else {
-			mirrorCh <- nil
-		}
-	}()
-	select {
-	case rel2 := <-mirrorCh:
-		if rel2 != nil {
-			rels[other] = rel2
-		}
-	case <-time.After(3 * time.Second):
-		log.Writef("[update] %s release fetch still in flight; continuing without it", other)
-	}
-
-	// Checksums: prefer the primary source's checksums.txt; fall back to the
-	// mirror when it is absent or failed. An update with no usable checksums
-	// still yields candidates, but the downloader rejects them as fail-closed.
-	sums := checksumsFor(primary, rels[otherSource(source)])
-
+	sums := checksumsFor(primary, nil)
 	result.Assets = candidatesFor(runtime.GOOS, runtime.GOARCH, DetectChannel(), source, rels, sums)
 	log.Writef("[update] %d candidate asset(s) for channel %s", len(result.Assets), DetectChannel())
 

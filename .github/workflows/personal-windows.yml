@@ -1,0 +1,86 @@
+name: Personal Windows Build
+
+# Personal-fork release pipeline: Windows amd64 portable build only.
+# The in-app updater in this fork reads this repository's latest GitHub
+# release (see backend/update/checker.go) and expects the asset name
+# `uniterm-windows-amd64-portable-v<version>.zip` plus `checksums.txt`.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 2.1.0.1; must be greater than the installed version)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Install wails3
+        shell: bash
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      - name: Install frontend dependencies
+        shell: bash
+        run: cd frontend && npm ci
+
+      - name: Build Windows amd64
+        shell: bash
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          VERSION="${RAW_VERSION#v}"
+          # Windows version resources need a numeric version; strip a
+          # pre-release suffix such as "-self.1" for the bundle metadata.
+          BUNDLE_VERSION="${VERSION%%-*}"
+          wails3 task common:update:build-assets VERSION="$BUNDLE_VERSION"
+          wails3 build VERSION="v$VERSION"
+
+      - name: Package portable zip
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $version = $env:VERSION -replace '^v', ''
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item bin\uniTerm.exe dist\uniTerm.exe
+          $zip = "uniterm-windows-amd64-portable-v$version.zip"
+          Compress-Archive -Path dist\uniTerm.exe -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Out-File -Encoding ascii checksums.txt
+          Get-Content checksums.txt
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ inputs.version }}
+          name: v${{ inputs.version }}
+          body: |
+            Personal Windows amd64 build of uniTerm.
+
+            - Portable: unzip and run `uniTerm.exe`.
+            - The in-app updater reads this release's `checksums.txt`.
+          files: |
+            uniterm-windows-amd64-portable-v${{ inputs.version }}.zip
+            checksums.txt
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

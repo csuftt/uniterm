@@ -2,24 +2,11 @@
 
 package update
 
-import (
-	"golang.org/x/sys/windows/registry"
-)
-
-// detectChannel distinguishes NSIS installs (registry uninstall key written by
-// build/windows/installer/project.nsi) from portable-zip runs. The NSIS
-// installer is 32-bit and writes without SetRegView, so on 64-bit Windows the
-// key lands in the WOW6432Node (32-bit) view — check both views.
+// detectChannel always reports the portable channel in this personal fork:
+// releases are shipped as a portable zip and the updater replaces the binary
+// in place. This also keeps self-update working on machines that still carry
+// the NSIS uninstall key from an upstream install (which would otherwise
+// select the installer channel and wait for an installer asset we never ship).
 func detectChannel() Channel {
-	const key = `Software\Microsoft\Windows\CurrentVersion\Uninstall\uniTerm`
-	for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
-		for _, flags := range []uint32{registry.QUERY_VALUE, registry.QUERY_VALUE | registry.WOW64_32KEY} {
-			k, err := registry.OpenKey(root, key, flags)
-			if err == nil {
-				k.Close()
-				return ChannelInstaller
-			}
-		}
-	}
 	return ChannelPortable
 }

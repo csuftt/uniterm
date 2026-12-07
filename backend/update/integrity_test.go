@@ -349,8 +349,7 @@ func TestCheckKeepsAssetsForReleaseWithChecksums(t *testing.T) {
 
 func TestAllowedDownloadURLRules(t *testing.T) {
 	ok := []string{
-		"https://github.com/ys-ll/uniterm/releases/download/v1.0.0/uniterm-linux-amd64.tar.gz",
-		"https://gitee.com/ys-l/uniterm/releases/download/v1.0.0/uniterm-linux-amd64.tar.gz",
+		"https://github.com/csuftt/uniterm/releases/download/v1.0.0/uniterm-windows-amd64-portable-v1.0.0.zip",
 	}
 	for _, u := range ok {
 		if err := allowedDownloadURL(u); err != nil {
@@ -358,12 +357,14 @@ func TestAllowedDownloadURLRules(t *testing.T) {
 		}
 	}
 	bad := []string{
-		"http://github.com/ys-ll/uniterm/releases/download/v1/x",
+		"http://github.com/csuftt/uniterm/releases/download/v1/x",
 		"https://github.com/evil/releases/download/v1/x",
-		"https://github.com/ys-ll/uniterm/releases/latest",
+		"https://github.com/csuftt/uniterm/releases/latest",
+		"https://github.com/ys-ll/uniterm/releases/download/v1/x",
+		"https://gitee.com/ys-l/uniterm/releases/download/v1/x",
 		"https://gitee.com/ys-l/other/releases/download/v1/x",
 		"https://evil.example/x",
-		"https://github.com.evil.example/ys-ll/uniterm/releases/download/v1/x",
+		"https://github.com.evil.example/csuftt/uniterm/releases/download/v1/x",
 	}
 	for _, u := range bad {
 		if err := allowedDownloadURL(u); err == nil {
