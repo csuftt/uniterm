@@ -4,11 +4,15 @@ name: Personal Windows Build
 # The in-app updater in this fork reads this repository's latest GitHub
 # release (see backend/update/checker.go) and expects the asset name
 # `uniterm-windows-amd64-portable-v<version>.zip` plus `checksums.txt`.
+# Release notes are the file .github/release-notes/v<version>.md, committed
+# before the run; the job stops up front when it is missing. Write them as a
+# version heading, the English notes, then the Chinese ones under a
+# "### 更新内容" heading: the in-app update dialog splits on that heading.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 2.1.0.1; must be greater than the installed version)'
+        description: 'Release version (e.g. 2.1.0.1; must be greater than the installed version). Notes are read from .github/release-notes/vVERSION.md in the repository.'
         required: true
         type: string
 
@@ -22,6 +26,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # Stop here, before the toolchains install and the build runs, when the
+      # notes for this version are not in the tree yet.
+      - name: Check release notes
+        id: notes
+        shell: bash
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+        run: |
+          notes=".github/release-notes/v${RAW_VERSION#v}.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::Release notes not found: $notes. Write the notes for this version, commit them, then dispatch again."
+            exit 1
+          fi
+          echo "path=$notes" >> "$GITHUB_OUTPUT"
+          echo "Using $notes ($(wc -l < "$notes") lines)"
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -73,11 +93,7 @@ jobs:
         with:
           tag_name: v${{ inputs.version }}
           name: v${{ inputs.version }}
-          body: |
-            Personal Windows amd64 build of uniTerm.
-
-            - Portable: unzip and run `uniTerm.exe`.
-            - The in-app updater reads this release's `checksums.txt`.
+          body_path: ${{ steps.notes.outputs.path }}
           files: |
             uniterm-windows-amd64-portable-v${{ inputs.version }}.zip
             checksums.txt
