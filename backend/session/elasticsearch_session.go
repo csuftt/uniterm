@@ -102,6 +102,7 @@ func NewElasticsearchSession(id string) *ElasticsearchSession {
 func (s *ElasticsearchSession) Connect(config ConnectionConfig) error {
 	log.Writef("[ElasticsearchSession.Connect] id=%s, host=%s, port=%d, ssl=%v", s.id, config.Host, config.Port, config.EsUseSSL)
 	s.setStatus(StatusConnecting)
+	s.readonly = config.DBReadonly
 
 	if config.Name != "" {
 		s.title = config.Name

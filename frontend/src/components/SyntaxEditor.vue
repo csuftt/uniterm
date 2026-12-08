@@ -80,8 +80,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { EditorState, StateEffect, StateField } from '@codemirror/state'
-import type { Text } from '@codemirror/state'
+import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
+import type { Extension, Text } from '@codemirror/state'
 import { Decoration, DecorationSet } from '@codemirror/view'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands'
@@ -130,6 +130,12 @@ const props = withDefaults(defineProps<{
   showSearchButton?: boolean
   selectionCopyMenu?: boolean
   fontSize?: number
+  // Generic escape hatch for caller-provided extensions (e.g. the SQL
+  // completion from composables/useSqlCompletion). Applied via a
+  // Compartment so they can reconfigure without an editor rebuild, and
+  // placed first so their keymaps (completion Tab/Enter) win while a popup
+  // is open.
+  extraExtensions?: Extension[]
 }>(), { wrap: true })
 
 const emit = defineEmits<{
@@ -553,8 +559,15 @@ function languageExtension(path: string) {
   }
 }
 
+// Caller-provided extensions (e.g. SQL completion) go through a Compartment
+// so they can reconfigure without an editor rebuild.
+const extraCompartment = new Compartment()
+
 function buildExtensions(path: string) {
   return [
+    // Caller extensions go first so their keymaps (e.g. completion Tab/Enter
+    // acceptance) win over the app keymap below while a popup is open.
+    extraCompartment.of(props.extraExtensions ?? []),
     lineNumbers(),
     highlightActiveLine(),
     highlightActiveLineGutter(),
@@ -748,6 +761,12 @@ watch(() => [props.filePath, props.lang, props.wrap, props.readonly], async () =
   await nextTick()
   createEditor()
   if (text !== props.modelValue) setDoc(text)
+})
+
+// Caller-provided extensions reconfigure in place (no rebuild) so editor
+// state — undo history, cursor, search — survives the change.
+watch(() => props.extraExtensions, (exts) => {
+  view?.dispatch({ effects: extraCompartment.reconfigure(exts ?? []) })
 })
 
 // Theme swap needs a full rebuild: oneDark vs defaultHighlightStyle are

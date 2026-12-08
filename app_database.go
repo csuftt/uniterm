@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ys-ll/uniterm/backend/database"
@@ -45,6 +46,54 @@ func (a *App) dbProvider(sessionID string) (*session.DatabaseSession, database.P
 		return nil, nil, err
 	}
 	return ds, p, nil
+}
+
+// errDBReadOnly is returned by every write binding when the session was
+// opened with the dbReadonly connection option.
+var errDBReadOnly = fmt.Errorf("connection is read-only")
+
+// requireWritableSession refuses write operations on sessions opened with
+// the dbReadonly connection option. It covers the structured write bindings
+// of every database flavor (rows, schema, Mongo, Redis, ES); free-form SQL
+// additionally runs database.CheckReadOnlySQL in the execute bindings.
+func (a *App) requireWritableSession(sessionID string) error {
+	s, ok := a.sessionManager.Get(sessionID)
+	if !ok {
+		return fmt.Errorf("session not found: %s", sessionID)
+	}
+	if ro, ok := s.(session.ReadonlySession); ok && ro.Readonly() {
+		return errDBReadOnly
+	}
+	return nil
+}
+
+// esRestWriteFragments are the REST path fragments that mutate index/doc
+// state even under POST; any other POST (search, analytics) stays allowed.
+var esRestWriteFragments = []string{
+	"_bulk", "_doc", "_create", "_update", "_delete_by_query", "_update_by_query",
+	"_reindex", "_clone", "_split", "_shrink", "_rollover",
+}
+
+// checkEsRestReadonly gates the ES tab's generic REST console: GET is always
+// fine, PUT/DELETE change state and are refused, POST is refused only for
+// the known write endpoints.
+func (a *App) checkEsRestReadonly(sessionID, method, path string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
+	switch strings.ToUpper(method) {
+	case "GET":
+		return nil
+	case "POST":
+		lower := strings.ToLower(path)
+		for _, frag := range esRestWriteFragments {
+			if strings.Contains(lower, frag) {
+				return errDBReadOnly
+			}
+		}
+		return nil
+	}
+	return errDBReadOnly // PUT / DELETE
 }
 
 func (a *App) GetDatabases(sessionID string) ([]string, error) {
@@ -125,6 +174,9 @@ func (a *App) GetTableSchema(sessionID string, dbName string, tableName string) 
 }
 
 func (a *App) CreateDatabase(sessionID string, dbName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -133,6 +185,9 @@ func (a *App) CreateDatabase(sessionID string, dbName string) error {
 }
 
 func (a *App) DropDatabase(sessionID string, dbName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -149,6 +204,9 @@ type schemaDropper interface {
 // DropSchema drops the schema part of a composite node name. Providers
 // without a schema concept report unsupported.
 func (a *App) DropSchema(sessionID string, dbName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -161,6 +219,9 @@ func (a *App) DropSchema(sessionID string, dbName string) error {
 }
 
 func (a *App) CreateTable(sessionID string, dbName string, tableName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -169,6 +230,9 @@ func (a *App) CreateTable(sessionID string, dbName string, tableName string) err
 }
 
 func (a *App) DropTable(sessionID string, dbName string, tableName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -177,6 +241,9 @@ func (a *App) DropTable(sessionID string, dbName string, tableName string) error
 }
 
 func (a *App) DropView(sessionID string, dbName string, viewName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -185,6 +252,9 @@ func (a *App) DropView(sessionID string, dbName string, viewName string) error {
 }
 
 func (a *App) TruncateTable(sessionID string, dbName string, tableName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -193,17 +263,31 @@ func (a *App) TruncateTable(sessionID string, dbName string, tableName string) e
 }
 
 func (a *App) ExecuteQuery(sessionID string, dbName string, sql string) (*database.QueryResult, error) {
+	// NOTE: no blanket requireWritableSession here — reads must pass on a
+	// read-only session; ds.Readonly() + CheckReadOnlySQL below only refuse
+	// statements carrying write keywords.
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if ds.Readonly() {
+		if err := database.CheckReadOnlySQL(sql); err != nil {
+			return nil, err
+		}
 	}
 	return database.ExecuteQuery(p, ds.DB(), dbName, sql)
 }
 
 func (a *App) ExecuteStatement(sessionID string, dbName string, sql string) (*database.ExecResult, error) {
+	// See ExecuteQuery: reads pass, only write-keyword statements are refused.
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if ds.Readonly() {
+		if err := database.CheckReadOnlySQL(sql); err != nil {
+			return nil, err
+		}
 	}
 	return database.ExecuteStatement(p, ds.DB(), dbName, sql)
 }
@@ -245,9 +329,15 @@ func (a *App) DBPagedTableQuery(sessionID string, dbName string, tableName strin
 }
 
 func (a *App) ExecuteSQLScript(sessionID string, dbName string, script string) (*database.ScriptResult, error) {
+	// See ExecuteQuery: reads pass, only write-keyword statements are refused.
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if ds.Readonly() {
+		if err := database.CheckReadOnlySQL(script); err != nil {
+			return nil, err
+		}
 	}
 	return database.ExecuteScript(p, ds.DB(), dbName, script)
 }
@@ -261,6 +351,9 @@ func (a *App) DumpTable(sessionID string, dbName string, tableName string, withS
 }
 
 func (a *App) CopyTable(sessionID string, dbName string, tableName string, newTableName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -269,6 +362,9 @@ func (a *App) CopyTable(sessionID string, dbName string, tableName string, newTa
 }
 
 func (a *App) DBInsertRow(sessionID string, dbName string, tableName string, values map[string]any) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -277,6 +373,9 @@ func (a *App) DBInsertRow(sessionID string, dbName string, tableName string, val
 }
 
 func (a *App) DBUpdateRow(sessionID string, dbName string, tableName string, set map[string]any, where map[string]any) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -285,6 +384,9 @@ func (a *App) DBUpdateRow(sessionID string, dbName string, tableName string, set
 }
 
 func (a *App) DBDeleteRow(sessionID string, dbName string, tableName string, where map[string]any) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -308,6 +410,9 @@ func (a *App) DBBrowseTable(sessionID, dbName, tableName string, options databas
 }
 
 func (a *App) DBUpdateRowsAtomic(sessionID, dbName, tableName string, updates []database.RowUpdate) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -324,6 +429,9 @@ func (a *App) DBPreviewCSV(path string) (*database.CSVPreview, error) {
 }
 
 func (a *App) DBImportCSV(sessionID, dbName, tableName, path string, mapping []database.CSVColumnMapping) (int, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	path, err := a.confineLocalPath(path)
 	if err != nil {
 		return 0, err
@@ -336,6 +444,9 @@ func (a *App) DBImportCSV(sessionID, dbName, tableName, path string, mapping []d
 }
 
 func (a *App) AddColumn(sessionID string, dbName string, tableName string, col database.ColumnDef) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -344,6 +455,9 @@ func (a *App) AddColumn(sessionID string, dbName string, tableName string, col d
 }
 
 func (a *App) ModifyColumn(sessionID string, dbName string, tableName string, col database.ColumnDef) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -352,6 +466,9 @@ func (a *App) ModifyColumn(sessionID string, dbName string, tableName string, co
 }
 
 func (a *App) DropColumn(sessionID string, dbName string, tableName string, colName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -360,6 +477,9 @@ func (a *App) DropColumn(sessionID string, dbName string, tableName string, colN
 }
 
 func (a *App) AddIndex(sessionID string, dbName string, tableName string, idx database.IndexDef) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -368,6 +488,9 @@ func (a *App) AddIndex(sessionID string, dbName string, tableName string, idx da
 }
 
 func (a *App) DropIndexOp(sessionID string, dbName string, tableName string, idxName string, isPrimary bool, autoIncCols []string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return err
@@ -454,6 +577,9 @@ func (a *App) RedisDBCount(sessionID string) (int, error) {
 }
 
 func (a *App) RedisDeleteKey(sessionID string, key string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return err
@@ -478,6 +604,9 @@ func (a *App) RedisGetKeyTTL(sessionID string, key string) (int64, error) {
 }
 
 func (a *App) RedisSetKeyTTL(sessionID string, key string, seconds int64) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return err
@@ -494,6 +623,9 @@ func (a *App) RedisGetString(sessionID string, key string) (string, error) {
 }
 
 func (a *App) RedisSetString(sessionID string, key string, value string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return err
@@ -510,6 +642,9 @@ func (a *App) RedisGetHashAll(sessionID string, key string) ([]session.FieldEntr
 }
 
 func (a *App) RedisHashSet(sessionID string, key string, field string, value string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return err
@@ -518,6 +653,9 @@ func (a *App) RedisHashSet(sessionID string, key string, field string, value str
 }
 
 func (a *App) RedisHashDel(sessionID string, key string, fields []string) (int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return 0, err
@@ -534,6 +672,9 @@ func (a *App) RedisGetListRange(sessionID string, key string, start int64, stop 
 }
 
 func (a *App) RedisListPush(sessionID string, key string, direction string, values []string) (int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return 0, err
@@ -542,6 +683,9 @@ func (a *App) RedisListPush(sessionID string, key string, direction string, valu
 }
 
 func (a *App) RedisListPop(sessionID string, key string, direction string) (string, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return "", err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return "", err
@@ -550,6 +694,9 @@ func (a *App) RedisListPop(sessionID string, key string, direction string) (stri
 }
 
 func (a *App) RedisListSet(sessionID string, key string, index int64, value string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return err
@@ -558,6 +705,9 @@ func (a *App) RedisListSet(sessionID string, key string, index int64, value stri
 }
 
 func (a *App) RedisListRemove(sessionID string, key string, value string, count int64) (int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return 0, err
@@ -574,6 +724,9 @@ func (a *App) RedisGetSetAll(sessionID string, key string) ([]string, error) {
 }
 
 func (a *App) RedisSetAdd(sessionID string, key string, members []string) (int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return 0, err
@@ -582,6 +735,9 @@ func (a *App) RedisSetAdd(sessionID string, key string, members []string) (int64
 }
 
 func (a *App) RedisSetRemove(sessionID string, key string, members []string) (int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return 0, err
@@ -598,6 +754,9 @@ func (a *App) RedisGetSortedSetRange(sessionID string, key string, min string, m
 }
 
 func (a *App) RedisZSetAdd(sessionID string, key string, members []session.ScoredMember) (int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return 0, err
@@ -606,6 +765,9 @@ func (a *App) RedisZSetAdd(sessionID string, key string, members []session.Score
 }
 
 func (a *App) RedisZSetRemove(sessionID string, key string, members []string) (int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return 0, err
+	}
 	rs, err := a.redisSession(sessionID)
 	if err != nil {
 		return 0, err
@@ -668,6 +830,9 @@ func (a *App) MongoGetDocument(sessionID string, dbName string, collection strin
 }
 
 func (a *App) MongoInsertOne(sessionID string, dbName string, collection string, docJSON string) (string, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return "", err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return "", err
@@ -676,6 +841,9 @@ func (a *App) MongoInsertOne(sessionID string, dbName string, collection string,
 }
 
 func (a *App) MongoUpdateOne(sessionID string, dbName string, collection string, filterJSON string, updateJSON string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return err
@@ -684,6 +852,9 @@ func (a *App) MongoUpdateOne(sessionID string, dbName string, collection string,
 }
 
 func (a *App) MongoDeleteOne(sessionID string, dbName string, collection string, filterJSON string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return err
@@ -700,6 +871,9 @@ func (a *App) MongoListIndexes(sessionID string, dbName string, collection strin
 }
 
 func (a *App) MongoCreateCollection(sessionID string, dbName string, collection string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return err
@@ -708,6 +882,9 @@ func (a *App) MongoCreateCollection(sessionID string, dbName string, collection 
 }
 
 func (a *App) MongoDropCollection(sessionID string, dbName string, collection string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return err
@@ -716,6 +893,9 @@ func (a *App) MongoDropCollection(sessionID string, dbName string, collection st
 }
 
 func (a *App) MongoDropDatabase(sessionID string, dbName string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return err
@@ -724,6 +904,9 @@ func (a *App) MongoDropDatabase(sessionID string, dbName string) error {
 }
 
 func (a *App) MongoCreateIndex(sessionID string, dbName string, collection string, name string, keys []string, unique bool) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return err
@@ -732,6 +915,9 @@ func (a *App) MongoCreateIndex(sessionID string, dbName string, collection strin
 }
 
 func (a *App) MongoDropIndex(sessionID string, dbName string, collection string, name string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	ms, err := a.mongoSession(sessionID)
 	if err != nil {
 		return err
@@ -826,6 +1012,9 @@ func (a *App) EsGetDoc(sessionID string, index string, id string) (string, error
 }
 
 func (a *App) EsIndexDoc(sessionID string, index string, id string, docJSON string) (string, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return "", err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return "", err
@@ -834,6 +1023,9 @@ func (a *App) EsIndexDoc(sessionID string, index string, id string, docJSON stri
 }
 
 func (a *App) EsUpdateDoc(sessionID string, index string, id string, docJSON string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return err
@@ -842,6 +1034,9 @@ func (a *App) EsUpdateDoc(sessionID string, index string, id string, docJSON str
 }
 
 func (a *App) EsDeleteDoc(sessionID string, index string, id string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return err
@@ -850,6 +1045,9 @@ func (a *App) EsDeleteDoc(sessionID string, index string, id string) error {
 }
 
 func (a *App) EsCreateIndex(sessionID string, index string, bodyJSON string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return err
@@ -858,6 +1056,9 @@ func (a *App) EsCreateIndex(sessionID string, index string, bodyJSON string) err
 }
 
 func (a *App) EsDeleteIndex(sessionID string, index string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return err
@@ -866,6 +1067,9 @@ func (a *App) EsDeleteIndex(sessionID string, index string) error {
 }
 
 func (a *App) EsOpenIndex(sessionID string, index string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return err
@@ -874,6 +1078,9 @@ func (a *App) EsOpenIndex(sessionID string, index string) error {
 }
 
 func (a *App) EsCloseIndex(sessionID string, index string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return err
@@ -882,6 +1089,9 @@ func (a *App) EsCloseIndex(sessionID string, index string) error {
 }
 
 func (a *App) EsRest(sessionID string, method string, path string, bodyJSON string) (*session.EsRestResult, error) {
+	if err := a.checkEsRestReadonly(sessionID, method, path); err != nil {
+		return nil, err
+	}
 	es, err := a.esSession(sessionID)
 	if err != nil {
 		return nil, err

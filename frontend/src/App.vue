@@ -97,6 +97,7 @@
                   :host-name="getPanelConfig(activeTab.panelId)?.host || ''"
                   :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
                   :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
+                  :db-readonly="getPanelConfig(activeTab.panelId)?.dbReadonly ?? false"
                 />
                 <RedisTabContent
                   v-else-if="activeTab.type === 'redis'"

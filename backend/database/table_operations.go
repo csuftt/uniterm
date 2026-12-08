@@ -284,7 +284,9 @@ func BrowseTable(p Provider, db *sql.DB, dbName, tableName string, opts BrowseOp
 	if err != nil {
 		return nil, err
 	}
-	result, err := executeQueryArgs(p, db, dbName, query, args)
+	// maxRows=0: the browse SQL already carries its own LIMIT/OFFSET and
+	// reports HasMore via the rows>limit check below.
+	result, err := executeQueryArgs(p, db, dbName, query, args, 0)
 	if err != nil {
 		return nil, err
 	}

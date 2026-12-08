@@ -93,6 +93,11 @@ export interface ConnectionConfig {
   dbType?: string   // database type key — SQL family only (mysql/postgres/oracle/sqlserver/rqlite/sqlite, sqlite keeps the file path in host); Redis/MongoDB/Elasticsearch are standalone types
   dbName?: string   // default database name
   dbParams?: string // extra DSN query parameters, e.g. "sslmode=require&connect_timeout=30"
+  // Client-side read-only: the backend refuses every write path (statement
+  // check on free-form SQL, structured write bindings refused outright;
+  // mysql/postgres additionally set a session-level READ ONLY via DSN).
+  // The account keeps its grants — this guards against accidental writes.
+  dbReadonly?: boolean
   // Elasticsearch / OpenSearch. The auth type reuses the shared `authType`
   // field: 'basic'(default) | 'apikey'. In 'apikey' mode the API key is stored
   // in `password` (reusing the credential field, same convention as S3).

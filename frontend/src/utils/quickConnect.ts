@@ -126,8 +126,8 @@ export function formatConnSubtitle(config: ConnectionConfig, getShellLabel?: (pa
 }
 
 // Does a connection match a type-filter key (`all` / `database:<dbType>` /
-// `container:<runtime>` / plain type)? Shared by the sidebar and the start
-// page, which apply the same filter semantics to their lists.
+// `container:<runtime>` / plain type / bare category)? Shared by the sidebar
+// and the start page, which apply the same filter semantics to their lists.
 export function matchTypeFilter(conn: ConnectionConfig, filter: string): boolean {
   if (filter === 'all') return true
   if (filter.startsWith('database:')) {
@@ -135,6 +135,12 @@ export function matchTypeFilter(conn: ConnectionConfig, filter: string): boolean
   }
   if (filter.startsWith('container:')) {
     return conn.type === 'container' && (conn.containerRuntime || 'docker') === filter.slice('container:'.length)
+  }
+  // A bare category ("database", "terminal", "container", "other", …)
+  // selects the whole first level — every connection whose type falls into
+  // that category (e.g. monitor under "other").
+  if (filter in CATEGORY_META) {
+    return getTypeCategory(getConnectionTypeKey(conn)) === filter
   }
   return conn.type === filter
 }

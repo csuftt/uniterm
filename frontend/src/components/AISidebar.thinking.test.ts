@@ -145,3 +145,40 @@ describe('thought process in the transcript', () => {
     ])
   })
 })
+
+// The bubble header (pulsing dot, ticking duration) already says "thinking";
+// a "思考中..." row at the bottom of the same screen would say it twice.
+function statusRow() {
+  return root.querySelector<HTMLElement>('.ai-thinking .thinking-text')?.textContent ?? null
+}
+
+describe('bottom status row vs the live bubble', () => {
+  it('hides the row while the newest bubble streams its thought process', async () => {
+    mountSidebar()
+    startThinking('live', '先看目录')
+    await nextTick()
+    expect(statusRow()).toBeNull()
+  })
+
+  it('keeps the row before the first thinking delta arrives', async () => {
+    mountSidebar()
+    const store = useAIStore()
+    store.isRunning = true
+    store.status = 'thinking'
+    store.addMessage({ id: 'live', role: 'assistant', content: '' })
+    await nextTick()
+    expect(statusRow()).toBe('ai.thinking')
+  })
+
+  it('brings the row back for the other running states', async () => {
+    mountSidebar()
+    startThinking('live', '先看目录')
+    await nextTick()
+    expect(statusRow()).toBeNull()
+
+    const store = useAIStore()
+    store.status = 'outputting'
+    await nextTick()
+    expect(statusRow()).toBe('ai.outputting')
+  })
+})

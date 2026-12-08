@@ -134,6 +134,7 @@
                   :table-name="doc.tableName"
                   :db-name="doc.dbName"
                   :db-type="dbType"
+                  :db-readonly="dbReadonly"
                   :primary-keys="doc.primaryKeys"
                   :table-columns="doc.tableColumns"
                   :is-view="doc.isView"
@@ -177,7 +178,9 @@
                   :session-id="sessionId"
                   :db-name="doc.dbName"
                   :db-type="dbType"
+                  :db-readonly="dbReadonly"
                   :auto-run="false"
+                  @db-changed="(db) => onDocDbChange(doc.id, db)"
                 />
               </div>
             </template>
@@ -235,6 +238,7 @@ const props = defineProps<{
   hostName?: string
   defaultDbName?: string
   dbType?: string
+  dbReadonly?: boolean
 }>()
 
 type DocKind = 'table' | 'db-query' | 'db-objects'
@@ -317,7 +321,11 @@ function nextId(prefix: string) {
 function docTitle(doc: DocTab): string {
   if (doc.kind === 'table') return doc.tableName
   if (doc.kind === 'db-objects') return `${doc.dbName} · ${t('db.tableList')}`
-  if (doc.dbName) return `${doc.dbName} · ${t('db.dataQuery')}`
+  if (doc.dbName) {
+    // DataGrip-style console label: console_N [database]
+    const n = docs.value.filter(d => d.kind === 'db-query').indexOf(doc) + 1
+    return `console_${n} [${doc.dbName}]`
+  }
   return t('db.newQuery')
 }
 
@@ -639,6 +647,13 @@ function onNewQuery(dbName?: string) {
 
 function onSchemaLoaded(doc: DocTab, pks: string[]) {
   doc.primaryKeys = pks
+}
+
+// The console switched its database via the toolbar selector: keep the doc
+// (and its tab label) in sync with the editor's execution target.
+function onDocDbChange(id: string, db: string) {
+  const doc = docs.value.find(d => d.id === id)
+  if (doc) doc.dbName = db
 }
 
 function onObjectsChanged(dbName: string) {

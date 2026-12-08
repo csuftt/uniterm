@@ -52,6 +52,7 @@ func NewMongoSession(id string) *MongoSession {
 func (s *MongoSession) Connect(config ConnectionConfig) error {
 	log.Writef("[MongoSession.Connect] id=%s, host=%s, port=%d", s.id, config.Host, config.Port)
 	s.setStatus(StatusConnecting)
+	s.readonly = config.DBReadonly
 
 	if config.Name != "" {
 		s.title = config.Name

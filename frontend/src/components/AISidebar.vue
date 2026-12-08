@@ -89,7 +89,7 @@
         <div v-if="msgIndex === contextRecordIndex" class="ai-context-notice" :class="{ 'ai-context-record-failed': aiStore.contextRecord?.failed }" role="status">{{ aiStore.contextRecord?.text }}</div>
       </template>
       <div v-if="aiStore.contextRecord && contextRecordIndex < 0" class="ai-context-notice" :class="{ 'ai-context-record-failed': aiStore.contextRecord.failed }" role="status">{{ aiStore.contextRecord.text }}</div>
-      <div v-if="aiStore.isRunning || aiStore.pendingCommand || aiStore.pendingQuestion" class="ai-thinking">
+      <div v-if="aiStore.pendingCommand || aiStore.pendingQuestion || (aiStore.isRunning && !liveThinkingInBubble)" class="ai-thinking">
         <div class="thinking-row" :class="{ clickable: thinkingToggleVisible }" :title="thinkingToggleVisible ? t('ai.thinkingToggleHint') : undefined" @click="thinkingToggleVisible && toggleThinking()">
           <div class="thinking-text">{{ statusText }}</div>
           <span v-if="liveThinkingElapsed" class="thinking-panel-time">{{ liveThinkingElapsed }}</span>
@@ -1014,6 +1014,17 @@ const statusText = computed(() => {
   if (aiStore.pendingQuestion) return t('ai.awaitingAnswer')
   const key = `ai.${aiStore.status}` as any
   return t(key) || t('ai.thinking')
+})
+
+// While the newest assistant message is streaming its thinking block, that
+// bubble already renders a live "思考过程" header (pulsing dot, ticking
+// duration, auto-expanded content) — the bottom "思考中..." row at the same
+// time would duplicate it, so the row steps aside during that window and
+// reappears for the other running states (outputting, executing, ...).
+const liveThinkingInBubble = computed(() => {
+  if (!aiStore.isRunning || aiStore.status !== 'thinking') return false
+  const last = aiStore.messages[aiStore.messages.length - 1]
+  return !!last && last.role === 'assistant' && !!last.thinking && !last.thinkingDurationMs
 })
 
 // ── Live thinking box (click the status text to expand/collapse) ──

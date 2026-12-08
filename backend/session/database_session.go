@@ -27,6 +27,36 @@ func NewDatabaseSession(id string) *DatabaseSession {
 	}
 }
 
+// readOnlyDSNParams adds the session-level read-only fallback params for
+// mysql/postgres: go-sql-driver turns unknown DSN params into per-connection
+// SETs and pgx passes URL query params to the server as run-time GUCs, so
+// the server itself refuses writes on EVERY pooled connection (CheckReadOnlySQL
+// remains the primary gate — MySQL's session read-only blocks DML but not DDL).
+// transaction_read_only needs MySQL 5.7+; on an older server the handshake
+// fails visibly, which is the correct outcome for a read-only request rather
+// than silently connecting writable.
+func readOnlyDSNParams(config ConnectionConfig) string {
+	if !config.DBReadonly {
+		return config.DBParams
+	}
+	switch config.DBType {
+	case "mysql":
+		log.Writef("[DatabaseSession.Connect] readonly: adding transaction_read_only=1 to DSN")
+		return joinDBParams(config.DBParams, "transaction_read_only=1")
+	case "postgres":
+		log.Writef("[DatabaseSession.Connect] readonly: adding default_transaction_read_only=on to DSN")
+		return joinDBParams(config.DBParams, "default_transaction_read_only=on")
+	}
+	return config.DBParams
+}
+
+func joinDBParams(params, add string) string {
+	if params == "" {
+		return add
+	}
+	return add + "&" + params
+}
+
 func (s *DatabaseSession) Connect(config ConnectionConfig) error {
 	log.Writef("[DatabaseSession.Connect] id=%s, dbType=%s, host=%s, port=%d, user=%s, dbName=%s",
 		s.id, config.DBType, config.Host, config.Port, config.User, config.DBName)
@@ -34,6 +64,7 @@ func (s *DatabaseSession) Connect(config ConnectionConfig) error {
 	s.setStatus(StatusConnecting)
 
 	s.dbType = config.DBType
+	s.readonly = config.DBReadonly
 
 	if config.Name != "" {
 		s.title = config.Name
@@ -44,7 +75,7 @@ func (s *DatabaseSession) Connect(config ConnectionConfig) error {
 		s.title = fmt.Sprintf("%s:%s@%s:%d", config.DBType, config.User, config.Host, config.Port)
 	}
 
-	dsn, err := database.BuildDSN(config.DBType, config.Host, config.User, config.Password, config.DBName, config.DBParams, config.Port)
+	dsn, err := database.BuildDSN(config.DBType, config.Host, config.User, config.Password, config.DBName, readOnlyDSNParams(config), config.Port)
 	if err != nil {
 		log.Writef("[DatabaseSession.Connect] BuildDSN failed: %v", err)
 		s.setStatus(StatusError)

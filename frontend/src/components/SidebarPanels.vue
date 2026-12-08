@@ -79,7 +79,7 @@
             @dblclick="onItemDblClick(conn)"
             @contextmenu.prevent="onContextMenu($event, conn)"
           >
-            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
+            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
             <div class="conn-details">
               <span class="name">{{ conn.name }}</span>
               <span class="conn-meta">
@@ -144,7 +144,7 @@
             @dblclick="onItemDblClick(conn)"
             @contextmenu.prevent="onContextMenu($event, conn)"
           >
-            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
+            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
             <div class="conn-details">
               <span class="name">{{ conn.name }}</span>
               <span class="conn-meta">
@@ -179,7 +179,7 @@
           @dblclick="onItemDblClick(conn)"
           @contextmenu.prevent="onContextMenu($event, conn)"
         >
-          <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
+          <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
           <div class="conn-details">
             <span class="name">{{ conn.name }}</span>
             <span class="conn-meta">
@@ -443,7 +443,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick, provide } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, Filter, Plus, SquareTerminal, Pencil, MoreHorizontal, Star } from '@lucide/vue'
+import { ElMessageBox } from 'element-plus'
+import { ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, Filter, Plus, SquareTerminal, Pencil, MoreHorizontal, Star, Lock } from '@lucide/vue'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { useConnectionStore } from '../stores/connectionStore'
 import { useFavoriteStore } from '../stores/favoriteStore'
@@ -680,20 +681,20 @@ const selectedIds = ref<Set<string>>(new Set())
 
 // ── Search filter ──
 function filterTreeNode(node: GroupTreeNode, q: string, matchConn: (c: ConnectionConfig) => boolean): GroupTreeNode | null {
-  const groupNameMatch = matchesSearchText(node.group.name, q)
-  const filteredConns = groupNameMatch
-    ? node.connections.filter(matchConn)
-    : node.connections.filter(matchConn)
+  const filteredConns = node.connections.filter(matchConn)
   const filteredChildren: GroupTreeNode[] = []
   for (const child of node.children) {
     const filtered = filterTreeNode(child, q, matchConn)
     if (filtered) filteredChildren.push(filtered)
   }
-  const hasMatchingName = groupNameMatch
-  const hasConnections = filteredConns.length > 0
-  const hasChildren = filteredChildren.length > 0
-  if (hasMatchingName || hasConnections || hasChildren) {
-    return { group: node.group, connections: hasMatchingName ? node.connections.filter(matchConn) : filteredConns, children: filteredChildren }
+  // A group survives when it (or a child) still has matching connections.
+  // With a text query, a group whose own NAME matches also stays (so the
+  // group can be found by name) — but only when it actually contains
+  // connections; type filtering must not leave empty shells behind.
+  const groupNameMatch = q !== '' && matchesSearchText(node.group.name, q)
+  const keepByName = groupNameMatch && node.connections.length > 0
+  if (filteredConns.length > 0 || filteredChildren.length > 0 || keepByName) {
+    return { group: node.group, connections: filteredConns, children: filteredChildren }
   }
   return null
 }
@@ -1217,9 +1218,58 @@ function onLocateConnection(e: Event) {
   if (typeof id === 'string') locateConnectionById(id)
 }
 
+// Live windows already hosting this connection: { tab, panel } pairs for
+// ordinary connections; for a saved-workspace entry its linked live
+// workspace tabs (panel = null). Mirrors the context menu's locate targets.
+function findOpenSessions(conn: ConnectionConfig): Array<{ tab: any; panel: any }> {
+  const id = conn.id
+  if (!id) return []
+  if (conn.type === 'workspace') {
+    return tabStore.tabs
+      .filter((tb: any) => tb.type === 'workspace' && tb.savedWorkspaceId === id)
+      .map((tab: any) => ({ tab, panel: null }))
+  }
+  const hits: Array<{ tab: any; panel: any }> = []
+  for (const p of panelStore.panels.values()) {
+    if (p.config?.id !== id) continue
+    const tab = tabStore.tabs.find((tb: any) => tb.id === p.tabId)
+    if (tab) hits.push({ tab, panel: p })
+  }
+  return hits
+}
+
+function activateSession(hit: { tab: any; panel: any }) {
+  tabStore.setActiveTab(hit.tab.id)
+  if (hit.panel && hit.tab.type === 'workspace') {
+    tabStore.setActivePanel(hit.tab.id, hit.panel.id)
+  }
+}
+
+// Double-click opens a connection, but when a window for it is already live,
+// the click was often meant to jump there instead — ask which one; closing
+// the box (X / Esc) does nothing.
 function onItemDblClick(conn: ConnectionConfig) {
   selectedIds.value = new Set()
-  emit('connect', conn)
+  const open = findOpenSessions(conn)
+  if (open.length === 0) {
+    emit('connect', conn)
+    return
+  }
+  ElMessageBox.confirm(
+    t('sidebar.duplicateSessionMessage', { name: conn.name, count: open.length }),
+    t('sidebar.duplicateSessionTitle'),
+    {
+      confirmButtonText: t('sidebar.openNewSession'),
+      cancelButtonText: t('sidebar.locateSession'),
+      distinguishCancelAndClose: true,
+      type: 'info',
+    },
+  ).then(() => {
+    emit('connect', conn)
+  }).catch((action: string) => {
+    if (action !== 'cancel') return
+    activateSession(open[0])
+  })
 }
 
 // ── Context menu helper ──
@@ -1982,10 +2032,27 @@ defineExpose({
   height: 1.25rem;
   border-radius: var(--radius-sm);
   flex-shrink: 0;
+  position: relative;
   transition: background 0.12s ease;
   /* Category color from the connectionTypes registry via --conn-color;
      --text-muted when the type is unknown. */
   color: var(--conn-color, var(--text-muted));
+}
+/* Read-only connections (dbReadonly): warning lock badge pinned to the
+   bottom-right of the type-icon chip; tooltip explains it. */
+.conn-readonly-badge {
+  position: absolute;
+  left: -0.22rem;
+  bottom: -0.16rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--warning);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 1px var(--bg-primary, #fff);
 }
 
 .conn-details {

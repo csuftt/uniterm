@@ -109,6 +109,7 @@ func dialWithDB(s *RedisSession, network, addr string, upstream *SocksProxy, use
 func (s *RedisSession) Connect(config ConnectionConfig) error {
 	log.Writef("[RedisSession.Connect] id=%s, host=%s, port=%d", s.id, config.Host, config.Port)
 	s.setStatus(StatusConnecting)
+	s.readonly = config.DBReadonly
 
 	if config.Name != "" {
 		s.title = config.Name

@@ -1101,6 +1101,16 @@
               Gitee
             </a>
           </div>
+          <div class="about-fork">
+            {{ t('settings.forkNote') }}
+            <a
+              href="#"
+              class="about-fork-link"
+              @click.prevent="openExternalUrl('https://github.com/csuftt/uniterm')"
+            >
+              github.com/csuftt/uniterm
+            </a>
+          </div>
           <!-- In-app update download is desktop-only; mobile updates via APK and
                server (Docker) deployments update by pulling a new image, so the
                update UI stays hidden there (the backend refuses the calls). -->
@@ -4346,6 +4356,19 @@ async function onToggleSystemTitleBar(v: boolean) {
   height: 0.875rem;
   flex-shrink: 0;
   opacity: 0.7;
+}
+.about-fork {
+  margin-top: 1rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.about-fork-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+.about-fork-link:hover {
+  text-decoration: underline;
 }
 
 .section-desc {

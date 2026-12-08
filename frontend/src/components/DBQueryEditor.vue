@@ -27,6 +27,7 @@
           <FolderOpen :size="'0.875rem'" />
         </button>
         <button class="btn btn-primary btn-sm" title="Ctrl+Enter" @click="onExecute">{{ t('db.execute') }}</button>
+        <span v-if="dbReadonly" class="readonly-badge">{{ t('db.readonlyTag') }}</span>
         <button
           class="btn btn-ghost btn-icon btn-sm editor-collapse-btn"
           :title="editorCollapsed ? t('common.expand') : t('common.collapse')"
@@ -35,6 +36,22 @@
           <ChevronDown v-if="editorCollapsed" :size="'0.875rem'" />
           <ChevronUp v-else :size="'0.875rem'" />
         </button>
+        <!-- Console database selector (DataGrip-style schema switcher):
+             query consoles only — a table doc is bound to its own table's db. -->
+        <el-select
+          v-if="!props.tableName"
+          v-model="activeDb"
+          size="small"
+          filterable
+          :loading="databasesLoading"
+          class="console-db-select"
+          :title="t('db.consoleDb')"
+          @visible-change="(v: boolean) => v && loadDatabases()"
+          @change="onConsoleDbSwitch"
+        >
+          <el-option v-if="!databases.includes(activeDb)" :label="activeDb" :value="activeDb" />
+          <el-option v-for="d in databases" :key="d" :label="d" :value="d" />
+        </el-select>
       </div>
       <div v-if="historyOpen" class="history-panel">
         <div v-if="history.length === 0" class="history-empty">{{ t('db.noHistory') }}</div>
@@ -58,6 +75,7 @@
           v-model="sql"
           file-path="query.sql"
           compact
+          :extra-extensions="sqlCompletionExtensions"
           @execute="onExecute"
         />
       </div>
@@ -133,6 +151,13 @@
             <MenuItem @click="onExportResults('csv')">CSV</MenuItem>
             <MenuItem @click="onExportResults('txt')">TXT</MenuItem>
             <MenuItem @click="onExportResults('json')">JSON</MenuItem>
+            <!-- SQL INSERT/UPDATE need a source table (and its primary keys
+                 when present) — table docs only, not query consoles. -->
+            <template v-if="props.tableName">
+              <MenuDivider />
+              <MenuItem @click="onExportResults('sql-insert')">SQL INSERT</MenuItem>
+              <MenuItem @click="onExportResults('sql-update')">SQL UPDATE</MenuItem>
+            </template>
           </Menu>
         </div>
       </div>
@@ -210,6 +235,8 @@
         <span class="result-count">
           {{ displayRows.length }}{{ resultFilter ? ` / ${queryResult.rows.length}` : '' }} {{ t('db.rows') }}
           <span v-if="lastDurationMs != null"> · {{ lastDurationMs }}ms</span>
+          <!-- ad-hoc queries only: browse paging signals truncation via the pager -->
+          <span v-if="queryResult.hasMore && !browseMode" class="result-truncated">{{ t('db.resultTruncated') }}</span>
         </span>
         <el-pagination
           v-if="browseMode"
@@ -304,16 +331,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, watch, nextTick, onMounted } from 'vue'
+import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted } from 'vue'
 import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, ListFilter, X } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import SyntaxEditor from './SyntaxEditor.vue'
+import { createSqlCompletion } from '../composables/useSqlCompletion'
+import { MariaSQL, MSSQL, MySQL, PLSQL, PostgreSQL, SQLite, type SQLDialect } from '@codemirror/lang-sql'
 import DBResultGrid from './DBResultGrid.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
-import { ExecuteQuery, ExecuteStatement, GetTables, GetTableSchema, DBDefaultTableQuery, DBBrowseTable, DBUpdateRowsAtomic, DBPreviewCSV, DBImportCSV, DBInsertRow, DBUpdateRow, DBDeleteRow, ExecuteSQLScript, OpenFileDialogFiltered, ReadFileBase64, SaveFileDialogFiltered, WriteFileBase64, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
+import MenuDivider from './MenuDivider.vue'
+import { ExecuteQuery, ExecuteStatement, GetDatabases, GetTables, GetTableSchema, DBDefaultTableQuery, DBBrowseTable, DBUpdateRowsAtomic, DBPreviewCSV, DBImportCSV, DBInsertRow, DBUpdateRow, DBDeleteRow, ExecuteSQLScript, OpenFileDialogFiltered, ReadFileBase64, SaveFileDialogFiltered, WriteFileBase64, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { chat } from '../services/llm'
 import { msg } from '../services/message'
 import { isWebServerMode, pickAndStageLocalFileInBrowser, pickBrowserFiles, readBrowserFileAsText, saveBase64InWebServerMode } from '../services/webSftpBridge'
@@ -334,14 +364,19 @@ const props = withDefaults(defineProps<{
   tableColumns?: ColumnInfo[]
   isView?: boolean
   autoRun?: boolean
+  // Connection-level read-only (dbReadonly): the backend refuses every write
+  // path; the badge only tells the user why.
+  dbReadonly?: boolean
 }>(), {
   autoRun: true,
+  dbReadonly: false,
 })
 
 const emit = defineEmits<{
   cellUpdated: []
   'pending-change': [pending: boolean]
   'operation-busy': [busy: boolean]
+  'db-changed': [db: string]
 }>()
 
 const sql = ref('')
@@ -373,6 +408,143 @@ const loading = ref(false)
 const lastDurationMs = ref<number | null>(null)
 const editorRef = ref<InstanceType<typeof SyntaxEditor> | null>(null)
 let cancelled = false
+
+// ── Query console (DataGrip-style) ──
+// activeDb is the console's currently selected database: execution and
+// completion both target it. It starts at the doc's database (the one the
+// console was opened from) and can be switched from the toolbar selector;
+// the parent is notified so the tab label follows.
+const activeDb = ref(props.dbName || '')
+
+// ── SQL completion metadata ──
+// sqlSchema is owned here and mutated live: tables load up front for the
+// active database, columns load lazily when completion is requested after
+// `table.` (see composables/useSqlCompletion).
+const sqlSchema = reactive<Record<string, string[]>>({})
+const columnsLoaded = new Set<string>()
+let completionTablesDb = ''
+
+async function loadCompletionTables(dbName: string) {
+  if (!dbName || completionTablesDb === dbName) return
+  completionTablesDb = dbName
+  try {
+    const tables = await GetTables(props.sessionId, dbName)
+    for (const t of tables) {
+      if (!(t.name in sqlSchema)) sqlSchema[t.name] = []
+    }
+  } catch { /* metadata best-effort */ }
+}
+
+async function loadCompletionColumns(table: string) {
+  const key = table.toLowerCase()
+  if (columnsLoaded.has(key)) return
+  columnsLoaded.add(key)
+  try {
+    const schema = await GetTableSchema(props.sessionId, activeDb.value, table)
+    const target = Object.keys(sqlSchema).find(k => k.toLowerCase() === key) || table
+    sqlSchema[target] = (schema.columns || []).map((c: { name: string }) => c.name)
+  } catch {
+    columnsLoaded.delete(key)
+  }
+}
+
+// Cross-database qualified completion (`db.table`, `db.table.column`):
+// per-database table maps, loaded on demand when the user types `db.`.
+const dbSchemas = reactive<Record<string, Record<string, string[]>>>({})
+const dbTablesLoading = new Set<string>()
+const dbColumnsLoading = new Set<string>()
+
+async function loadDbTablesInto(db: string) {
+  if (!db || dbSchemas[db] || dbTablesLoading.has(db)) return
+  dbTablesLoading.add(db)
+  try {
+    const tables = await GetTables(props.sessionId, db)
+    const map: Record<string, string[]> = {}
+    for (const t of tables) map[t.name] = []
+    dbSchemas[db] = map
+  } catch {
+    dbTablesLoading.delete(db)
+  }
+}
+
+async function loadDbColumnsInto(db: string, table: string) {
+  const map = dbSchemas[db]
+  if (!map) return
+  const key = table.toLowerCase()
+  if (dbColumnsLoading.has(`${db}.${key}`)) return
+  dbColumnsLoading.add(`${db}.${key}`)
+  try {
+    const schema = await GetTableSchema(props.sessionId, db, table)
+    const target = Object.keys(map).find(k => k.toLowerCase() === key) || table
+    map[target] = (schema.columns || []).map((c: { name: string }) => c.name)
+  } catch {
+    dbColumnsLoading.delete(`${db}.${key}`)
+  }
+}
+
+function resetCompletionMetadata() {
+  for (const k of Object.keys(sqlSchema)) delete sqlSchema[k]
+  columnsLoaded.clear()
+  completionTablesDb = ''
+}
+
+// uniTerm dbType → lang-sql dialect for keyword completion; unmapped
+// dbTypes (dm, gbase, clickhouse, rqlite, …) fall back to standard SQL.
+const DIALECTS: Record<string, SQLDialect> = {
+  mysql: MySQL,
+  mariadb: MariaSQL,
+  postgres: PostgreSQL,
+  sqlserver: MSSQL,
+  sqlite: SQLite,
+  oracle: PLSQL,
+}
+
+const sqlCompletionExtensions = createSqlCompletion({
+  schema: sqlSchema,
+  loadColumns: loadCompletionColumns,
+  dialect: DIALECTS[(props.dbType || '').toLowerCase()],
+  detail: () => activeDb.value,
+  databases: () => databases.value,
+  dbSchema: (db) => dbSchemas[db] ?? null,
+  loadDbTables: (db) => loadDbTablesInto(db),
+  loadDbColumns: (db, table) => loadDbColumnsInto(db, table),
+})
+
+watch(() => props.dbName, (db) => {
+  // Parent switched the doc's database: the cached tables/columns no longer
+  // apply. (User-initiated switches go through onConsoleDbSwitch below.)
+  activeDb.value = db || ''
+  resetCompletionMetadata()
+  void loadCompletionTables(activeDb.value)
+})
+
+// ── Console database selector ──
+// Options load lazily on first dropdown open (GetDatabases can be slow).
+const databases = ref<string[]>([])
+const databasesLoading = ref(false)
+
+async function loadDatabases() {
+  if (databases.value.length || databasesLoading.value) return
+  databasesLoading.value = true
+  try {
+    databases.value = await GetDatabases(props.sessionId)
+    // A console opened without a database (connection has no default db)
+    // starts empty: pick the first one so execution and completion work.
+    if (!activeDb.value && databases.value.length) {
+      onConsoleDbSwitch(databases.value[0])
+    }
+  } catch { /* selector stays with the current db */ } finally {
+    databasesLoading.value = false
+  }
+}
+
+function onConsoleDbSwitch(db: string) {
+  if (!db || db === activeDb.value) return
+  activeDb.value = db
+  resetCompletionMetadata()
+  void loadCompletionTables(db)
+  emit('db-changed', db)
+}
 
 const page = ref(0)
 const pageSize = ref(100)
@@ -578,7 +750,7 @@ function fmtCell(v: unknown): string {
   return String(v)
 }
 
-function buildExportText(format: 'csv' | 'txt' | 'json'): string {
+function buildExportText(format: 'csv' | 'txt' | 'json' | 'sql-insert' | 'sql-update'): string {
   const cols = queryResult.value?.columns.map(c => c.name) || []
   const rows = displayRows.value
   if (format === 'json') {
@@ -588,16 +760,63 @@ function buildExportText(format: 'csv' | 'txt' | 'json'): string {
     // Tab-separated with a header line; matches what spreadsheet tools paste back.
     return [cols.join('\t'), ...rows.map(r => cols.map(c => fmtCell(r[c])).join('\t'))].join('\n')
   }
+  if (format === 'sql-insert' || format === 'sql-update') {
+    return buildSqlExport(format === 'sql-insert', cols, rows)
+  }
   // BOM so Excel detects UTF-8; CRLF per RFC 4180.
   return '﻿' + [cols.map(csvCell).join(','), ...rows.map(r => cols.map(c => csvCell(r[c])).join(','))].join('\r\n')
 }
 
-async function onExportResults(format: 'csv' | 'txt' | 'json') {
+// Identifier quoting per dialect (the export targets the connection's engine).
+function quoteSqlIdent(name: string): string {
+  const t = (props.dbType || '').toLowerCase()
+  if (t === 'mysql' || t === 'mariadb' || t === 'clickhouse') return '`' + name + '`'
+  if (t === 'sqlserver') return '[' + name + ']'
+  return '"' + name + '"'
+}
+
+// NULL / number stay bare; everything else is a single-quoted literal with
+// embedded quotes doubled (standard SQL escaping, engine-agnostic).
+function sqlValue(v: unknown): string {
+  if (v == null) return 'NULL'
+  if (typeof v === 'number') return String(v)
+  if (typeof v === 'boolean') return v ? '1' : '0'
+  const s = typeof v === 'object' ? JSON.stringify(v) : String(v)
+  return "'" + s.replace(/'/g, "''") + "'"
+}
+
+// DataGrip-style SQL export: one INSERT per row, or one UPDATE per row with
+// the WHERE clause built from primary keys (all columns as the fallback when
+// the table has no known keys).
+function buildSqlExport(isInsert: boolean, cols: string[], rows: Record<string, unknown>[]): string {
+  const table = props.tableName
+  if (!table) return ''
+  const pks = props.primaryKeys?.filter(pk => cols.includes(pk)) || []
+  const whereCols = pks.length ? pks : cols
+  const lines: string[] = []
+  if (isInsert) {
+    const colList = cols.map(c => quoteSqlIdent(c)).join(', ')
+    for (const r of rows) {
+      lines.push(`INSERT INTO ${quoteSqlIdent(table)} (${colList}) VALUES (${cols.map(c => sqlValue(r[c])).join(', ')});`)
+    }
+  } else {
+    for (const r of rows) {
+      const setCols = cols.filter(c => !whereCols.includes(c))
+      if (setCols.length === 0) continue // every column is part of the key
+      const set = setCols.map(c => `${quoteSqlIdent(c)} = ${sqlValue(r[c])}`).join(', ')
+      const where = whereCols.map(c => `${quoteSqlIdent(c)} = ${sqlValue(r[c])}`).join(' AND ')
+      lines.push(`UPDATE ${quoteSqlIdent(table)} SET ${set} WHERE ${where};`)
+    }
+  }
+  return lines.join('\n')
+}
+
+async function onExportResults(format: 'csv' | 'txt' | 'json' | 'sql-insert' | 'sql-update') {
   exportMenuVisible.value = false
   if (!queryResult.value?.rows.length) return
   try {
-    const ext = format === 'json' ? 'json' : format === 'txt' ? 'txt' : 'csv'
-    const label = format === 'json' ? 'JSON File' : format === 'txt' ? 'Text File' : 'CSV File'
+    const ext = format.startsWith('sql-') ? 'sql' : format === 'json' ? 'json' : format === 'txt' ? 'txt' : 'csv'
+    const label = format.startsWith('sql-') ? 'SQL File' : format === 'json' ? 'JSON File' : format === 'txt' ? 'Text File' : format === 'csv' ? 'CSV File' : 'Text File'
     const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv' : 'text/plain'
     const defaultName = `${props.tableName || 'query_result'}_${new Date().toISOString().slice(0, 10)}.${ext}`
     const b64 = encodeBase64(buildExportText(format))
@@ -710,6 +929,10 @@ watch(() => props.tableName, async (name) => {
 onMounted(async () => {
   void LogMessage(`Q0 onMounted table=${props.tableName}`)
   refreshHistory()
+  void loadCompletionTables(activeDb.value)
+  // Cross-database completion (`db.table`) needs the connection's database
+  // list — prefetch alongside the selector's lazy load (same guard).
+  void loadDatabases()
   if (!props.tableName) return
   page.value = 0
   await loadBrowseSql(0)
@@ -724,7 +947,7 @@ async function generateSQL() {
   error.value = ''
   try {
     const dbType = props.dbType || 'MySQL'
-    const dbName = props.dbName || 'unknown'
+    const dbName = activeDb.value || 'unknown'
 
     let tables: Array<{ name: string; type?: string }> = []
     try {
@@ -832,13 +1055,13 @@ async function onExecute() {
     // Multi-statement scripts must run as a script: ExecuteQuery/Statement
     // would only send the first statement (multiStatements is off in the DSN).
     if (hasMultipleStatements(toRun)) {
-      const result = await ExecuteSQLScript(props.sessionId, props.dbName || '', toRun)
+      const result = await ExecuteSQLScript(props.sessionId, activeDb.value, toRun)
       if (!cancelled) {
         scriptResult.value = result
         if (result?.failedLine) emit('cellUpdated')
       }
     } else if (isQuerySql(toRun)) {
-      const result = await ExecuteQuery(props.sessionId, props.dbName || '', firstStatement(toRun))
+      const result = await ExecuteQuery(props.sessionId, activeDb.value, firstStatement(toRun))
       if (!cancelled) {
         queryResult.value = result
         browseHasMore.value = browseMode.value && result.rows.length >= pageSize.value
@@ -851,7 +1074,7 @@ async function onExecute() {
         })
       }
     } else {
-      const result = await ExecuteStatement(props.sessionId, props.dbName || '', toRun)
+      const result = await ExecuteStatement(props.sessionId, activeDb.value, toRun)
       if (!cancelled) {
         execResult.value = result
         lastDurationMs.value = Math.round(performance.now() - started)
@@ -922,7 +1145,7 @@ async function onOpenScriptFile() {
     if (text.length <= sqlFileEditorLimit) sql.value = text
     loading.value = true
     cancelled = false
-    const result = await ExecuteSQLScript(props.sessionId, props.dbName || '', text)
+    const result = await ExecuteSQLScript(props.sessionId, activeDb.value, text)
     if (!cancelled) {
       scriptResult.value = result
       if (result?.failedLine) emit('cellUpdated')
@@ -1396,6 +1619,19 @@ function onEditRowCancel() {
   align-items: center;
   flex-shrink: 0;
 }
+.readonly-badge {
+  font-size: 0.75rem;
+  color: var(--warning);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0.125rem 0.375rem;
+  margin-left: 0.25rem;
+  user-select: none;
+}
+.console-db-select {
+  margin-left: auto;
+  width: 11rem;
+}
 .sql-editor-wrap {
   position: relative;
   flex: 1 1 auto;
@@ -1663,6 +1899,10 @@ span.browse-value { border: 0; background: none; }
   font-size: 0.75rem;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+.result-truncated {
+  color: var(--warning);
+  margin-left: 0.5rem;
 }
 .save-bar {
   display: flex;

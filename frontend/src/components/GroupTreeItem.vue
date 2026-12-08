@@ -59,7 +59,7 @@
       @dblclick="onItemDblClick(conn)"
       @contextmenu.prevent="onConnCtxMenu($event, conn)"
     >
-      <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
+      <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
       <div class="conn-details">
         <span class="name">{{ conn.name }}</span>
         <span class="conn-meta">
@@ -84,7 +84,7 @@
 
 <script setup lang="ts">
 import { inject, computed } from 'vue'
-import { ChevronDown, ChevronRight, MoreHorizontal, Star } from '@lucide/vue'
+import { ChevronDown, ChevronRight, MoreHorizontal, Star, Lock } from '@lucide/vue'
 import type { ConnectionConfig, ConnectionGroup } from '../types/session'
 import type { GroupTreeNode } from '../stores/connectionStore'
 import { useFavoriteStore } from '../stores/favoriteStore'
@@ -373,10 +373,28 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
   height: 1.25rem;
   border-radius: var(--radius-sm);
   flex-shrink: 0;
+  position: relative;
   transition: background 0.12s ease;
   /* Category color from the connectionTypes registry via --conn-color;
      --text-muted when the type is unknown. */
   color: var(--conn-color, var(--text-muted));
+}
+/* Read-only connections (dbReadonly): warning lock badge pinned to the
+   bottom-right of the type-icon chip; tooltip explains it. Same style as
+   SidebarPanels. */
+.conn-readonly-badge {
+  position: absolute;
+  left: -0.22rem;
+  bottom: -0.16rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--warning);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 1px var(--bg-primary, #fff);
 }
 
 .conn-details {

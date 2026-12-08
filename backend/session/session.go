@@ -175,6 +175,13 @@ type ConnectionConfig struct {
 	DBType   string `json:"dbType,omitempty"`   // "mysql", "postgres", "rqlite", "oracle", "sqlserver", "dm", "redis", "mongodb", "elasticsearch"
 	DBName   string `json:"dbName,omitempty"`   // default database name
 	DBParams string `json:"dbParams,omitempty"` // extra DSN query parameters, e.g. "sslmode=require&connect_timeout=30"
+	// DBReadonly marks the connection as read-only at the client level: the
+	// backend refuses every write path (free-form SQL gets a statement check,
+	// structured write bindings are refused outright; mysql/postgres
+	// additionally get a session-level READ ONLY fallback via DSN params).
+	// The account itself keeps its grants — this guards against accidental
+	// writes, not against a determined user with the credentials.
+	DBReadonly bool `json:"dbReadonly,omitempty"`
 	// Elasticsearch / OpenSearch fields
 	EsUseSSL     bool   `json:"esUseSsl,omitempty"`     // use HTTPS
 	EsPathPrefix string `json:"esPathPrefix,omitempty"` // optional path prefix, e.g. "/es"
@@ -531,6 +538,13 @@ type Session interface {
 	IsZmodemMode() bool
 }
 
+// ReadonlySession is implemented by sessions honoring the dbReadonly
+// connection option. The database bindings use it (type-asserted) to refuse
+// write operations on read-only sessions.
+type ReadonlySession interface {
+	Readonly() bool
+}
+
 type baseSession struct {
 	id               string
 	sessionType      string
@@ -539,6 +553,10 @@ type baseSession struct {
 	onDataCallback   func([]byte)
 	onBinaryCallback func([]byte)
 	onStatusCallback func(SessionStatus)
+	// readonly marks a session opened with the dbReadonly connection option
+	// (database/redis/mongodb/elasticsearch sessions only). Set once at
+	// Connect from the config; read through Readonly().
+	readonly bool
 	// statusListeners are ADDITIONAL status observers (AddStatusListener),
 	// fired after onStatusCallback. Cross-cutting concerns (the Android
 	// foreground-keepalive counter) register here so they survive the App
@@ -665,6 +683,14 @@ const (
 
 func (s *baseSession) ID() string            { return s.id }
 func (s *baseSession) Type() string          { return s.sessionType }
+
+// Readonly reports whether the session was opened with the dbReadonly
+// connection option (client-side write gate).
+func (s *baseSession) Readonly() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.readonly
+}
 func (s *baseSession) Title() string         { return s.title }
 func (s *baseSession) Status() SessionStatus { s.mu.RLock(); defer s.mu.RUnlock(); return s.status }
 

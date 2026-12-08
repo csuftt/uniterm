@@ -35,11 +35,23 @@ type ExecResult struct {
 	LastInsertID int64 `json:"lastInsertId"`
 }
 
+// defaultResultLimit caps ad-hoc SELECT results when the user did not write
+// any limit clause themselves (DataGrip-style auto limit): a bare
+// `SELECT * FROM huge_table` must not drag a multi-million-row result into
+// the UI. Queries WITH an explicit LIMIT/OFFSET/FETCH/TOP/FIRST are left
+// untouched. The cap is a scan-time stop (HasMore=true), not a SQL rewrite,
+// so it works uniformly across all 30+ dialects.
+const defaultResultLimit = 100
+
 func ExecuteQuery(p Provider, db *sql.DB, dbName, sqlStr string) (*QueryResult, error) {
-	return executeQueryArgs(p, db, dbName, sqlStr, nil)
+	maxRows := 0
+	if !hasLimitClause(sqlStr) {
+		maxRows = defaultResultLimit
+	}
+	return executeQueryArgs(p, db, dbName, sqlStr, nil, maxRows)
 }
 
-func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any) (*QueryResult, error) {
+func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any, maxRows int) (*QueryResult, error) {
 	ctx, cancel := dbCtx(db, queryTimeout)
 	defer cancel()
 	conn, err := db.Conn(ctx)
@@ -65,6 +77,7 @@ func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any)
 
 	guids := guidColumns(rows)
 	var result []map[string]any
+	truncated := false
 	for rows.Next() {
 		values := make([]any, len(cols))
 		valuePtrs := make([]any, len(cols))
@@ -79,6 +92,12 @@ func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any)
 			row[col] = scanToAnyCol(values[i], isGuidCol(guids, i))
 		}
 		result = append(result, row)
+		if maxRows > 0 && len(result) >= maxRows {
+			// Stop reading; the driver closes the cursor behind us. The UI
+			// shows HasMore so the user knows the result was cut short.
+			truncated = true
+			break
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -92,7 +111,32 @@ func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any)
 	if len(result) == 0 {
 		return &QueryResult{Columns: columns, Rows: []map[string]any{}}, nil
 	}
-	return &QueryResult{Columns: columns, Rows: result}, nil
+	return &QueryResult{Columns: columns, Rows: result, HasMore: truncated}, nil
+}
+
+// hasLimitClause reports whether the statement already carries a
+// row-limiting clause: LIMIT/OFFSET/FETCH at paren depth 0, or MSSQL
+// `SELECT TOP n` / Informix `SELECT FIRST n` right after the leading verb.
+// Best-effort by design: a false positive (an unquoted column named "first")
+// only skips the default cap, and a false negative cannot break an explicit
+// limit since LIMIT/OFFSET/FETCH are reserved words in every engine that
+// supports them.
+func hasLimitClause(sqlStr string) bool {
+	words := sqlWords(sqlStr)
+	for idx, w := range words {
+		if w.depth > 0 {
+			continue
+		}
+		switch w.text {
+		case "limit", "offset", "fetch":
+			return true
+		case "top", "first":
+			if idx == 1 || (idx == 2 && words[0].text == "select" && (words[1].text == "all" || words[1].text == "distinct")) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func ExecuteStatement(p Provider, db *sql.DB, dbName, sqlStr string) (*ExecResult, error) {

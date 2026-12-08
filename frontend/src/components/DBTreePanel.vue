@@ -15,6 +15,7 @@
         <MoreHorizontal :size="'0.875rem'" />
       </button>
       <Menu ref="moreMenuRef" v-model:visible="moreMenuVisible" align="end">
+        <MenuItem @click="onMoreNewQuery">{{ t('db.newQuery') }}</MenuItem>
         <MenuItem :class="{ disabled: !canCreateDatabase }" @click="onMoreNewDatabase">{{ t('db.newDatabase') }}</MenuItem>
         <MenuItem @click="onMoreNewTable">{{ t('db.newTable') }}</MenuItem>
         <MenuDivider />
@@ -1304,6 +1305,13 @@ function onMoreNewTable() {
 function onMoreRefresh() {
   moreMenuVisible.value = false
   loadTree()
+}
+
+function onMoreNewQuery() {
+  moreMenuVisible.value = false
+  // Console target: the browsed/active database, else the first known one
+  // (onNewQuery falls back to the connection's default db when empty).
+  emit('newQuery', props.activeDb || selectedDb.value || databases.value[0]?.name || '')
 }
 
 // ── New Database / Table dialogs ──

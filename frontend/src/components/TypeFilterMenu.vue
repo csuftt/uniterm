@@ -2,6 +2,8 @@
   <Menu ref="menuRef" :align="align" v-model:visible="visible">
     <MenuItem :class="{ active: modelValue === 'all' }" @click="onSelect('all')">{{ t('sidebar.filterAll') }}</MenuItem>
     <MenuSubmenu v-for="grp in groups" :key="grp.key" :label="grp.label">
+      <!-- "全部" = the whole first level: every type in this category -->
+      <MenuItem :class="{ active: modelValue === grp.key }" @click="onSelect(grp.key)">{{ t('sidebar.filterAll') }}</MenuItem>
       <MenuItem
         v-for="it in grp.items"
         :key="it.key"

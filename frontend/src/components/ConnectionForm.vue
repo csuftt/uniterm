@@ -616,6 +616,12 @@
                 <el-form-item v-if="form.type === 'database' || form.type === 'mongodb'" :label="t('db.params')">
                   <el-input v-model="form.dbParams" :placeholder="defaultParamsHint" style="width:100%" />
                 </el-form-item>
+                <el-form-item v-if="isDatabaseFlavor" :label="t('conn.dbReadonly')">
+                  <div class="nla-row">
+                    <el-switch v-model="form.dbReadonly" />
+                    <span class="field-hint hint-after-switch">{{ t('conn.dbReadonlyHint') }}</span>
+                  </div>
+                </el-form-item>
                 <el-form-item v-if="form.type === 'redis'" :label="t('conn.redisKeySeparator')">
                   <el-input v-model="form.redisKeySeparator" style="width: 100%" />
                 </el-form-item>
@@ -1338,6 +1344,11 @@ const isRedisSentinel = computed(() =>
 const isElasticsearch = computed(() =>
   form.type === 'elasticsearch' || form.type === 'opensearch'
 )
+// Every database flavor the read-only switch applies to: the SQL family
+// ('database' + dbType) plus the standalone Redis/MongoDB/ES types.
+const isDatabaseFlavor = computed(() =>
+  form.type === 'database' || form.type === 'mongodb' || form.type === 'redis' || isElasticsearch.value
+)
 const isEsApiKey = computed(() =>
   isElasticsearch.value && form.authType === 'apikey'
 )
@@ -1384,6 +1395,7 @@ const form = reactive<ConnectionConfig>({
   dbType: '',
   dbName: '',
   dbParams: '',
+  dbReadonly: false,
   esUseSsl: false,
   esPathPrefix: '',
   esSkipVerify: false,
@@ -1877,6 +1889,7 @@ function resetForm() {
   form.esPathPrefix = ''
   form.esSkipVerify = false
   form.redisMode = 'standalone'
+  form.dbReadonly = false
   form.redisMasterName = ''
   form.redisSentinels = ''
   form.redisKeySeparator = ':'
@@ -2228,6 +2241,12 @@ function normalizeForm(): ConnectionConfig {
   // tunnel field (tunnelSSHConnId).
   if (normalized.type !== 'web') {
     normalized.webInsecureTls = false
+  }
+  // The read-only switch only applies to database flavors; clear it when the
+  // connection is switched to another type so stale values never persist
+  // (same semantics as the web cleanup above).
+  if (!(normalized.type === 'database' || normalized.type === 'mongodb' || normalized.type === 'redis' || normalized.type === 'elasticsearch' || normalized.type === 'opensearch')) {
+    normalized.dbReadonly = false
   }
   const redisSentinel = normalized.type === 'redis' && normalized.redisMode === 'sentinel'
   if (redisSentinel) {
