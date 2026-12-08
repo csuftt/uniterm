@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, computed } from 'vue'
-import type { Tab, TerminalTab, WorkspaceTab, StartTab, PanelLayout, LayoutNode } from '../types/workspace'
+import type { Tab, TerminalTab, WorkspaceTab, StartTab, ManageTab, PanelLayout, LayoutNode } from '../types/workspace'
 import type { IProgressState } from '@xterm/addon-progress'
 import { usePanelStore } from './panelStore'
 import { t } from '../i18n'
@@ -312,6 +312,19 @@ export const useTabStore = defineStore('tab', () => {
     return tab
   }
 
+  // The management tab hosts a management session (the AI editing uniTerm's
+  // own configuration); like the start tab it owns no panel.
+  function createManageTab(): ManageTab {
+    const tab: ManageTab = {
+      type: 'manage',
+      id: genId('manage-tab'),
+      name: t('manage.tabName')
+    }
+    tabState.tabs.splice(insertIndexAfterActive(), 0, tab)
+    tabState.activeTabId = tab.id
+    return tab
+  }
+
   function createWorkspaceTab(name: string, panelIds: string[], layout: PanelLayout): WorkspaceTab {
     const tab: WorkspaceTab = {
       type: 'workspace',
@@ -345,7 +358,7 @@ export const useTabStore = defineStore('tab', () => {
 
     // Clear AI lock if locked panel was in this tab
     const removedPanelIds: string[] = (() => {
-      if (removed.type === 'start') return []
+      if (removed.type === 'start' || removed.type === 'manage') return []
       if (removed.type === 'workspace') return removed.panelIds
       return [removed.panelId]
     })()
@@ -960,6 +973,7 @@ export const useTabStore = defineStore('tab', () => {
     createTab,
     replaceStartWithTab,
     createStartTab,
+    createManageTab,
     createWorkspaceTab,
     closeTab,
     setActiveTab,

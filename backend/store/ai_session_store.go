@@ -25,6 +25,10 @@ type AISessionEntry struct {
 	UpdatedAt      int64             `json:"updatedAt"`
 	Messages       []AIMessageEntry  `json:"messages"`
 	ContextSummary *AIContextSummary `json:"contextSummary,omitempty"`
+	// Kind marks what the conversation drives: "manage" is a management
+	// session (the AI editing uniTerm's configuration with the built-in
+	// management tools); empty is a terminal session.
+	Kind string `json:"kind,omitempty"`
 }
 
 // AIContextSummary is a checkpoint for API context only. Messages remain intact.

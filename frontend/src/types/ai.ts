@@ -81,6 +81,10 @@ export interface AISession {
   updatedAt: number
   messages: AIMessage[]
   contextSummary?: AIContextSummary
+  // What the conversation drives. 'manage' is a management session: the AI
+  // edits uniTerm's own configuration (see services/manageAgent.ts) with the
+  // management tools only. Absent means a terminal session.
+  kind?: 'manage'
   // True while the name is still the auto-derived default (terminal label,
   // optionally combined with the first message) and may be re-composed by
   // the first user message. Cleared by manual rename or explicit naming.

@@ -41,6 +41,10 @@
         <el-icon><LayoutDashboard :size="'0.875rem'" /></el-icon>
         {{ t('workspace.newWorkspace') }}
       </button>
+      <button v-if="!webServerMode" class="start-action-btn" @click="emit('open-manage')">
+        <el-icon><Bot :size="'0.875rem'" /></el-icon>
+        {{ t('startTab.aiManage') }}
+      </button>
       <div v-if="supportsLocalTerminal()" class="start-action-btn-group">
         <button class="start-action-btn" @click="handleDefaultLocalTerminal">
           <el-icon><Laptop :size="'0.875rem'" /></el-icon>
@@ -368,6 +372,7 @@ import { useTabStore } from '../stores/tabStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useI18n } from '../i18n'
 import { supportsLocalTerminal } from '../utils/platform'
+import { isWebServerMode } from '../services/webSftpBridge'
 import { GetRecentConnections } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { formatConnSubtitle, formatTypeFilterLabel, matchTypeFilter } from '../utils/quickConnect'
 import { matchesSearchText } from '../utils/pinyinSearch'
@@ -375,7 +380,7 @@ import { connectionTypeIcon as connTypeIcon, connectionTypeLabel as connTypeLabe
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { START_PAGE_BLOCK_LABEL_KEYS, type StartPageBlock } from '../types/settings'
 import MenuItem from './MenuItem.vue'
-import { Filter, Plus, Laptop, Server, Zap, MoreHorizontal, ChevronDown, ChevronUp, Settings, Star, LayoutDashboard } from '@lucide/vue'
+import { Filter, Plus, Laptop, Server, Zap, MoreHorizontal, ChevronDown, ChevronUp, Settings, Star, LayoutDashboard, Bot } from '@lucide/vue'
 
 const props = defineProps<{
   tab: StartTab
@@ -392,9 +397,14 @@ const emit = defineEmits<{
   'edit-connection': [config: ConnectionConfig]
   'change-group': [config: ConnectionConfig]
   'change-group-ids': [ids: string[]]
+  'open-manage': []
 }>()
 
 const { t } = useI18n()
+// uniTerm's management tools are desktop only (the Go side registers none in
+// server mode), so the start page does not offer the entry there.
+const webServerMode = ref(false)
+isWebServerMode().then((v) => { webServerMode.value = v })
 // Directory cards read the folder color from the connectionTypes registry
 // ('group' category); the closed/open icon pair comes via groupIcon().
 const groupColor = connectionTypeColorOfKind('group')

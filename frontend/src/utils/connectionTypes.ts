@@ -11,7 +11,7 @@
 // are not connection types and stay local to their consumers.
 import type { Component } from 'vue'
 import {
-  Activity, AppWindow, ArrowLeftRight, Box, Boxes, Cable, Cloud, Database, DatabaseSearch,
+  Activity, AppWindow, ArrowLeftRight, Bot, Box, Boxes, Cable, Cloud, Database, DatabaseSearch,
   DatabaseZap, FileBox, FileUp, Folder, FolderOpen, FolderUp, Folders, Globe, HardDrive, Laptop,
   LaptopMinimal, LayoutDashboard, Layers, Monitor, MonitorCloud, MonitorSmartphone,
   MoreHorizontal, Settings, ShipWheel, SquarePlus, SquareTerminal, Terminal, Wrench, Zap,
@@ -126,6 +126,8 @@ export const CONNECTION_TYPES: ConnectionTypeInfo[] = [
   { type: 'netscan', label: 'Network Scan', icon: Activity, category: 'other', formHidden: true },
   { type: 'tools', label: 'Tools', icon: Wrench, category: 'other', formHidden: true },
   { type: 'start', label: 'Start', icon: SquarePlus, category: 'other', formHidden: true },
+  // The management tab (a management session with the AI): icon/label only.
+  { type: 'manage', label: 'AI Manage', labelKey: 'manage.tabName', icon: Bot, category: 'other', formHidden: true },
   // Connection groups (directories): sidebar tree headers and start-page
   // group cards. Not a persisted connection type; carries the closed/open
   // folder icon pair so every consumer renders groups the same way. Its own

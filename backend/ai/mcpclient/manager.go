@@ -39,6 +39,10 @@ type DiscoveredTool struct {
 	QualifiedName string `json:"qualifiedName"`
 	Description   string `json:"description"`
 	InputSchema   any    `json:"inputSchema,omitempty"`
+	// Annotations carries the server's readOnlyHint / destructiveHint. The
+	// built-in management tools (uniterm_manage) are approval-gated by them
+	// in the AI panel.
+	Annotations *mcp.ToolAnnotations `json:"annotations,omitempty"`
 }
 
 // Conn is one live external server connection.
@@ -49,6 +53,9 @@ type Conn struct {
 	// err records the last connect/list failure for status display; a conn
 	// with a non-nil err is skipped by ListTools/CallTool.
 	err error
+	// builtin marks an in-process server (the management tools) that has no
+	// persisted config: Reload never reconciles it and never redials it.
+	builtin bool
 
 	// reconnectMu serializes reconnect attempts for this conn so concurrent
 	// tool calls after a dropped connection trigger exactly one redial.
@@ -190,6 +197,10 @@ func (m *Manager) Reload(ctx context.Context) {
 			log.Writef("mcpclient: skip %q: %v", cfg.Name, err)
 			continue
 		}
+		if m.isBuiltin(cfg.Name) {
+			log.Writef("mcpclient: skip %q: the name is reserved for the built-in server", cfg.Name)
+			continue
+		}
 		wanted[cfg.Name] = true
 		if !cfg.Enabled {
 			m.closeConn(cfg.Name)
@@ -200,12 +211,44 @@ func (m *Manager) Reload(ctx context.Context) {
 
 	m.mu.Lock()
 	for name, c := range m.conns {
+		if c.builtin {
+			continue
+		}
 		if !wanted[name] {
 			m.closeLocked(c)
 			delete(m.conns, name)
 		}
 	}
 	m.mu.Unlock()
+}
+
+// AddBuiltin registers an in-process server — uniTerm's own management tools
+// (see backend/ai/mgmt) — as a permanent connection. It is not backed by a
+// persisted config, so Reload leaves it alone and its name is reserved;
+// CloseAll still tears it down.
+func (m *Manager) AddBuiltin(ctx context.Context, name string, session Session) error {
+	tools, err := listTools(ctx, session, name)
+	if err != nil {
+		_ = session.Close()
+		return err
+	}
+	m.mu.Lock()
+	if old, ok := m.conns[name]; ok {
+		m.closeLocked(old)
+	}
+	m.conns[name] = &Conn{cfg: store.MCPClientConfig{Name: name, Enabled: true}, session: session, tools: tools, closeCh: make(chan struct{}), builtin: true}
+	m.mu.Unlock()
+	log.Writef("mcpclient: built-in %q connected, %d tools", name, len(tools))
+	return nil
+}
+
+// isBuiltin reports whether a configured server's name would shadow a
+// built-in connection once sanitized into a tool namespace.
+func (m *Manager) isBuiltin(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.conns[sanitize(name)]
+	return ok && c.builtin
 }
 
 func (m *Manager) ensureConn(ctx context.Context, cfg store.MCPClientConfig) {
@@ -282,6 +325,7 @@ func listTools(ctx context.Context, s Session, server string) ([]DiscoveredTool,
 			QualifiedName: QualifiedName(server, t.Name),
 			Description:   t.Description,
 			InputSchema:   t.InputSchema,
+			Annotations:   t.Annotations,
 		})
 	}
 	return out, nil

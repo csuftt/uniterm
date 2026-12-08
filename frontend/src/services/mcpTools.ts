@@ -18,6 +18,9 @@ export interface RemoteMCPTool {
   qualifiedName: string
   description: string
   inputSchema?: unknown
+  // The server's risk hints (MCP tool annotations). uniTerm's built-in
+  // management tools are approval-gated by them in manageAgent.ts.
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } | null
 }
 
 export interface AgentToolEntry {
@@ -61,11 +64,14 @@ export function toAgentToolEntry(t: RemoteMCPTool): AgentToolEntry {
     properties?: Record<string, unknown>
     required?: string[]
   }
+  // The built-in management tools describe themselves; only a user-added
+  // external server needs the provenance note.
+  const suffix = isManageTool(t.qualifiedName)
+    ? ''
+    : `\n\n[External MCP tool from server "${t.server}". Call it directly; arguments follow its input schema.]`
   return {
     name: t.qualifiedName,
-    description:
-      (t.description || `External MCP tool ${t.name} (server: ${t.server})`) +
-      `\n\n[External MCP tool from server "${t.server}". Call it directly; arguments follow its input schema.]`,
+    description: (t.description || `External MCP tool ${t.name} (server: ${t.server})`) + suffix,
     input_schema: {
       type: 'object',
       properties: schema.properties ?? {},
@@ -83,4 +89,14 @@ export const REMOTE_TOOL_PREFIX = 'mcp__'
 
 export function isRemoteMCPTool(name: string): boolean {
   return name.startsWith(REMOTE_TOOL_PREFIX)
+}
+
+// uniTerm's own management tools (backend/ai/mgmt) ride on the client manager
+// as a built-in server with this name, so their qualified names carry this
+// prefix: mcp__uniterm_manage__<tool>.
+export const MANAGE_SERVER = 'uniterm_manage'
+const MANAGE_TOOL_PREFIX = `${REMOTE_TOOL_PREFIX}${MANAGE_SERVER}__`
+
+export function isManageTool(name: string): boolean {
+  return name.startsWith(MANAGE_TOOL_PREFIX)
 }

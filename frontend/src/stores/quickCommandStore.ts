@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { SaveQuickCommands, LoadQuickCommands } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { Events } from '@wailsio/runtime'
 
 export interface QuickCommand {
   id: string
@@ -44,6 +45,17 @@ export const useQuickCommandStore = defineStore('quickCommands', () => {
   const groups = ref<QuickCommandGroup[]>([])
   const commands = ref<QuickCommand[]>([])
   const loaded = ref(false)
+
+  // Changes made outside this store — the AI's management tools, a sync pull
+  // — replace the in-memory lists. Before this listener the panel only ever
+  // saw its own edits and stayed stale until a restart.
+  Events.On('store:quickCommands:changed', (ev) => {
+    const data = ev.data as Partial<QuickCommandData> | null
+    if (!data) return
+    if (Array.isArray(data.groups)) groups.value = data.groups
+    if (Array.isArray(data.commands)) commands.value = data.commands
+    loaded.value = true
+  })
 
   async function load() {
     if (loaded.value) return

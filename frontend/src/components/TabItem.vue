@@ -99,9 +99,9 @@
         <MenuItem v-if="tab.type === 'terminal'" :shortcut="menuShortcut('lockAI')" @click="toggleAiLock">
           {{ isAILocked ? t('terminal.aiLocked') : t('terminal.lockAI') }}
         </MenuItem>
-        <MenuItem v-if="tab.type !== 'start' && tab.type !== 'settings' && tab.type !== 'netscan'" @click="startEdit">{{ t('tab.rename') }}</MenuItem>
+        <MenuItem v-if="tab.type !== 'start' && tab.type !== 'settings' && tab.type !== 'netscan' && tab.type !== 'manage'" @click="startEdit">{{ t('tab.rename') }}</MenuItem>
         <MenuItem v-if="hasLocatableConnection" @click="locateHost">{{ t('tab.locate') }}</MenuItem>
-        <MenuItem v-if="tab.type !== 'start' && tab.type !== 'settings' && tab.type !== 'netscan'" @click="toggleLock">
+        <MenuItem v-if="tab.type !== 'start' && tab.type !== 'settings' && tab.type !== 'netscan' && tab.type !== 'manage'" @click="toggleLock">
           {{ tab.locked ? t('tab.unlock') : t('tab.lock') }}
         </MenuItem>
       </MenuSubmenu>
@@ -397,7 +397,7 @@ const hasActiveTransfers = computed(() => {
 })
 
 const isDisconnected = computed(() => {
-  if (props.tab.type === 'start' || props.tab.type === 'settings' || props.tab.type === 'netscan') return false
+  if (props.tab.type === 'start' || props.tab.type === 'settings' || props.tab.type === 'netscan' || props.tab.type === 'manage') return false
   // Tools likewise: a pure UI tab whose backing panel has no session, so the
   // session lookup below would permanently flag it "disconnected" (half-gray
   // tab label). (string compare: TabType's union predates the tools tab.)
@@ -529,7 +529,7 @@ const hasServerHost = computed(() => !!serverHost.value)
 // exactly the tabs where the submenu disappears (broadcast stays top-level
 // and is not counted here).
 const hasTabMenu = computed(() => {
-  if (props.tab.type !== 'start' && props.tab.type !== 'settings' && props.tab.type !== 'netscan') return true
+  if (props.tab.type !== 'start' && props.tab.type !== 'settings' && props.tab.type !== 'netscan' && props.tab.type !== 'manage') return true
   return props.tab.type === 'terminal' || hasLocatableConnection.value || hasServerHost.value
 })
 

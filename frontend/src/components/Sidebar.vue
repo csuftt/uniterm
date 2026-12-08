@@ -16,9 +16,23 @@
       ref="stripHeaderEl"
       class="dock-strip"
       @contextmenu.prevent="onTabStripContextMenu"
+      @dblclick="onStripDblClick"
       @dragover="onStripDragOver"
       @drop.prevent="onStripDrop"
     >
+      <!-- App brand mark: the left dock is what reaches the window's
+           top-left corner (App.vue), so it anchors here. Just an image — its
+           area drags the window like the strip's blank stretch. -->
+      <div
+        v-if="brandMark"
+        ref="brandMarkEl"
+        class="brand-mark"
+        role="img"
+        aria-label="uniTerm"
+        title="uniTerm"
+      >
+        <img src="/favicon.png" alt="" draggable="false" />
+      </div>
       <button
         v-for="key in stripVisibleKeys"
         :key="key"
@@ -247,12 +261,19 @@ const props = defineProps<{
   /** Left dock only: App-owned strip visibility (sidebarVisible). The
    *  bottom/right docks derive their visibility from uiLayout. */
   visible?: boolean
+  /** Left dock only: put the app brand mark at the head of the strip. App
+   *  passes the tab strip's decision here (AppHeader's showBrandMark). */
+  brandMark?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'collapse'): void
   /** A view was activated from this strip (tab click / overflow menu). */
   (e: 'select', view: string): void
+  /** Left dock only: its strip's blank stretch was double-clicked. The strip
+   *  moves the window like the tab strip does (see the drag rules in the
+   *  style), so a double-click there maximises or restores. */
+  (e: 'toggle-maximise'): void
 }>()
 
 const { t, locale } = useI18n()
@@ -413,6 +434,7 @@ const iconSize = computed(() => (props.dock === 'bottom' ? '0.75rem' : '0.875rem
 // last visible slot, re-derived on every fit change (display-only).
 const stripHeaderEl = ref<HTMLElement | null>(null)
 const stripActionsEl = ref<HTMLElement | null>(null)
+const brandMarkEl = ref<HTMLElement | null>(null)
 const probeEl = ref<HTMLElement | null>(null)
 const {
   visibleKeys: stripVisibleKeys,
@@ -425,6 +447,16 @@ const {
   labelFor: (key) => t(tabTitleKey(key)),
   probeEl,
   labelExtra: props.dock === 'bottom' ? 32 : 34, // padding 16 + icon 12/14 + gap 4
+  leadingEl: brandMarkEl,
+})
+
+// The brand mark arriving or leaving changes the room the tabs have without
+// resizing the strip, so the fit has to be redone by hand.
+watch(() => props.brandMark, async () => {
+  await nextTick()
+  stripRecompute()
+  await nextTick()
+  stripRecompute()
 })
 
 // "..." menu select: activating the view is all that's needed — rule ③
@@ -523,6 +555,17 @@ const tabStripMenuRef = ref<InstanceType<typeof PanelStripMenu> | null>(null)
 function onTabStripContextMenu(e: MouseEvent) {
   // Right-click on the strip's empty area: visibility toggles only.
   tabStripMenuRef.value?.openAt(e.clientX, e.clientY)
+}
+
+// The left dock reaches the window's top edge and its strip moves the window
+// like the tab strip does (drag rules in the style), so a double-click on
+// its blank stretch maximises or restores the same way. App owns the window
+// state, so the shell only asks; a double-click on one of the strip's
+// buttons is two clicks of that button and stays one.
+function onStripDblClick(e: MouseEvent) {
+  if (props.dock !== 'sidebar') return
+  if ((e.target as HTMLElement).closest('button')) return
+  emit('toggle-maximise')
 }
 
 // Right-click on a specific tab: the "move to" submenu acts on that tab.
@@ -784,6 +827,18 @@ defineExpose({
   padding: 0.375rem 0.375rem 0;
 }
 
+/* The left dock reaches the window's top edge (App.vue), so the blank
+   stretch of its strip moves the window the way the tab strip does. Wails
+   reads the property off the pressed element, and it inherits, so the
+   strip's buttons opt back out. */
+.dock-panel[class*="sidebar"] .dock-strip {
+  --wails-draggable: drag;
+}
+
+.dock-panel[class*="sidebar"] .dock-strip :is(.dock-tab, .panel-more-btn, .icon-btn) {
+  --wails-draggable: no-drag;
+}
+
 .dock-panel[class*="bottom-panel"] .dock-strip {
   padding: 0.375rem 0.375rem;
   border-bottom: 1px solid var(--border-subtle);
@@ -796,6 +851,31 @@ defineExpose({
 
 .dock-strip.drag-over {
   background: var(--bg-hover);
+}
+
+/* App brand mark at the head of the left dock's strip: a 1.25rem box showing
+   the 1.5rem icon cropped to a rounded square, centred like the strip's tabs.
+   Kept to the strip's own gap on its right: at the default dock width every
+   tab, the active one's name included, only just fits beside it. */
+.brand-mark {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  overflow: hidden;
+  border-radius: 0.3125rem;
+  position: relative;
+}
+
+.brand-mark img {
+  width: 1.5rem;
+  height: 1.5rem;
+  max-width: none;
+  max-height: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 .dock-tab {

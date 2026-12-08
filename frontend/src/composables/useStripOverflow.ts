@@ -18,6 +18,10 @@ export interface StripOverflowOptions {
   iconFallback?: number
   /** Chrome around the label text: padding + icon + gap (px). */
   labelExtra?: number
+  /** Item ahead of the tabs that is not one of them (the left dock's brand
+   *  mark): its box, right margin and the gap behind it come out of the room
+   *  the tabs may fill. */
+  leadingEl?: Ref<HTMLElement | null>
 }
 
 /**
@@ -79,10 +83,11 @@ export function useStripOverflow(
     return el?.offsetWidth ?? 0
   }
 
+  // A labeled tab is padding + icon + gap + text, and labelExtra covers the
+  // first three; the square icon button's width belongs to the icon-only form.
   function tabWidth(key: string, labeled: boolean): number {
-    const base = iconCache.get(key) ?? iconFallback()
-    if (!labeled) return base
-    return base + (opts.labelExtra ?? 34) + probeTextWidth(key)
+    if (labeled) return (opts.labelExtra ?? 34) + probeTextWidth(key)
+    return iconCache.get(key) ?? iconFallback()
   }
 
   function recompute() {
@@ -90,8 +95,12 @@ export function useStripOverflow(
     if (!header) return
     measureVisibleTabs()
     const gap = parseFloat(getComputedStyle(header).columnGap) || 0
+    const leading = opts.leadingEl?.value
+    const leadingWidth = leading
+      ? leading.offsetWidth + (parseFloat(getComputedStyle(leading).marginRight) || 0) + gap
+      : 0
     // 2px slack so fractional widths never spill past the panel edge
-    const avail = header.clientWidth - (actionsEl.value?.offsetWidth ?? 0) - 2
+    const avail = header.clientWidth - (actionsEl.value?.offsetWidth ?? 0) - leadingWidth - 2
 
     const order = tabKeys.value
     const active = opts.getActive()

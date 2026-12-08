@@ -55,7 +55,17 @@ export type LayoutNode =
 
 // ── Tab types ──
 
-export type Tab = TerminalTab | SettingsTab | WorkspaceTab | SFTPTab | RDPTab | VNCTab | SPICETab | DBTab | MonitorTab | StartTab | K8sTab | ContainerTab | X11DesktopTab | NetscanTab | WebTab | ToolsTab
+export type Tab = TerminalTab | SettingsTab | WorkspaceTab | SFTPTab | RDPTab | VNCTab | SPICETab | DBTab | MonitorTab | StartTab | K8sTab | ContainerTab | X11DesktopTab | NetscanTab | WebTab | ToolsTab | ManageTab
+
+// The management tab: where a management session is typed (the AI editing
+// uniTerm's own configuration, see services/manageAgent.ts). Like the start
+// tab it owns no panel; the conversation itself lives in the AI panel.
+export interface ManageTab {
+  type: 'manage'
+  id: string
+  name: string
+  locked?: boolean
+}
 
 export interface ToolsTab {
   type: 'tools'

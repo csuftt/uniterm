@@ -318,3 +318,37 @@ func TestIsConnError(t *testing.T) {
 		t.Error("nil is not a conn error")
 	}
 }
+
+// uniTerm's own management tools ride on the manager as a built-in connection
+// (see backend/ai/mgmt). Reload must leave it alone, its annotations must
+// reach the AI panel, and a persisted config that would shadow its tool
+// namespace is skipped.
+func TestBuiltinConnSurvivesReloadAndReservesName(t *testing.T) {
+	ctx := context.Background()
+	fs := &fakeSession{tools: []*mcp.Tool{{
+		Name:        "ping",
+		Description: "echo back",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}}}
+	m := NewManager(store.NewMCPClientStore(t.TempDir()))
+	if err := m.AddBuiltin(ctx, "uniterm_manage", fs); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := store.MCPClientConfig{Name: "uniTerm Manage", Transport: store.MCPTransportStreamableHTTP, URL: "http://127.0.0.1:1/mcp", Enabled: true}
+	if err := m.store.Save([]store.MCPClientConfig{cfg}); err != nil {
+		t.Fatal(err)
+	}
+	m.Reload(ctx)
+
+	tools := m.ListTools()
+	if len(tools) != 1 || tools[0].QualifiedName != "mcp__uniterm_manage__ping" {
+		t.Fatalf("tools = %+v", tools)
+	}
+	if tools[0].Annotations == nil || !tools[0].Annotations.ReadOnlyHint {
+		t.Errorf("annotations must be passed through: %+v", tools[0].Annotations)
+	}
+	if out, err := m.CallTool(ctx, "mcp__uniterm_manage__ping", nil); err != nil || out != "echo:ping" {
+		t.Errorf("call = %q, %v", out, err)
+	}
+}

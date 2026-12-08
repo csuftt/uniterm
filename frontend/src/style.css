@@ -83,6 +83,9 @@
   --radius-md: 0.5rem;
   --radius-lg: 0.5rem;
 
+  /* Tab strip (AppHeader.vue) */
+  --header-height: 2.625rem;
+
   /* Scrollbar */
   --scrollbar-thumb: rgba(255, 255, 255, 0.22);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36);
@@ -1725,7 +1728,9 @@ button:disabled,
      normal island edge instead of a line flush against the screen border. */
   .main-content .sidebar:not(.collapsed) {
     position: absolute;
-    inset: 0 0.25rem 0.25rem;
+    /* Under the tab strip, which sits inside .main-content as well */
+    inset: var(--header-height) 0.25rem 0.25rem;
+    margin-top: 0;
     width: auto !important;
     max-width: 100%;
     z-index: 100;

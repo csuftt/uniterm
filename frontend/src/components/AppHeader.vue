@@ -14,11 +14,10 @@
       @close="onClose"
     />
 
-    <!-- Brand mark anchors the tab strip; the panel toggles share the right
-         side unless the split layout is picked (sidebar toggle on the left). -->
-    <div v-if="showBrandMark" class="brand-mark" role="img" aria-label="uniTerm" title="uniTerm">
-      <img src="/favicon.png" alt="" draggable="false" />
-    </div>
+    <!-- Panel toggles share the right side unless the split layout is picked
+         (sidebar toggle on the left). The brand mark is not part of this
+         strip: it sits at the head of the left dock's strip, and App reads
+         showBrandMark below for that. -->
 
     <!-- Split toggle layout: the sidebar toggle sits at the header's left
          edge (the pre-v2 position); the bottom/right toggles stay on the
@@ -466,7 +465,7 @@ function menuShortcut(action: ShortcutAction): string {
 
 const hasActiveConnections = computed(() =>
   tabStore.tabs.some(t => {
-    if (t.type === 'start' || t.type === 'settings' || t.type === 'tools' || t.type === 'netscan') return false
+    if (t.type === 'start' || t.type === 'settings' || t.type === 'tools' || t.type === 'netscan' || t.type === 'manage') return false
     const panelIds = t.type === 'workspace' ? t.panelIds : 'panelId' in t ? [t.panelId] : []
     return panelIds.some(pid => {
       const p = panelStore.getPanel(pid)
@@ -541,6 +540,8 @@ const showWindowControls = computed(
 // The OS title bar already carries the app icon. Wait for the persisted frame
 // choice so the custom logo cannot flash briefly over a native title bar.
 // Phone layouts hide it too: the strip is narrow there and the tabs need the room.
+// The mark itself is drawn by the left dock (it owns the window's top-left
+// corner); these terms are settled here, next to the window controls'.
 const showBrandMark = computed(() =>
   platform.value !== 'darwin' &&
   localStateStore.loaded &&
@@ -579,6 +580,11 @@ async function onMaximise() {
     saveWindowState()
   }, 100)
 }
+
+// The left dock's strip moves the window like this strip does and is
+// double-clicked the same way; App routes that request here, and reads the
+// brand mark's terms for the dock that shows it.
+defineExpose({ toggleMaximise: onMaximise, showBrandMark })
 
 async function linuxMaximise() {
   const maximised = await Window.IsMaximised()
@@ -689,9 +695,10 @@ onUnmounted(() => {
   display: flex;
   /* Content sits flush to the bottom (tight seam to the panels below) and
      the leftover space goes to the top edge, which needs more air than the
-     bottom. 42px = 8px top + 1.75rem row + 6px bottom. */
+     bottom. 42px = 8px top + 1.75rem row + 6px bottom. The height is a root
+     variable: the phone-mode sidebar overlay stops below it. */
   align-items: flex-end;
-  height: 2.625rem;
+  height: var(--header-height);
   padding: 0 0.5rem 0.375rem;
   gap: 0.125rem;
   background: var(--bg-titlebar);
@@ -708,31 +715,6 @@ onUnmounted(() => {
   overflow: hidden;
   justify-content: flex-start;
   align-items: center;
-}
-
-.brand-mark {
-  width: 1.5rem;
-  height: 1.5rem;
-  flex: none;
-  overflow: hidden;
-  border-radius: 0.375rem;
-  position: relative;
-  margin-right: 0.25rem;
-  /* The header row is bottom-aligned; the 1.5rem logo box is 0.25rem shorter
-     than the 1.75rem tabs, so lift it 2px to re-center on the tab row. */
-  margin-bottom: 0.125rem;
-}
-
-.brand-mark img {
-  width: 1.75rem;
-  height: 1.75rem;
-  max-width: none;
-  max-height: none;
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
 }
 
 .app-header.platform-darwin :deep(.window-controls.mac) {

@@ -14,7 +14,8 @@ import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { useSkillStore } from '../stores/skillStore'
-import { loadRemoteMCPTools, toAgentToolEntry, callRemoteMCPTool, isRemoteMCPTool } from './mcpTools'
+import { loadRemoteMCPTools, toAgentToolEntry, callRemoteMCPTool, isRemoteMCPTool, isManageTool } from './mcpTools'
+import { bindManageSession, isManageSession, manageSystemPrompt, buildManageContext, manageToolRisk, formatManageInput, describeManageTargets } from './manageAgent'
 import { GetSkillFile, ListSkillFiles } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { AIAttachment, AIMessage } from '../types/ai'
 import { Events } from '@wailsio/runtime'
@@ -286,12 +287,28 @@ const TOOL_RESULT_MAX_BYTES = 32 * 1024
 const TOOL_RESULT_HEAD_BYTES = 8 * 1024
 const TOOL_RESULT_TAIL_BYTES = 16 * 1024
 
-function capToolResult(text: string): string {
-  if (text.length <= TOOL_RESULT_MAX_BYTES) return text
-  const head = text.slice(0, TOOL_RESULT_HEAD_BYTES)
-  const tail = text.slice(text.length - TOOL_RESULT_TAIL_BYTES)
-  const omitted = text.length - TOOL_RESULT_HEAD_BYTES - TOOL_RESULT_TAIL_BYTES
-  return `${head}\n\n─────── [已截断: 工具结果共 ${text.length} 字节, 已省略 ${omitted} 字节] ────────\n调整工具参数（如 head_lines / tail_lines）或分段调用以查看被截断部分。\n\n${tail}`
+// uniTerm's management tools return the user's own configuration, which is
+// bounded and only useful whole: a connection list with a hole in it reads as
+// connections that do not exist. They get four times the terminal budget.
+const MANAGE_TOOL_RESULT_MAX_BYTES = 128 * 1024
+
+function capToolResult(text: string, maxBytes = TOOL_RESULT_MAX_BYTES, hint = '如 head_lines / tail_lines'): string {
+  if (text.length <= maxBytes) return text
+  // Head and tail keep their shares of the budget (a quarter and a half).
+  const headBytes = maxBytes * TOOL_RESULT_HEAD_BYTES / TOOL_RESULT_MAX_BYTES
+  const tailBytes = maxBytes * TOOL_RESULT_TAIL_BYTES / TOOL_RESULT_MAX_BYTES
+  const head = text.slice(0, headBytes)
+  const tail = text.slice(text.length - tailBytes)
+  const omitted = text.length - headBytes - tailBytes
+  return `${head}\n\n─────── [已截断: 工具结果共 ${text.length} 字节, 已省略 ${omitted} 字节] ───────\n调整工具参数（${hint}）或分段调用以查看被截断部分。\n\n${tail}`
+}
+
+// A management tool's result gets the larger budget; the truncation hint
+// names the way out (its listing tools all filter by folder).
+function capManageToolResult(name: string, text: string): string {
+  return isManageTool(name)
+    ? capToolResult(text, MANAGE_TOOL_RESULT_MAX_BYTES, '按 path 或 group_id 分目录查询')
+    : capToolResult(text)
 }
 
 function formatExecuteResult(result: ExecuteResult): string {
@@ -479,7 +496,11 @@ function buildSkillIndex(): string {
 export async function runAgent(userInput: string, skillName?: string, skillBody?: string, commandBody?: string, attachments?: AIAttachment[]) {
   const store = useAIStore()
 
-  if (!hasActiveSession()) {
+  // A message sent from the management tab belongs to a management session
+  // (the AI editing uniTerm's own configuration, see manageAgent.ts); every
+  // other conversation needs a terminal.
+  const manage = bindManageSession()
+  if (!manage && !hasActiveSession()) {
     // 输入框已禁用，正常流程不会走到这里；兜底直接返回，不写入任何消息
     return
   }
@@ -525,7 +546,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   // "Lock AI". The binding persists for the whole conversation (tab switches
   // don't retarget it) and is cleared by createSession/switchSession.
   const tabStore = useTabStore()
-  if (tabStore.getAILockedPanels().length === 0) {
+  if (!manage && tabStore.getAILockedPanels().length === 0) {
     const activePanel = getActivePanel()
     if (activePanel) tabStore.addAILockedPanel(activePanel.id)
   }
@@ -544,7 +565,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   // message with no prose, so attachments count towards "there is something to
   // send" alongside text, skills and commands.
   if (userInput || (skillName && skillBody) || commandBody || attachments?.length) {
-    const dynamicCtx = buildDynamicContext()
+    const dynamicCtx = manage ? buildManageContext() : buildDynamicContext()
     // skill/command 正文进 _contextHeader（发给模型但 UI 隐藏），content 只留用户原始输入
     let header = dynamicCtx || ''
     if (skillName && skillBody) {
@@ -625,7 +646,12 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   // External MCP client tools: fetched once per run and merged into the tool
   // set. A failing/external server degrades to an empty list (see mcpTools).
   const remoteTools = await loadRemoteMCPTools()
-  const mergedTools = [...AVAILABLE_TOOLS, ...remoteTools.map(toAgentToolEntry)]
+  // A management session gets uniTerm's management tools plus ask_user; a
+  // terminal session never sees them (no token cost, no stray config writes).
+  const manageTools = remoteTools.filter(tool => isManageTool(tool.qualifiedName))
+  const mergedTools = manage
+    ? [...AVAILABLE_TOOLS.filter(tool => tool.name === 'ask_user'), ...manageTools.map(toAgentToolEntry)]
+    : [...AVAILABLE_TOOLS, ...remoteTools.filter(tool => !isManageTool(tool.qualifiedName)).map(toAgentToolEntry)]
 
   let turnCount = 0
   let compactionFailed = false
@@ -689,7 +715,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
 
     const chatOptions: any = {
       configuration,
-      system: buildSystemPrompt(),
+      system: manage ? manageSystemPrompt() : buildSystemPrompt(),
       messages: [],
       tools: mergedTools,
       onChunk: (chunk: string) => {
@@ -1224,16 +1250,56 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       }
+    } else if (isManageTool(tu.name) && !manage) {
+      // The management tools are offered in a management session only: a name
+      // the model came up with in a terminal conversation must not touch the
+      // configuration, whatever the approval mode is.
+      store.addMessage({
+        id: `msg-${Date.now()}`,
+        role: 'tool',
+        content: `[Error calling ${tu.name}: this tool is only available in a management session]`,
+        tool_call_id: tu.id
+      })
     } else if (isRemoteMCPTool(tu.name)) {
-      // External MCP client tool: route straight to the Go manager. Arguments
-      // are passed through as the model supplied them; no terminal/risk gating.
+      // uniTerm's management tools follow the approval mode like the terminal
+      // command tools do (read / write / dangerous, from their annotations).
+      if (isManageTool(tu.name)) {
+        const risk = manageToolRisk(manageTools.find(tool => tool.qualifiedName === tu.name))
+        if (shouldConfirm(risk)) {
+          store.setPendingCommand({
+            messageId: assistantMsg.id,
+            toolId: tu.id,
+            toolName: tu.name,
+            command: formatManageInput(tu.input),
+            risk,
+            dangerous: risk === 'dangerous',
+            manageInput: tu.input,
+            targets: describeManageTargets(tu.input)
+          })
+          store.status = 'confirming'
+          assistantMsg.tool_calls = [{
+            id: tu.id,
+            type: 'function' as const,
+            function: {
+              name: tu.name,
+              arguments: JSON.stringify(tu.input)
+            }
+          }]
+          store.isRunning = false
+          cleanupStreamListeners()
+          return
+        }
+      }
+      // Other external MCP client tools: route straight to the Go manager.
+      // Arguments are passed through as the model supplied them; no
+      // terminal/risk gating.
       try {
         const result = await callRemoteMCPTool(tu.name, tu.input as Record<string, unknown>)
         noteObservedOutput(result)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
-          content: capToolResult(result || `[${tu.name} returned no output]`),
+          content: capManageToolResult(tu.name, result || `[${tu.name} returned no output]`),
           tool_call_id: tu.id
         })
       } catch (e: any) {
@@ -1276,7 +1342,8 @@ export async function approveTool(_messageId: string) {
   const cmd = store.pendingCommand
   if (!cmd) return
 
-  if (!hasActiveSession()) {
+  // A pending management tool needs no terminal; the session is a management one.
+  if (!isManageSession() && !hasActiveSession()) {
     store.clearPendingCommand()
     return
   }
@@ -1286,7 +1353,17 @@ export async function approveTool(_messageId: string) {
   store.status = 'executing'
 
   try {
-    if (cmd.toolName === 'start_command') {
+    if (cmd.manageInput) {
+      // A management tool the user approved (see manageAgent.ts).
+      const result = await callRemoteMCPTool(cmd.toolName, cmd.manageInput)
+      noteObservedOutput(result)
+      store.addMessage({
+        id: `msg-${Date.now()}`,
+        role: 'tool',
+        content: capManageToolResult(cmd.toolName, result || `[${cmd.toolName} returned no output]`),
+        tool_call_id: cmd.toolId
+      })
+    } else if (cmd.toolName === 'start_command') {
       const result = await startCommand(cmd.command, cmd.panel)
       noteObservedOutput(result.output, cmd.command)
       store.addMessage({

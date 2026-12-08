@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 const { settings } = vi.hoisted(() => ({ settings: { ai: { maxTurns: 0 } } }))
@@ -19,6 +19,7 @@ vi.mock('../stores/skillStore', () => ({ useSkillStore: () => ({ enabledSkills: 
 vi.mock('../stores/settingsStore', () => ({ useSettingsStore: () => ({ settings }) }))
 vi.mock('./mcpTools', () => ({
   loadRemoteMCPTools: vi.fn().mockResolvedValue([]), toAgentToolEntry: vi.fn(), callRemoteMCPTool: vi.fn(), isRemoteMCPTool: vi.fn(),
+  isManageTool: vi.fn(() => false),
 }))
 vi.mock('./terminalManager', () => ({ getManagedTerminal: vi.fn() }))
 vi.mock('./terminalAgent', () => ({
@@ -33,9 +34,10 @@ import { usePanelStore } from '../stores/panelStore'
 import { InputValidationError, validateObject, validateRequiredString } from '../utils/runtimeTypeCheck'
 import { chat } from './llm'
 import { captureTerminal, executeCommand, startCommand } from './terminalAgent'
-import { callRemoteMCPTool, isRemoteMCPTool } from './mcpTools'
+import { callRemoteMCPTool, isManageTool, isRemoteMCPTool, loadRemoteMCPTools, toAgentToolEntry } from './mcpTools'
 import { assessLocalRisk } from './localRisk'
 import { approveTool, getRisk, runAgent, VALID_RISK } from './agent'
+import type { RemoteMCPTool } from './mcpTools'
 
 const mockExecuteCommand = vi.mocked(executeCommand)
 const mockStartCommand = vi.mocked(startCommand)
@@ -590,5 +592,180 @@ describe('UT-06 output provenance gate', () => {
 
     expect(store.status).not.toBe('confirming')
     expect(mockExecuteCommand).toHaveBeenCalledTimes(1)
+  })
+})
+
+// uniTerm's management tools (the AI editing the app's own configuration, see
+// services/manageAgent.ts) follow the approval mode: a write or delete stops
+// at the confirmation card and runs with the exact input the model supplied
+// once approved, a read runs straight away, and none of it needs a terminal.
+describe('management tools in the agent loop', () => {
+  const READ = 'mcp__uniterm_manage__list_connections'
+  const WRITE = 'mcp__uniterm_manage__create_connections'
+  const DELETE = 'mcp__uniterm_manage__delete_connections'
+  type ToolCall = { id: string; name: string; input: Record<string, unknown> }
+
+  const toolDefs = [
+    { server: 'uniterm_manage', name: 'list_connections', qualifiedName: READ, description: 'Lists connections', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    { server: 'uniterm_manage', name: 'create_connections', qualifiedName: WRITE, description: 'Creates connections', inputSchema: { type: 'object', properties: {} }, annotations: { destructiveHint: false } },
+    { server: 'uniterm_manage', name: 'delete_connections', qualifiedName: DELETE, description: 'Deletes connections', inputSchema: { type: 'object', properties: {} }, annotations: { destructiveHint: true } },
+  ] as RemoteMCPTool[]
+  const names = toolDefs.map(tool => tool.qualifiedName)
+
+  function queueToolCalls(...calls: ToolCall[]) {
+    let index = 0
+    vi.mocked(chat).mockImplementation(async (opts: any) => {
+      const call = calls[index++]
+      if (call) opts.onToolUse(call)
+    })
+  }
+
+  function toolsOffered(): string[] {
+    return vi.mocked(chat).mock.calls[0]![0]!.tools?.map((tool: { name: string }) => tool.name) ?? []
+  }
+
+  function toolResult(store: ReturnType<typeof useAIStore>): string {
+    return store.messages.find(m => m.role === 'tool')?.content ?? ''
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    settings.ai.maxTurns = 20
+    useTabStore().clearAILockedPanels()
+    // No terminal anywhere in this block: a management session alone is enough.
+    const store = useAIStore()
+    store.createSession()
+    store.currentSession!.kind = 'manage'
+    vi.mocked(loadRemoteMCPTools).mockResolvedValue(toolDefs)
+    vi.mocked(toAgentToolEntry).mockImplementation((tool: any) => ({ name: tool.qualifiedName, description: tool.description, input_schema: tool.inputSchema }))
+    vi.mocked(isManageTool).mockImplementation((name: string) => names.includes(name))
+    vi.mocked(isRemoteMCPTool).mockImplementation((name: string) => names.includes(name))
+    vi.mocked(callRemoteMCPTool).mockResolvedValue('done')
+  })
+
+  afterEach(() => {
+    // Back to the defaults declared by the vi.mock factories above.
+    vi.mocked(loadRemoteMCPTools).mockResolvedValue([])
+    vi.mocked(isManageTool).mockImplementation(() => false)
+    vi.mocked(isRemoteMCPTool).mockImplementation(() => false)
+  })
+
+  it('offers only ask_user and the management tools, with the management prompt, and needs no terminal', async () => {
+    const store = useAIStore()
+    queueToolCalls()
+
+    await runAgent('what connections do I have?')
+
+    expect(toolsOffered()).toEqual(['ask_user', READ, WRITE, DELETE])
+    expect(vi.mocked(chat).mock.calls[0][0].system).toContain('management assistant')
+    expect(store.messages.some(m => m.role === 'user' && m.content === 'what connections do I have?')).toBe(true)
+  })
+
+  it('runs a read without asking', async () => {
+    const store = useAIStore()
+    store.mode = 'confirm_write'
+    queueToolCalls({ id: 'tu-read', name: READ, input: {} })
+
+    await runAgent('what connections do I have?')
+
+    expect(callRemoteMCPTool).toHaveBeenCalledWith(READ, {})
+    expect(store.pendingCommand).toBeNull()
+  })
+
+  it('stops a write at the confirmation card and runs the approved input as supplied', async () => {
+    const store = useAIStore()
+    store.mode = 'confirm_write'
+    const input = {
+      connections: [{ type: 'ssh', name: 'web-1', host: '10.0.0.8', auth: { user: 'root', password: 'hunter2' } }],
+    }
+    queueToolCalls({ id: 'tu-write', name: WRITE, input })
+
+    await runAgent('add web-1')
+
+    expect(store.status).toBe('confirming')
+    expect(store.pendingCommand?.toolName).toBe(WRITE)
+    expect(store.pendingCommand?.risk).toBe('write')
+    // The card never shows the credential; the approved call still gets it.
+    expect(store.pendingCommand?.command).not.toContain('hunter2')
+    expect(store.pendingCommand?.manageInput).toEqual(input)
+    expect(callRemoteMCPTool).not.toHaveBeenCalled()
+
+    await approveTool('')
+
+    expect(callRemoteMCPTool).toHaveBeenCalledTimes(1)
+    expect(callRemoteMCPTool).toHaveBeenCalledWith(WRITE, input)
+    expect(store.pendingCommand).toBeNull()
+  })
+
+  it('treats a delete as dangerous, so confirm_dangerous still asks', async () => {
+    const store = useAIStore()
+    store.mode = 'confirm_dangerous'
+    queueToolCalls({ id: 'tu-del', name: DELETE, input: { ids: ['conn-1'] } })
+
+    await runAgent('remove web-1')
+
+    expect(store.status).toBe('confirming')
+    expect(store.pendingCommand?.dangerous).toBe(true)
+    expect(callRemoteMCPTool).not.toHaveBeenCalled()
+  })
+
+  it('never runs a management tool from a terminal conversation, not even in bypass mode', async () => {
+    const store = useAIStore()
+    store.currentSession!.kind = undefined
+    store.mode = 'bypass'
+    setupActiveTerminalPanel()
+    queueToolCalls({ id: 'tu-del', name: DELETE, input: { ids: ['conn-1'] } })
+
+    await runAgent('delete it')
+
+    expect(toolsOffered()).not.toContain(READ)
+    expect(toolsOffered()).toContain('execute_command')
+    expect(callRemoteMCPTool).not.toHaveBeenCalled()
+    expect(store.messages.some(m => m.role === 'tool' && m.content.includes('only available in a management session'))).toBe(true)
+  })
+
+  // Tool results are capped before they enter the conversation (32 KB for a
+  // terminal command). The configuration a management tool returns is bounded
+  // and only useful whole, so it gets 128 KB.
+  it('keeps a management result up to 128 KB whole', async () => {
+    const store = useAIStore()
+    const listing = 'x'.repeat(100 * 1024)
+    vi.mocked(callRemoteMCPTool).mockResolvedValue(listing)
+    queueToolCalls({ id: 'tu-read', name: READ, input: {} })
+
+    await runAgent('list them')
+
+    expect(toolResult(store)).toBe(listing)
+  })
+
+  it('cuts a management result beyond 128 KB to head and tail and points at the folder filters', async () => {
+    const store = useAIStore()
+    vi.mocked(callRemoteMCPTool).mockResolvedValue('a'.repeat(200 * 1024))
+    queueToolCalls({ id: 'tu-read', name: READ, input: {} })
+
+    await runAgent('list them')
+
+    const content = toolResult(store)
+    expect(content).toContain('已截断')
+    expect(content).toContain('按 path 或 group_id 分目录查询')
+    // A 32 KB head and a 64 KB tail, the same shares as the terminal cap.
+    expect(content.length).toBeGreaterThan(96 * 1024)
+    expect(content.length).toBeLessThan(98 * 1024)
+  })
+
+  it('keeps the 32 KB cap for every other tool', async () => {
+    const store = useAIStore()
+    vi.mocked(isRemoteMCPTool).mockReturnValue(true)
+    vi.mocked(callRemoteMCPTool).mockResolvedValue('a'.repeat(100 * 1024))
+    queueToolCalls({ id: 'tu-other', name: 'logs_query', input: {} })
+
+    await runAgent('query the logs')
+
+    const content = toolResult(store)
+    expect(content).toContain('已截断')
+    expect(content).toContain('head_lines / tail_lines')
+    expect(content).not.toContain('分目录查询')
+    expect(content.length).toBeLessThan(34 * 1024)
   })
 })

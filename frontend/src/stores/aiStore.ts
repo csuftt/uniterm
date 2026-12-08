@@ -94,6 +94,8 @@ async function loadSessionsFromBackend(): Promise<{ sessions: AISession[], curre
       updatedAt: s.updatedAt,
       contextSummary: s.contextSummary?.version === 1 && typeof s.contextSummary.content === 'string'
         && typeof s.contextSummary.throughMessageId === 'string' ? s.contextSummary : undefined,
+      // Sessions saved before the kind existed (and terminal sessions) have none.
+      kind: s.kind === 'manage' ? 'manage' : undefined,
       messages: (s.messages || []).map((m: any) => ({
         id: m.id,
         role: m.role,
@@ -163,6 +165,9 @@ export const useAIStore = defineStore('ai', () => {
   const stopRequested = ref(false)
   const sessions = ref<AISession[]>([])
   const currentSessionId = ref<string | null>(null)
+  const currentSession = computed<AISession | null>(
+    () => sessions.value.find(s => s.id === currentSessionId.value) ?? null
+  )
   const lastDebugInfo = ref<{ request: string; error: string } | null>(null)
   const initialized = ref(false)
   const pendingCommand = ref<{
@@ -176,6 +181,11 @@ export const useAIStore = defineStore('ai', () => {
     timeout?: number
     headLines?: number
     tailLines?: number
+    // Set for a management tool waiting for approval: `command` is its masked
+    // input for display, manageInput the real arguments to send once approved.
+    manageInput?: Record<string, unknown>
+    // Names behind the ids in manageInput, shown on the approval card.
+    targets?: string[]
   } | null>(null)
   const pendingQuestion = ref<{
     messageId: string
@@ -234,7 +244,7 @@ export const useAIStore = defineStore('ai', () => {
     lastDebugInfo.value = null
   }
 
-  function setPendingCommand(cmd: { messageId: string; toolId: string; toolName: string; command: string; risk: string; dangerous: boolean; panel?: string; timeout?: number; headLines?: number; tailLines?: number }) {
+  function setPendingCommand(cmd: { messageId: string; toolId: string; toolName: string; command: string; risk: string; dangerous: boolean; panel?: string; timeout?: number; headLines?: number; tailLines?: number; manageInput?: Record<string, unknown>; targets?: string[] }) {
     pendingCommand.value = cmd
   }
 
@@ -271,7 +281,10 @@ export const useAIStore = defineStore('ai', () => {
         if (msg.role === 'user' && isAutoNamed(s)) {
           const trimmed = msg.content.trim()
           if (trimmed) {
-            s.name = composeSessionName(terminalLabelForActiveTerminal(), trimmed)
+            // A management session is not about a terminal: it takes the
+            // management label instead of a connection name.
+            const label = s.kind === 'manage' ? t('manage.sessionLabel') : terminalLabelForActiveTerminal()
+            s.name = composeSessionName(label, trimmed)
             s.autoNamed = false
           }
         }
@@ -376,6 +389,7 @@ export const useAIStore = defineStore('ai', () => {
           createdAt: s.createdAt,
           updatedAt: s.updatedAt,
           contextSummary: s.contextSummary,
+          kind: s.kind,
           messages: s.messages.map(m => ({
             id: m.id,
             role: m.role,
@@ -819,6 +833,7 @@ export const useAIStore = defineStore('ai', () => {
     resetStop,
     sessions,
     currentSessionId,
+    currentSession,
     createSession,
     switchSession,
     deleteSession,

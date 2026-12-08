@@ -2878,6 +2878,9 @@ func (a *App) ensureMCPClient() *mcpclient.Manager {
 			}
 		}
 		a.mcpClient = mcpclient.NewManager(a.mcpClientStore)
+		// uniTerm's own management tools ride on the same manager as a
+		// built-in connection (see app_mgmt.go).
+		a.registerManagementTools(a.mcpClient)
 	})
 	return a.mcpClient
 }

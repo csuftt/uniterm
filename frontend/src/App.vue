@@ -2,169 +2,186 @@
   <el-config-provider :locale="elLocale">
   <div class="app-container" :class="{ 'has-bg': bgVisible }">
     <div v-if="bgVisible" class="app-bg" :style="bgStyle"></div>
-    <AppHeader
-      :sidebar-visible="sidebarVisible"
-      @toggle-right-panel="onToggleRightPanel"
-      @toggle-sidebar="sidebarVisible = !sidebarVisible"
-      @open-settings="openSettings"
-      @open-netscan="openNetscan"
-      @open-tools="openTools"
-      @open-packetcap="openPacketcap"
-      @open-firewall="openFirewall"
-      @open-local-services="openLocalServices"
-      @open-new-connection="onNewConnectionFromStart"
-      @close-tab="closeTab"
-      @close-tab-batch="closeTabBatch"
-      @disconnect-mcp-session="disconnectMcpSession"
-      @toggle-ai-lock="onToggleAiLock"
-      @toggle-bottom-panel="onToggleBottomPanel"
-      @tab-dragstart="onTabDragStart"
-      @new-local-terminal="createNewTab"
-    />
     <div class="main-content">
       <!-- Left dock: the Sidebar shell (dock="sidebar") hosting the panel
-           bodies (SidebarPanels) in its slot. -->
-      <Sidebar ref="sidebarRef" dock="sidebar" :visible="sidebarVisible" @collapse="sidebarVisible = !sidebarVisible" @select="onSidebarStripSelect">
+           bodies (SidebarPanels) in its slot. It reaches the top of the
+           window, so the tab strip begins at its right edge and the brand
+           mark heads its own strip. -->
+      <Sidebar ref="sidebarRef" class="left-dock" dock="sidebar" :visible="sidebarVisible" :brand-mark="appHeaderRef?.showBrandMark ?? false" @collapse="sidebarVisible = !sidebarVisible" @select="onSidebarStripSelect" @toggle-maximise="appHeaderRef?.toggleMaximise()">
         <SidebarPanels ref="sidebarPanelsRef" @connect="onSidebarConnect" @connect-to-workspace="onSidebarConnectToWorkspace" @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)" @connect-only="onConnectOnly" @open-netscan="openNetscan" @open-settings="openSettings" />
       </Sidebar>
-      <div class="center-column">
-      <div class="tab-area" :class="{ frameless: tabAreaFrameless }">
-        <template v-if="activeTab">
-          <KeepAlive>
-            <TerminalTabContent
-              v-if="activeTab.type === 'terminal'"
-              :key="activeTab.id"
-              :tab="activeTab"
-              :mcp-session="!!tabStore.activeMcpTab"
-              @close="closeTab"
-            />
-            <SettingsTabContent
-              v-else-if="activeTab.type === 'settings'"
-            />
-            <ToolsTabContent
-              v-else-if="activeTab.type === 'tools'"
-            />
-            <WorkspaceContent
-              v-else-if="activeTab.type === 'workspace'"
-              :tab="activeTab"
-            />
-            <FileTabContent
-              v-else-if="activeTab.type === 'sftp'"
-              :key="activeTab.id"
-              :panel-id="activeTab.panelId"
-            />
-            <RDPTabContent
-              v-else-if="activeTab.type === 'rdp'"
-              :key="activeTab.id"
-              :panel-id="activeTab.panelId"
-              :config="getPanelConfig(activeTab.panelId)"
-              :session-id="getPanelSessionId(activeTab.panelId)"
-            />
-            <VNCTabContent
-              v-else-if="activeTab.type === 'vnc'"
-              :key="activeTab.id"
-              :panel-id="activeTab.panelId"
-              :config="getPanelConfig(activeTab.panelId)"
-              :session-id="getPanelSessionId(activeTab.panelId)"
-            />
-            <SPICETabContent
-              v-else-if="activeTab.type === 'spice'"
-              :key="activeTab.id"
-              :panel-id="activeTab.panelId"
-              :config="getPanelConfig(activeTab.panelId)"
-              :session-id="getPanelSessionId(activeTab.panelId)"
-            />
-            <X11DesktopTabContent
-              v-else-if="activeTab.type === 'x11-desktop'"
-              :key="activeTab.id"
-              :panel-id="activeTab.panelId"
-              :config="getPanelConfig(activeTab.panelId)"
-              :session-id="getPanelSessionId(activeTab.panelId)"
-            />
-            <!-- Browser tabs do NOT render here: see webBrowserTabs below. -->
-            <DBTabContent
-              v-else-if="activeTab.type === 'database'"
-              :key="activeTab.id"
-              :session-id="getPanelSessionId(activeTab.panelId) || ''"
-              :host-name="getPanelConfig(activeTab.panelId)?.host || ''"
-              :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
-              :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
-            />
-            <RedisTabContent
-              v-else-if="activeTab.type === 'redis'"
-              :key="activeTab.id"
-              :session-id="getPanelSessionId(activeTab.panelId) || ''"
-              :key-separator="getPanelConfig(activeTab.panelId)?.redisKeySeparator ?? ''"
-            />
-            <MongoDBTabContent
-              v-else-if="activeTab.type === 'mongodb'"
-              :key="activeTab.id"
-              :session-id="getPanelSessionId(activeTab.panelId) || ''"
-            />
-            <ElasticsearchTabContent
-              v-else-if="activeTab.type === 'elasticsearch' || activeTab.type === 'opensearch'"
-              :key="activeTab.id"
-              :session-id="getPanelSessionId(activeTab.panelId) || ''"
-            />
-            <MonitorTabContent
-              v-else-if="activeTab.type === 'monitor'"
-              :key="activeTab.id"
-              :session-id="getPanelSessionId(activeTab.panelId) || ''"
-            />
-            <K8sTabContent
-              v-else-if="activeTab.type === 'k8s'"
-              :key="activeTab.id"
-              :tab="activeTab"
-              :connection="k8sConnectionForTab(activeTab)"
-            />
-            <ContainerTabContent
-              v-else-if="activeTab.type === 'container'"
-              :key="activeTab.id"
-              :tab="activeTab"
-            />
-            <StartTabContent
-              v-else-if="activeTab.type === 'start'"
-              :key="activeTab.id"
-              :tab="activeTab"
-              @connect="onConnect"
-              @connect-to-workspace="({ configs, workspaceId }: any) => { for (const c of configs) onConnect(c, undefined, undefined, true, workspaceId) }"
-              @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)"
-              @new-workspace="onNewWorkspace"
-              @new-connection="onNewConnectionFromStart"
-              @local-terminal="createLocalTerminalWithShell"
-              @close-self="(tabId: string) => closeTab(tabId)"
-              @edit-connection="onEditConnection"
-              @change-group="onChangeGroupFromStart"
-              @change-group-ids="onChangeGroupFromStartIds"
-              @change-group-parent="onChangeGroupParentFromStart"
-            />
-          </KeepAlive>
-        </template>
-        <!-- Embedded browser tabs live OUTSIDE the KeepAlive switch.
-             Detaching and re-inserting an iframe destroys its browsing
-             context, so KeepAlive caching still reloads the page on every
-             tab switch. Instead every open browser tab stays permanently
-             mounted here and visibility is toggled with v-show — the iframe
-             never moves in the DOM, so the page (and its login session)
-             survives tab switches untouched. -->
-        <div
-          v-for="tab in webBrowserTabs"
-          :key="tab.id"
-          class="browser-tab-slot"
-          v-show="activeTab && activeTab.id === tab.id"
-        >
-          <BrowserTabContent
-            :panel-id="tab.panelId"
-            :config="getPanelConfig(tab.panelId)"
-          />
+      <div class="main-column">
+        <!-- The tab strip belongs to the tab area rather than to the window:
+             with the left dock open it starts at the dock's edge, and it
+             spans the whole width again once the dock is hidden. -->
+        <AppHeader
+          ref="appHeaderRef"
+          :sidebar-visible="sidebarVisible"
+          @toggle-right-panel="onToggleRightPanel"
+          @toggle-sidebar="sidebarVisible = !sidebarVisible"
+          @open-settings="openSettings"
+          @open-netscan="openNetscan"
+          @open-tools="openTools"
+          @open-packetcap="openPacketcap"
+          @open-firewall="openFirewall"
+          @open-local-services="openLocalServices"
+          @open-new-connection="onNewConnectionFromStart"
+          @close-tab="closeTab"
+          @close-tab-batch="closeTabBatch"
+          @disconnect-mcp-session="disconnectMcpSession"
+          @toggle-ai-lock="onToggleAiLock"
+          @toggle-bottom-panel="onToggleBottomPanel"
+          @tab-dragstart="onTabDragStart"
+          @new-local-terminal="createNewTab"
+        />
+        <div class="main-row">
+          <div class="center-column">
+          <div class="tab-area" :class="{ frameless: tabAreaFrameless }">
+            <template v-if="activeTab">
+              <KeepAlive>
+                <TerminalTabContent
+                  v-if="activeTab.type === 'terminal'"
+                  :key="activeTab.id"
+                  :tab="activeTab"
+                  :mcp-session="!!tabStore.activeMcpTab"
+                  @close="closeTab"
+                />
+                <SettingsTabContent
+                  v-else-if="activeTab.type === 'settings'"
+                />
+                <ToolsTabContent
+                  v-else-if="activeTab.type === 'tools'"
+                />
+                <WorkspaceContent
+                  v-else-if="activeTab.type === 'workspace'"
+                  :tab="activeTab"
+                />
+                <FileTabContent
+                  v-else-if="activeTab.type === 'sftp'"
+                  :key="activeTab.id"
+                  :panel-id="activeTab.panelId"
+                />
+                <RDPTabContent
+                  v-else-if="activeTab.type === 'rdp'"
+                  :key="activeTab.id"
+                  :panel-id="activeTab.panelId"
+                  :config="getPanelConfig(activeTab.panelId)"
+                  :session-id="getPanelSessionId(activeTab.panelId)"
+                />
+                <VNCTabContent
+                  v-else-if="activeTab.type === 'vnc'"
+                  :key="activeTab.id"
+                  :panel-id="activeTab.panelId"
+                  :config="getPanelConfig(activeTab.panelId)"
+                  :session-id="getPanelSessionId(activeTab.panelId)"
+                />
+                <SPICETabContent
+                  v-else-if="activeTab.type === 'spice'"
+                  :key="activeTab.id"
+                  :panel-id="activeTab.panelId"
+                  :config="getPanelConfig(activeTab.panelId)"
+                  :session-id="getPanelSessionId(activeTab.panelId)"
+                />
+                <X11DesktopTabContent
+                  v-else-if="activeTab.type === 'x11-desktop'"
+                  :key="activeTab.id"
+                  :panel-id="activeTab.panelId"
+                  :config="getPanelConfig(activeTab.panelId)"
+                  :session-id="getPanelSessionId(activeTab.panelId)"
+                />
+                <!-- Browser tabs do NOT render here: see webBrowserTabs below. -->
+                <DBTabContent
+                  v-else-if="activeTab.type === 'database'"
+                  :key="activeTab.id"
+                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
+                  :host-name="getPanelConfig(activeTab.panelId)?.host || ''"
+                  :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
+                  :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
+                />
+                <RedisTabContent
+                  v-else-if="activeTab.type === 'redis'"
+                  :key="activeTab.id"
+                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
+                  :key-separator="getPanelConfig(activeTab.panelId)?.redisKeySeparator ?? ''"
+                />
+                <MongoDBTabContent
+                  v-else-if="activeTab.type === 'mongodb'"
+                  :key="activeTab.id"
+                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
+                />
+                <ElasticsearchTabContent
+                  v-else-if="activeTab.type === 'elasticsearch' || activeTab.type === 'opensearch'"
+                  :key="activeTab.id"
+                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
+                />
+                <MonitorTabContent
+                  v-else-if="activeTab.type === 'monitor'"
+                  :key="activeTab.id"
+                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
+                />
+                <K8sTabContent
+                  v-else-if="activeTab.type === 'k8s'"
+                  :key="activeTab.id"
+                  :tab="activeTab"
+                  :connection="k8sConnectionForTab(activeTab)"
+                />
+                <ContainerTabContent
+                  v-else-if="activeTab.type === 'container'"
+                  :key="activeTab.id"
+                  :tab="activeTab"
+                />
+                <StartTabContent
+                  v-else-if="activeTab.type === 'start'"
+                  :key="activeTab.id"
+                  :tab="activeTab"
+                  @connect="onConnect"
+                  @connect-to-workspace="({ configs, workspaceId }: any) => { for (const c of configs) onConnect(c, undefined, undefined, true, workspaceId) }"
+                  @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)"
+                  @new-workspace="onNewWorkspace"
+                  @new-connection="onNewConnectionFromStart"
+                  @local-terminal="createLocalTerminalWithShell"
+                  @close-self="(tabId: string) => closeTab(tabId)"
+                  @edit-connection="onEditConnection"
+                  @change-group="onChangeGroupFromStart"
+                  @change-group-ids="onChangeGroupFromStartIds"
+                  @change-group-parent="onChangeGroupParentFromStart"
+                  @open-manage="openManage"
+                />
+                <ManagementTabContent
+                  v-else-if="activeTab.type === 'manage'"
+                  :key="activeTab.id"
+                  @new-connection="onNewConnectionFromStart"
+                  @open-settings="openSettings"
+                />
+              </KeepAlive>
+            </template>
+            <!-- Embedded browser tabs live OUTSIDE the KeepAlive switch.
+                 Detaching and re-inserting an iframe destroys its browsing
+                 context, so KeepAlive caching still reloads the page on every
+                 tab switch. Instead every open browser tab stays permanently
+                 mounted here and visibility is toggled with v-show — the iframe
+                 never moves in the DOM, so the page (and its login session)
+                 survives tab switches untouched. -->
+            <div
+              v-for="tab in webBrowserTabs"
+              :key="tab.id"
+              class="browser-tab-slot"
+              v-show="activeTab && activeTab.id === tab.id"
+            >
+              <BrowserTabContent
+                :panel-id="tab.panelId"
+                :config="getPanelConfig(tab.panelId)"
+              />
+            </div>
+          </div>
+          <!-- Bottom + right docks: the same Sidebar shell as the left dock,
+               hosting the views docked there. Tab clicks route inside the shell
+               (active view + companion sessions); collapse hides the dock. -->
+          <Sidebar dock="bottom" body-id="bottom-panel-body" @collapse="uiLayout.setBottomPanelVisible(false)" />
+          </div>
+          <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" />
         </div>
       </div>
-      <!-- Bottom + right docks: the same Sidebar shell as the left dock,
-           hosting the views docked there. Tab clicks route inside the shell
-           (active view + companion sessions); collapse hides the dock. -->
-      <Sidebar dock="bottom" body-id="bottom-panel-body" @collapse="uiLayout.setBottomPanelVisible(false)" />
-      </div>
-      <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" />
     </div>
     <!-- Universal ＋ junctions: four-way grips wherever a vertical drag bar
          (workspace splitter / sidebar / AI sidebar handle) crosses a
@@ -256,6 +273,7 @@ import MonitorTabContent from './components/MonitorTabContent.vue'
 import K8sTabContent from './components/K8sTabContent.vue'
 import ContainerTabContent from './components/ContainerTabContent.vue'
 import StartTabContent from './components/StartTabContent.vue'
+import ManagementTabContent from './components/ManagementTabContent.vue'
 import ConnectionForm from './components/ConnectionForm.vue'
 import SidebarPanels from './components/SidebarPanels.vue'
 import SplitterCrossings from './components/SplitterCrossings.vue'
@@ -570,6 +588,9 @@ async function checkCredentials() {
 const showConnectionForm = ref(false)
 const sidebarVisible = ref(false)
 const sidebarRef = ref<any>(null)
+// The tab strip, asked to maximise or restore when the left dock's own strip
+// is double-clicked (it moves the window like the tab strip does).
+const appHeaderRef = ref<InstanceType<typeof AppHeader> | null>(null)
 // The left dock's panel bodies (connection tree, view hosts, dialogs) —
 // mounted inside the Sidebar shell's slot.
 const sidebarPanelsRef = ref<any>(null)
@@ -1501,6 +1522,20 @@ function openTools() {
   }
 }
 
+// The management tab is single: an open one is reused. Opening it brings the
+// AI panel up, since that is where a management session is typed.
+function openManage() {
+  // Desktop only: the Go side registers no management tools in server mode.
+  if (webServerMode.value) return
+  const existingTab = tabStore.tabs.find(t => t.type === 'manage')
+  if (existingTab) {
+    tabStore.setActiveTab(existingTab.id)
+  } else {
+    tabStore.createManageTab()
+  }
+  uiLayout.showView('ai')
+}
+
 function openNetscan() {
   netscanVisible.value = true
 }
@@ -1533,7 +1568,7 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
   // Close session before removing panel to clean up Go-side resources
   const tab = tabStore.tabs.find(t => t.id === tabId)
   if (tab?.locked) return
-  if (tab && tab.type === 'start') {
+  if (tab && (tab.type === 'start' || tab.type === 'manage')) {
     tabStore.closeTab(tabId)
     nextTick(() => {
       if (tabStore.tabs.length === 0) {
@@ -1707,7 +1742,7 @@ async function closeTabBatch(tabIds: string[]) {
   if (!targets.length) return
 
   const connectedCount = targets.reduce((n, tab) => {
-    if (tab.type === 'settings' || tab.type === 'tools' || tab.type === 'start' || tab.type === 'netscan') return n
+    if (tab.type === 'settings' || tab.type === 'tools' || tab.type === 'start' || tab.type === 'netscan' || tab.type === 'manage') return n
     const panelIds = tab.type === 'workspace' ? tab.panelIds : 'panelId' in tab ? [tab.panelId] : []
     const hit = panelIds.some(pid => {
       const p = panelStore.getPanel(pid)
@@ -2254,6 +2289,28 @@ watch(
   padding: 0 0.25rem 0.25rem;
   position: relative;
   z-index: 1;
+}
+
+/* Everything right of the left dock: the tab strip on top, and under it the
+   tab area (with the bottom dock) beside the right dock. */
+.main-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.main-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0.25rem;
+}
+
+/* The left dock rises level with the tab strip; the row's padding still
+   keeps the gutter at its left and bottom. */
+.left-dock {
+  margin-top: 0.25rem;
 }
 
 .tab-area {

@@ -138,7 +138,12 @@
       <!-- Panel tags area -->
       <div class="ai-panel-tags">
         <div class="panel-tags-list">
-          <template v-if="lockedPanels.length === 0 && currentIsTerminal">
+          <!-- On the management tab the next message starts a management
+               session, whatever conversation and locks are current. -->
+          <template v-if="currentIsManage || (currentSessionIsManage && lockedPanels.length === 0)">
+            <span class="panel-tag panel-tag-default">{{ t('manage.chip') }}</span>
+          </template>
+          <template v-else-if="lockedPanels.length === 0 && currentIsTerminal">
             <span class="panel-tag panel-tag-default">{{ currentTerminalLabel }}</span>
           </template>
           <template v-else-if="lockedPanels.length > 0">
@@ -240,8 +245,8 @@
           <div
             ref="editableRef"
             class="ai-editable"
-            :contenteditable="lockedPanels.length > 0 || currentIsTerminal ? 'true' : 'false'"
-            :data-placeholder="lockedPanels.length === 0 && !currentIsTerminal ? t('ai.noTerminalHint') : t('ai.placeholder')"
+            :contenteditable="canChat ? 'true' : 'false'"
+            :data-placeholder="!canChat ? t('ai.noTerminalHint') : (currentSessionIsManage || currentIsManage) ? t('ai.managePlaceholder') : t('ai.placeholder')"
             @input="onEditableInput"
             @keydown="onKeydown"
             @paste="onPaste"
@@ -263,7 +268,7 @@
             <button
               class="ghost-btn hash-btn add-btn"
               :title="t('ai.addMenu')"
-              :disabled="lockedPanels.length === 0 && !currentIsTerminal"
+              :disabled="!canChat"
               @click.stop="addMenuRef?.toggle($event.currentTarget)"
             >
               <Plus :size="14" />
@@ -327,7 +332,7 @@
             <button
               v-if="!(busy && !inputText.trim())"
               class="send-btn"
-              :disabled="(!inputText.trim() && !hasSkillTag && !hasCommandTag && !attachments.length) || (lockedPanels.length === 0 && !currentIsTerminal)"
+              :disabled="(!inputText.trim() && !hasSkillTag && !hasCommandTag && !attachments.length) || !canChat"
               :title="busy ? t('ai.queue') : sendTooltip"
               @click="onSend"
             >
@@ -591,9 +596,9 @@ async function onFileInputChange(e: Event) {
 const aiDropId = 'ai-drop-' + (crypto.randomUUID?.() || Math.random().toString(36).slice(2))
 const aiDropHover = ref(false)
 let aiDropEnterCount = 0
-// Mirror the attach button's gating: no attachments on mobile or with no
-// terminal to send them with.
-const dropAllowed = computed(() => !isMobile && (lockedPanels.value.length > 0 || currentIsTerminal.value))
+// Mirror the attach button's gating: no attachments on mobile or with nothing
+// to send them with.
+const dropAllowed = computed(() => !isMobile && canChat.value)
 
 const nativeDrop = useNativeFileDrop({
   elementId: aiDropId,
@@ -923,7 +928,9 @@ const visibleMessages = computed(() => {
     if (m.role === 'tool' && !m.tool_call_id) return true
     if (m.role !== 'assistant') return true
     const hasPending = aiStore.pendingCommand?.messageId === m.id
-    return m.content || m.tool_calls?.length || hasPending || m.needsContinue
+    // A message that so far only holds its thought process is listed too, so
+    // that block can be open on screen while the thinking streams in.
+    return m.content || m.thinking || m.tool_calls?.length || hasPending || m.needsContinue
   })
 })
 
@@ -1277,6 +1284,16 @@ const currentIsTerminal = computed(() => {
   }
   return false
 })
+
+const currentIsManage = computed(() => tabStore.activeTab?.type === 'manage')
+// A management session (the AI editing uniTerm's own configuration, see
+// services/manageAgent.ts) needs no terminal and stays chattable on any tab.
+const currentSessionIsManage = computed(() => aiStore.currentSession?.kind === 'manage')
+// The composer is open on a terminal tab, on the management tab, or while a
+// management session is the current conversation.
+const canChat = computed(() =>
+  lockedPanels.value.length > 0 || currentIsTerminal.value || currentIsManage.value || currentSessionIsManage.value
+)
 
 const currentTerminalLabel = computed(() => {
   const tab = tabStore.activeTab

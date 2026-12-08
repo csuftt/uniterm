@@ -16,18 +16,19 @@
 
     <div class="content" v-if="!message.skillName && !message.commandName">
       <!-- Thought process (reasoning models): full-width block above the
-           answer, collapsed by default. Rendered inside .content so it flows
-           as a block instead of competing with it in the flex row.
+           answer, open while it streams in and folded once it is over.
+           Rendered inside .content so it flows as a block instead of
+           competing with it in the flex row.
            Icon: pulsing outline circle while streaming, filled circle once done. -->
       <div v-if="message.role === 'assistant' && message.thinking" class="thinking-block">
-        <div class="thinking-header" @click="thinkingShown = !thinkingShown">
+        <div class="thinking-header" @click="toggleThinking()">
           <span class="thinking-dot" :class="thinkingLive ? 'live' : 'done'">{{ thinkingLive ? '○' : '●' }}</span>
           <span class="thinking-label">{{ t('ai.thoughtProcess') }}</span>
           <span v-if="thinkingDurationLabel" class="thinking-meta">· {{ thinkingDurationLabel }}</span>
           <span v-if="createdAtLabel" class="thinking-meta">· {{ createdAtLabel }}</span>
           <span class="toggle-icon">{{ thinkingShown ? '▼' : '▶' }}</span>
         </div>
-        <pre v-show="thinkingShown" class="thinking-content">{{ message.thinking }}</pre>
+        <pre v-show="thinkingShown" ref="thinkingBody" class="thinking-content" @scroll="onThinkingScroll">{{ message.thinking }}</pre>
       </div>
 
       <!-- An image-only message has no prose to render: skip the empty bubble. -->
@@ -108,6 +109,8 @@
             <span v-if="pendingCmd.panel" class="panel-badge">#{{ pendingCmd.panel }}</span>
           </div>
           <code class="tool-args">{{ pendingCmd.command }}</code>
+          <!-- Management tools address things by id: show what the ids are. -->
+          <div v-if="pendingCmd.targets?.length" class="pending-targets">{{ t('manage.targets') }}: {{ pendingCmd.targets.join(', ') }}</div>
           <div class="tool-actions">
             <el-button type="primary" @click="handleApprove">{{ t('ai.run') }}</el-button>
             <el-button @click="handleReject">{{ t('ai.skip') }}</el-button>
@@ -257,6 +260,8 @@ import { useI18n } from '../i18n'
 import { sanitizeRenderedHtml, escapeHtml as escapeHtmlBase, renderMarkdownHtml, codeCopyTarget, COPY_ICON, CHECK_ICON } from '../utils/markdown'
 import { formatClock, formatMessageTime, formatDuration } from '../utils/timeFormat'
 import { attachmentPreviewUrl, formatBytes } from '../services/attachments'
+import { isManageTool } from '../services/mcpTools'
+import { describeManageCall } from '../services/manageAgent'
 import type { AIMessage } from '../types/ai'
 
 const props = defineProps<{ message: AIMessage; searchText?: string }>()
@@ -434,7 +439,23 @@ const { t, locale } = useI18n()
 const userBubbleStyle = computed(() => settingsStore.settings.ai.userMessageStyle === 'bubble')
 const inExpanded = ref(false)
 const outExpanded = ref(false)
+// The thought process is open while it streams in and folds up once it is
+// over; a click on the header is the user's call and is left alone after.
 const thinkingShown = ref(false)
+const thinkingTouched = ref(false)
+const thinkingBody = ref<HTMLElement>()
+// Follow the stream only while the reader is at the bottom of the box.
+let thinkingFollow = true
+
+function toggleThinking() {
+  thinkingShown.value = !thinkingShown.value
+  thinkingTouched.value = true
+}
+
+function onThinkingScroll() {
+  const el = thinkingBody.value
+  if (el) thinkingFollow = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+}
 
 // ── Timestamps & thinking status ──
 const createdAtLabel = computed(() => formatClock(props.message.createdAt))
@@ -471,9 +492,12 @@ function ensureLiveTimer(on: boolean) {
 }
 
 // True only for the message currently receiving a thinking stream (drives the
-// pulsing open circle); every other block shows the finished filled circle.
+// pulsing open circle and the open-while-live block); every other block shows
+// the finished filled circle. That message is the newest one: an older block
+// that merely lacks a stored duration is not live.
 const thinkingLive = computed(() =>
-  aiStore.isRunning
+  aiStore.messages[aiStore.messages.length - 1]?.id === props.message.id
+  && aiStore.isRunning
   && aiStore.status === 'thinking'
   && !!props.message.thinking
   && !props.message.thinkingDurationMs
@@ -487,6 +511,15 @@ const thinkingDurationLabel = computed(() => {
 
 watch(thinkingLive, (on) => ensureLiveTimer(on), { immediate: true })
 onUnmounted(() => ensureLiveTimer(false))
+watch(thinkingLive, (live) => {
+  if (!thinkingTouched.value) thinkingShown.value = live
+}, { immediate: true })
+// The box is 8rem tall with its own scrollbar: keep the newest lines of a
+// live stream in view unless the reader has scrolled up.
+watch(() => props.message.thinking, () => {
+  const el = thinkingBody.value
+  if (el && thinkingLive.value && thinkingShown.value && thinkingFollow) el.scrollTop = el.scrollHeight
+}, { flush: 'post' })
 // COPY_ICON / CHECK_ICON live in utils/markdown.ts (the renderer embeds the
 // copy button itself); they are imported above for the click-feedback swap.
 
@@ -616,6 +649,8 @@ function formatToolBody(tc: { function: { name: string; arguments: string } }): 
       case 'read_skill_file':
         return args.name || ''
       default:
+        // Management tool input can carry a password or key: mask it.
+        if (isManageTool(name)) return describeManageCall(name, args)
         return JSON.stringify(args, null, 2)
     }
   } catch {
@@ -1262,6 +1297,13 @@ function escapeHtml(text: string): string {
   font-size: 0.75rem;
   color: var(--text-primary);
   white-space: pre-wrap;
+}
+.pending-targets {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  color: var(--warning);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .tool-actions {
   display: flex;
