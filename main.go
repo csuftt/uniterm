@@ -950,7 +950,17 @@ func showMainWindow(window *application.WebviewWindow) {
 	if !window.IsVisible() {
 		window.Show()
 	}
-	window.UnMinimise()
+	// Only un-minimise a window that is actually iconic. SW_RESTORE aimed at a
+	// window that is merely HIDDEN (minimize-to-tray) while maximised tears the
+	// maximised state down, and its restore rect gets re-anchored across
+	// mixed-DPI monitors with a scale-converted size (observed: a maximised
+	// window on the 200% secondary came back un-maximised on the 125% primary
+	// at exactly 200%/125% of its size) — the "reopened on the wrong monitor
+	// with huge fonts" bug. A taskbar-minimised window stays iconic
+	// (IsVisible()==true), so it still takes the UnMinimise path below.
+	if window.IsMinimised() {
+		window.UnMinimise()
+	}
 	window.Focus()
 }
 

@@ -152,7 +152,7 @@ replace github.com/rhnvrm/simples3 => github.com/ys-ll/simples3 v0.0.0-202609300
 
 replace golang.org/x/crypto => github.com/ys-ll/crypto v0.59.0-uniterm.1
 
-replace github.com/wailsapp/wails/v3 => github.com/ys-ll/wails/v3 v3.0.0-20261206115539-acaf3ebf459e
+replace github.com/wailsapp/wails/v3 => github.com/csuftt/wails/v3 v3.0.0-20261208025115-1628421ce554
 
 replace github.com/refraction-networking/utls => github.com/ys-ll/utls v1.8.3-0.20261118030304-dc4119e680f1
 
