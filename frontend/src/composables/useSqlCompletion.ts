@@ -9,7 +9,9 @@
 //     metadata loaded after setup never appears; this source reads live).
 //     Supports the full dotted chain: `table.` → columns, `alias.` → the
 //     aliased table's columns, `db.` → that database's tables, and
-//     `db.table.` → its columns (cross-database qualified references).
+//     `db.table.` → its columns (cross-database qualified references). A
+//     bare identifier outside FROM/JOIN positions (SELECT/WHERE/ON/ORDER BY
+//     …) additionally completes the statement tables' columns.
 //   - snippets: 常用语句 templates.
 // Metadata loads lazily: completion after a dotted chain with no cached
 // columns/tables fires the caller's loaders, and once loaded the popup
@@ -61,6 +63,32 @@ const SNIPPETS: Completion[] = [
 const IDENT = String.raw`[A-Za-z_][\w$]*` + String.raw`|` + String.raw`` + "`[^`]+`"
 const CHAIN_RE = new RegExp(`((?:${IDENT})(?:\\.(?:${IDENT}))*)\\.([\\w$]*)$`)
 const VALID_FOR = /^[\w$]*$/
+
+// A word typed inside a FROM/JOIN clause's table list (the tail from the
+// clause keyword to the cursor holds only table tokens — no WHERE/ON/GROUP
+// … terminator) names a table: tables complete there, columns don't.
+export function inTableList(fullBefore: string): boolean {
+  let idx = -1
+  const clauseRe = /\b(?:from|join)\b/gi
+  let m: RegExpExecArray | null
+  while ((m = clauseRe.exec(fullBefore)) !== null) idx = m.index
+  if (idx < 0) return false
+  return !/\b(?:where|on|and|or|group|order|having|limit|offset|fetch|union|except|intersect|select|set|values|into|when|returning|window)\b/i.test(fullBefore.slice(idx))
+}
+
+// The FROM/JOIN tables mentioned anywhere in the statement: the column pool
+// for unqualified column completion. Last path segment wins (`FROM db.table`
+// yields the table, an alias token is not captured); deduped case-folded.
+export function sqlStatementTables(docText: string): string[] {
+  const out: string[] = []
+  const re = /(?:\bfrom\b|\bjoin\b)\s+(`[^`]+`|[\w$.]+)/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(docText)) !== null) {
+    const table = m[1].replace(/`/g, '').split('.').pop()!.trim()
+    if (table && !out.some(t => t.toLowerCase() === table.toLowerCase())) out.push(table)
+  }
+  return out
+}
 
 // Case-insensitive lookup: SQL identifiers are case-insensitive on most
 // engines and the user may type a different case than the catalog returned.
@@ -218,6 +246,36 @@ export function createSqlCompletion(opts: SqlCompletionOptions): Extension[] {
     }
   }
 
+  // Unqualified column completions: the union of the statement tables'
+  // columns (deduped across tables), filtered by the typed prefix. Tables
+  // whose columns are not cached fire a load; the update listener re-opens
+  // the popup once it lands. Columns rank above tables (they are what a
+  // WHERE/SELECT position wants; tables stay for shared prefixes).
+  function columnOptionsFor(docText: string, prefix: string, detail: string): Completion[] {
+    const out: Completion[] = []
+    const seenCols = new Set<string>()
+    const seenTables = new Set<string>()
+    for (const table of sqlStatementTables(docText)) {
+      const key = lookupTable(opts.schema, table)
+      const cols = key ? opts.schema[key] : null
+      if (!cols || cols.length === 0) {
+        once(`t:${key ?? table}`, () => opts.loadColumns(key ?? table))
+        continue
+      }
+      const tableKey = key!.toLowerCase()
+      if (seenTables.has(tableKey)) continue
+      seenTables.add(tableKey)
+      for (const c of cols) {
+        if (!c.toLowerCase().startsWith(prefix)) continue
+        const colKey = c.toLowerCase()
+        if (seenCols.has(colKey)) continue
+        seenCols.add(colKey)
+        out.push({ label: c, type: 'property', detail, boost: 3 })
+      }
+    }
+    return out
+  }
+
   // Live schema source (see module comment for why not schemaCompletionSource).
   function schemaSource(ctx: CompletionContext): CompletionResult | null {
     const detail = opts.detail?.() ?? ''
@@ -225,13 +283,22 @@ export function createSqlCompletion(opts: SqlCompletionOptions): Extension[] {
     if (!chain) {
       // Top level: tables of the active database + the connection's other
       // database/schema names (DataGrip mixes both; picking a schema name
-      // feeds the `db.table` chain below).
+      // feeds the `db.table` chain below). Outside FROM/JOIN positions the
+      // statement's tables also lend their columns (`WHERE fo|` → forbidden,
+      // `SELECT id, na|` → name), metadata loading lazily like the chain
+      // paths do.
       const word = ctx.matchBefore(/[\w$]+$/)
       if (!word) return null
       const text = word.text.toLowerCase()
-      const options: Completion[] = Object.keys(opts.schema)
-        .filter(t => t.toLowerCase().startsWith(text))
-        .map(t => ({ label: t, type: 'class' as const, detail, boost: 2 }))
+      const options: Completion[] = []
+      if (!inTableList(ctx.state.doc.sliceString(0, ctx.pos))) {
+        options.push(...columnOptionsFor(ctx.state.doc.toString(), text, detail))
+      }
+      for (const t of Object.keys(opts.schema)) {
+        if (t.toLowerCase().startsWith(text)) {
+          options.push({ label: t, type: 'class', detail, boost: 2 })
+        }
+      }
       for (const d of opts.databases?.() ?? []) {
         if (d.toLowerCase() === detail.toLowerCase()) continue
         if (d.toLowerCase().startsWith(text)) {
@@ -312,7 +379,33 @@ export function createSqlCompletion(opts: SqlCompletionOptions): Extension[] {
       if (!u.docChanged || u.view.composing) return
       const head = u.state.selection.main.head
       const chain = detectChain(u.state, head)
-      if (!chain) return
+      if (!chain) {
+        // Bare word outside a FROM/JOIN table list: a statement table whose
+        // columns are not cached yet loads now, and the popup re-opens once
+        // the same prefix is still under the cursor.
+        const line = u.state.doc.lineAt(head)
+        const before = line.text.slice(0, head - line.from)
+        const wm = /[\w$]+$/.exec(before)
+        if (!wm) return
+        const fullBefore = u.state.doc.sliceString(0, head)
+        if (inTableList(fullBefore)) return
+        const missing = sqlStatementTables(u.state.doc.toString()).find(t => {
+          const k = lookupTable(opts.schema, t)
+          return !k || opts.schema[k].length === 0
+        })
+        if (!missing) return
+        const key = `t:${lookupTable(opts.schema, missing) ?? missing}`
+        if (inflight.has(key)) return
+        once(key, () => opts.loadColumns(key.slice(2)))
+        void inflight.get(key)!.then(() => {
+          const cur = u.view.state
+          const curLine = cur.doc.lineAt(cur.selection.main.head)
+          const curBefore = curLine.text.slice(0, cur.selection.main.head - curLine.from)
+          const curWord = /[\w$]+$/.exec(curBefore)
+          if (curWord && curWord[0] === wm[0]) startCompletion(u.view)
+        })
+        return
+      }
       const { parents } = chain
       let key: string | null = null
       if (parents.length === 1) {
