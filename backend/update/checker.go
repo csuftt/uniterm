@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -329,7 +330,7 @@ func fetchRelease(source string) (*release, error) {
 	resp, err := sharedHTTPClient().Do(req)
 	if err != nil {
 		log.Writef("[update] api request error: %v", err)
-		return nil, fmt.Errorf("api request: %w", err)
+		return fallbackRelease(source, err)
 	}
 	defer resp.Body.Close()
 
@@ -345,7 +346,8 @@ func fetchRelease(source string) (*release, error) {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		log.Writef("[update] api status %d", resp.StatusCode)
+		return fallbackRelease(source, fmt.Errorf("api status %d", resp.StatusCode))
 	}
 
 	var rel release
@@ -371,6 +373,99 @@ func otherSource(source string) string {
 		return "github"
 	}
 	return "gitee"
+}
+
+// The api.github.com quota (60 unauthenticated calls per hour) is shared per
+// egress IP, so a NAT or shared-proxy exit burns it without any help from
+// this app and every Check 403s. github.com's own redirect for the same
+// releases/latest page carries the newest tag in its Location header and is
+// NOT API-rate-limited: probe it as a fallback, then synthesize the release
+// from the workflow's fixed asset naming. The integrity chain is unchanged —
+// checksums.txt is still fetched and verified before anything downloads.
+
+// tagPattern accepts a version-ish tag ("v2.1.0.4", "1.2.3-rc1") and rejects
+// path junk from a hostile Location header.
+var tagPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.\-+]*$`)
+
+// tagFromRedirectLocation extracts the tag from a releases/latest redirect
+// target: `<...>/releases/tag/<tag>` (absolute URL or path, trailing parts
+// not allowed — the tag is the last segment).
+func tagFromRedirectLocation(loc string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(loc))
+	if err != nil {
+		return "", fmt.Errorf("redirect location %q: %w", loc, err)
+	}
+	idx := strings.Index(u.Path, "/releases/tag/")
+	if idx < 0 {
+		return "", fmt.Errorf("redirect location %q: not a release-tag URL", loc)
+	}
+	// Exactly one segment after /releases/tag/ — GitHub's redirect never
+	// carries more, and anything else is junk worth rejecting.
+	tag := u.Path[idx+len("/releases/tag/"):]
+	if tag == "" || strings.Contains(tag, "/") || !tagPattern.MatchString(tag) {
+		return "", fmt.Errorf("redirect location %q: unparsable tag %q", loc, tag)
+	}
+	return tag, nil
+}
+
+// redirectReleaseFromTag builds the fallback release payload for a tag:
+// the portable zip and checksums.txt follow the release workflow's fixed
+// naming for this platform. Changelog stays empty — the API body is not
+// available without the rate-limited endpoint.
+func redirectReleaseFromTag(tag string) *release {
+	asset := fmt.Sprintf("uniterm-%s-%s-portable-%s.zip", runtime.GOOS, runtime.GOARCH, tag)
+	base := "https://github.com/" + updateRepoOwner + "/" + updateRepoName + "/releases/download/" + tag
+	return &release{
+		TagName: tag,
+		Assets: []releaseAsset{
+			{Name: asset, BrowserDownloadURL: base + "/" + asset},
+			{Name: "checksums.txt", BrowserDownloadURL: base + "/checksums.txt"},
+		},
+	}
+}
+
+// releaseViaRedirect GETs the release page with redirects disabled and reads
+// the newest tag from the Location header of the 302.
+func releaseViaRedirect(page string) (*release, error) {
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequest("GET", page, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "uniTerm")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("redirect probe: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return nil, fmt.Errorf("redirect probe: unexpected status %d", resp.StatusCode)
+	}
+	tag, err := tagFromRedirectLocation(resp.Header.Get("Location"))
+	if err != nil {
+		return nil, err
+	}
+	return redirectReleaseFromTag(tag), nil
+}
+
+// fallbackRelease runs when the API path failed (rate limit, network): probe
+// the releases/latest redirect and cache the synthesized release like a real
+// API payload. apiErr only feeds the log — the caller's error surfaces it if
+// the probe fails too.
+func fallbackRelease(source string, apiErr error) (*release, error) {
+	rel, ferr := releaseViaRedirect(updateReleasePage)
+	if ferr != nil {
+		log.Writef("[update] redirect probe failed: %v (api error: %v)", ferr, apiErr)
+		return nil, apiErr
+	}
+	log.Writef("[update] redirect probe: latest=%s (api error: %v)", rel.TagName, apiErr)
+	saveCache(source, &cacheEntry{Release: *rel, Source: source, Timestamp: time.Now()})
+	return rel, nil
 }
 
 // fetchChecksums downloads checksums.txt from the given release and parses it
