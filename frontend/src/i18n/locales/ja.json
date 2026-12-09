@@ -378,6 +378,8 @@
   "ai.search": "検索",
   "ai.searchPlaceholder": "会話を検索...",
   "ai.tool.executeCommand": "コマンド実行",
+  "ai.tool.readFile": "ファイルを読み取り",
+  "ai.tool.listDir": "ディレクトリ一覧",
   "ai.tool.startCommand": "コマンド起動",
   "ai.tool.captureTerminal": "端末を表示",
   "ai.tool.collectOutput": "出力待機",

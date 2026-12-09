@@ -378,6 +378,8 @@
   "ai.search": "Rechercher",
   "ai.searchPlaceholder": "Rechercher dans les conversations...",
   "ai.tool.executeCommand": "Exécuter commande",
+  "ai.tool.readFile": "Lire le fichier",
+  "ai.tool.listDir": "Lister le répertoire",
   "ai.tool.startCommand": "Démarrer commande",
   "ai.tool.captureTerminal": "Voir terminal",
   "ai.tool.collectOutput": "Attendre sortie",

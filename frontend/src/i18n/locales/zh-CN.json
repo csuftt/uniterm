@@ -381,6 +381,8 @@
   "ai.search": "搜索",
   "ai.searchPlaceholder": "搜索对话内容...",
   "ai.tool.executeCommand": "执行命令",
+  "ai.tool.readFile": "读取文件",
+  "ai.tool.listDir": "列出目录",
   "ai.tool.startCommand": "启动命令",
   "ai.tool.captureTerminal": "查看终端",
   "ai.tool.collectOutput": "等待输出",

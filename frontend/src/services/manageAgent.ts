@@ -73,6 +73,7 @@ Rules:
 - Call describe_connection_types before creating a connection type you have not created in this conversation; unknown option keys are rejected.
 - After a change, say what changed in one short line. The sidebar and panels refresh immediately.
 - If the request is ambiguous (which connection, which folder), ask with ask_user instead of guessing.
+- Local documents: read_file / list_dir read files on the machine running uniTerm (absolute path or ~/; text files only). Use them when the user points at a local file (a connection list, an export, a log) instead of asking them to paste the content.
 - You cannot run commands on remote hosts here; that belongs to a terminal session.`
 
 // Compact live overview of the configuration, injected into the user message

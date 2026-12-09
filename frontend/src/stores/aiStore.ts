@@ -21,7 +21,9 @@ AVAILABLE TOOLS:
 4. collect_output — Wait and collect new terminal output. Pure passive listening — does NOT send anything to the terminal. Use when a command is still running and you want to see progress.
 5. send_terminal_key — Send text or control keys to the terminal. Use ONLY when you can SEE an interactive prompt (password, y/n, confirmation). By default, send_enter=true automatically appends Enter after your input, so "y" becomes "y" + Enter. Set send_enter=false only when you need to type raw characters without submitting.
 6. interrupt_command — Send Ctrl+C to cancel the running command.
-7. save_skill — Create or update a reusable skill (a command-line workflow / SOP) invokable later via /name. Use when the user asks to save the current approach as a skill, or when you just worked out a repeatable command-line procedure worth keeping.
+7. read_file — Read a text file on the LOCAL machine running uniTerm (absolute path or ~/; binary files rejected, large files truncated). NOT for remote hosts — use execute_command in that session instead. Prefer this over cat/type for local files.
+8. list_dir — List one directory level on the LOCAL machine (absolute path or ~/). Use to locate local files before read_file.
+9. save_skill — Create or update a reusable skill (a command-line workflow / SOP) invokable later via /name. Use when the user asks to save the current approach as a skill, or when you just worked out a repeatable command-line procedure worth keeping.
 
 SKILL AUTHORING (when using save_skill):
 - name: kebab-case (lowercase letters, digits, hyphens), e.g. "git-clean-branches". Becomes the /trigger.

@@ -16,7 +16,7 @@ import { useSessionStore } from '../stores/sessionStore'
 import { useSkillStore } from '../stores/skillStore'
 import { loadRemoteMCPTools, toAgentToolEntry, callRemoteMCPTool, isRemoteMCPTool, isManageTool } from './mcpTools'
 import { bindManageSession, isManageSession, manageSystemPrompt, buildManageContext, manageToolRisk, formatManageInput, describeManageTargets } from './manageAgent'
-import { GetSkillFile, ListSkillFiles } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { GetSkillFile, ListSkillFiles, ListLocalDir, ReadLocalFile } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { AIAttachment, AIMessage } from '../types/ai'
 import { Events } from '@wailsio/runtime'
 import {
@@ -276,6 +276,24 @@ function validateReadSkillFileInput(raw: unknown): ReadSkillFileInput {
     name: validateRequiredString(obj.name, 'name'),
     path: validateRequiredString(obj.path, 'path'),
   }
+}
+
+interface ReadFileInput {
+  path: string
+}
+
+function validateReadFileInput(raw: unknown): ReadFileInput {
+  const obj = validateObject(raw, 'read_file input')
+  return { path: validateRequiredString(obj.path, 'path') }
+}
+
+interface ListDirInput {
+  path: string
+}
+
+function validateListDirInput(raw: unknown): ListDirInput {
+  const obj = validateObject(raw, 'list_dir input')
+  return { path: validateRequiredString(obj.path, 'path') }
 }
 
 // F-312: cap the bytes stored in a tool message so a single tool call can't
@@ -646,11 +664,14 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   // External MCP client tools: fetched once per run and merged into the tool
   // set. A failing/external server degrades to an empty list (see mcpTools).
   const remoteTools = await loadRemoteMCPTools()
-  // A management session gets uniTerm's management tools plus ask_user; a
-  // terminal session never sees them (no token cost, no stray config writes).
+  // A management session gets uniTerm's management tools plus ask_user and
+  // the read-only local file tools (the user often points at a local document
+  // while configuring); a terminal session never sees the management tools
+  // (no token cost, no stray config writes).
+  const manageLocalTools = ['ask_user', 'read_file', 'list_dir']
   const manageTools = remoteTools.filter(tool => isManageTool(tool.qualifiedName))
   const mergedTools = manage
-    ? [...AVAILABLE_TOOLS.filter(tool => tool.name === 'ask_user'), ...manageTools.map(toAgentToolEntry)]
+    ? [...AVAILABLE_TOOLS.filter(tool => manageLocalTools.includes(tool.name)), ...manageTools.map(toAgentToolEntry)]
     : [...AVAILABLE_TOOLS, ...remoteTools.filter(tool => !isManageTool(tool.qualifiedName)).map(toAgentToolEntry)]
 
   let turnCount = 0
@@ -1247,6 +1268,62 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error reading skill file: ${e.message ?? e}]`,
+          tool_call_id: tu.id
+        })
+      }
+    } else if (tu.name === 'read_file') {
+      let validated: ReadFileInput
+      try {
+        validated = validateReadFileInput(tu.input)
+      } catch (e: any) {
+        if (e instanceof InputValidationError) { if (handleInvalidInput(e.message)) continue }
+        throw e
+      }
+      try {
+        const file = await ReadLocalFile(validated.path)
+        // Local file content is untrusted (it may carry prompt injection):
+        // register it so a later execute_command repeating that text still
+        // gets the echoed-output confirmation.
+        noteObservedOutput(file.content)
+        const header = `[File: ${file.path} (${file.size} bytes${file.truncated ? ', truncated' : ''})]`
+        store.addMessage({
+          id: `msg-${Date.now()}`,
+          role: 'tool',
+          content: capToolResult(`${header}\n${file.content}`),
+          tool_call_id: tu.id
+        })
+      } catch (e: any) {
+        store.addMessage({
+          id: `msg-${Date.now()}`,
+          role: 'tool',
+          content: `[Error reading file: ${e.message ?? e}]`,
+          tool_call_id: tu.id
+        })
+      }
+    } else if (tu.name === 'list_dir') {
+      let validated: ListDirInput
+      try {
+        validated = validateListDirInput(tu.input)
+      } catch (e: any) {
+        if (e instanceof InputValidationError) { if (handleInvalidInput(e.message)) continue }
+        throw e
+      }
+      try {
+        const listing = await ListLocalDir(validated.path)
+        const lines = listing.entries.map((e: any) => e.isDir ? `${e.name}/` : `${e.name} (${e.size} bytes)`)
+        const header = `[Dir: ${listing.path}] ${listing.entries.length} entries${listing.truncated ? ' (truncated)' : ''}`
+        noteObservedOutput(lines.join('\n'))
+        store.addMessage({
+          id: `msg-${Date.now()}`,
+          role: 'tool',
+          content: capToolResult(`${header}\n${lines.join('\n')}`),
+          tool_call_id: tu.id
+        })
+      } catch (e: any) {
+        store.addMessage({
+          id: `msg-${Date.now()}`,
+          role: 'tool',
+          content: `[Error listing directory: ${e.message ?? e}]`,
           tool_call_id: tu.id
         })
       }

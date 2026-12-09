@@ -378,6 +378,8 @@
   "ai.search": "Tìm kiếm",
   "ai.searchPlaceholder": "Tìm kiếm hội thoại...",
   "ai.tool.executeCommand": "Thực thi lệnh",
+  "ai.tool.readFile": "Đọc tệp",
+  "ai.tool.listDir": "Liệt kê thư mục",
   "ai.tool.startCommand": "Khởi chạy lệnh",
   "ai.tool.captureTerminal": "Chụp terminal",
   "ai.tool.collectOutput": "Thu thập đầu ra",

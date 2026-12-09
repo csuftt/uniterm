@@ -648,6 +648,9 @@ function formatToolBody(tc: { function: { name: string; arguments: string } }): 
       case 'save_skill':
       case 'read_skill_file':
         return args.name || ''
+      case 'read_file':
+      case 'list_dir':
+        return args.path || ''
       default:
         // Management tool input can carry a password or key: mask it.
         if (isManageTool(name)) return describeManageCall(name, args)

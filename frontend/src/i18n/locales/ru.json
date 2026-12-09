@@ -378,6 +378,8 @@
   "ai.search": "Поиск",
   "ai.searchPlaceholder": "Поиск в разговорах...",
   "ai.tool.executeCommand": "Выполнить команду",
+  "ai.tool.readFile": "Читать файл",
+  "ai.tool.listDir": "Содержимое каталога",
   "ai.tool.startCommand": "Запустить команду",
   "ai.tool.captureTerminal": "Просмотр терминала",
   "ai.tool.collectOutput": "Ожидание вывода",

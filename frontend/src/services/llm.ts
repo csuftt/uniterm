@@ -487,5 +487,33 @@ export const AVAILABLE_TOOLS = [
       },
       required: ['name', 'path']
     }
+  },
+  {
+    name: 'read_file',
+    description: 'Read a text file from the LOCAL machine where uniTerm is running — NOT from any remote host connected in a terminal (for remote files use execute_command in that session). Use this to inspect local files the user mentions (logs, configs, code, documents) instead of shelling out with cat/type. A leading ~/ expands to the user home. Binary files are rejected; large files are truncated (head/tail kept).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Absolute path on the local machine (e.g. "C:\\Users\\me\\app.log" or "/var/log/app.log"). "~/" expands to the user home.'
+        }
+      },
+      required: ['path']
+    }
+  },
+  {
+    name: 'list_dir',
+    description: 'List one directory level on the LOCAL machine where uniTerm is running — NOT a remote host. Use it to explore the local filesystem, e.g. to locate a file before calling read_file. A leading ~/ expands to the user home. Directories are listed first, then files with sizes.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Absolute directory path on the local machine. "~/" expands to the user home.'
+        }
+      },
+      required: ['path']
+    }
   }
 ]

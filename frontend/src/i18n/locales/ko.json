@@ -378,6 +378,8 @@
   "ai.search": "검색",
   "ai.searchPlaceholder": "대화 검색...",
   "ai.tool.executeCommand": "명령 실행",
+  "ai.tool.readFile": "파일 읽기",
+  "ai.tool.listDir": "디렉터리 목록",
   "ai.tool.startCommand": "명령 시작",
   "ai.tool.captureTerminal": "터미널 보기",
   "ai.tool.collectOutput": "출력 대기",

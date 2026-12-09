@@ -378,6 +378,8 @@
   "ai.search": "Buscar",
   "ai.searchPlaceholder": "Buscar conversaciones...",
   "ai.tool.executeCommand": "Ejecutar comando",
+  "ai.tool.readFile": "Leer archivo",
+  "ai.tool.listDir": "Listar directorio",
   "ai.tool.startCommand": "Iniciar comando",
   "ai.tool.captureTerminal": "Ver terminal",
   "ai.tool.collectOutput": "Esperar salida",

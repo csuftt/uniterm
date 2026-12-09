@@ -381,6 +381,8 @@
   "ai.search": "Search",
   "ai.searchPlaceholder": "Search conversations...",
   "ai.tool.executeCommand": "Execute Command",
+  "ai.tool.readFile": "Read File",
+  "ai.tool.listDir": "List Directory",
   "ai.tool.startCommand": "Start Command",
   "ai.tool.captureTerminal": "Capture Terminal",
   "ai.tool.collectOutput": "Collect Output",
