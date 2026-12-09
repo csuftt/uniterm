@@ -688,12 +688,12 @@ function filterTreeNode(node: GroupTreeNode, q: string, matchConn: (c: Connectio
     if (filtered) filteredChildren.push(filtered)
   }
   // A group survives when it (or a child) still has matching connections.
-  // With a text query, a group whose own NAME matches also stays (so the
-  // group can be found by name) — but only when it actually contains
-  // connections; type filtering must not leave empty shells behind.
+  // With a text query, a group whose own NAME matches also stays — even an
+  // empty one, so folders stay findable by name. Type-only filtering never
+  // reaches the name branch (q === '' there), so it still prunes empty
+  // shells.
   const groupNameMatch = q !== '' && matchesSearchText(node.group.name, q)
-  const keepByName = groupNameMatch && node.connections.length > 0
-  if (filteredConns.length > 0 || filteredChildren.length > 0 || keepByName) {
+  if (filteredConns.length > 0 || filteredChildren.length > 0 || groupNameMatch) {
     return { group: node.group, connections: filteredConns, children: filteredChildren }
   }
   return null
@@ -703,15 +703,18 @@ const filteredGrouped = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const data = connectionStore.groupedConnections
 
-  const matchConn = matchesConnFilters
+  // No active filter: hand back the saved structure untouched — empty groups
+  // are real folders the user created (drag targets), not filter residue to
+  // prune.
+  if (!q && selectedTypeFilter.value === 'all') return data
 
   const filteredRoots: GroupTreeNode[] = []
   for (const root of data.roots) {
-    const filtered = filterTreeNode(root, q, matchConn)
+    const filtered = filterTreeNode(root, q, matchesConnFilters)
     if (filtered) filteredRoots.push(filtered)
   }
 
-  const filteredUngrouped = data.ungrouped.filter(matchConn)
+  const filteredUngrouped = data.ungrouped.filter(matchesConnFilters)
 
   return { roots: filteredRoots, ungrouped: filteredUngrouped }
 })
