@@ -110,7 +110,7 @@ async function onCopy() {
   height: 30rem;
 }
 .sqlgen-options {
-  flex: 0 0 19rem;
+  flex: 0 0 13.5rem;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -127,11 +127,16 @@ async function onCopy() {
 }
 .sqlgen-check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.4rem;
   font-size: 0.78rem;
+  line-height: 1.35;
   color: var(--text-primary);
   cursor: pointer;
+}
+.sqlgen-check input {
+  flex: none;
+  margin-top: 0.1rem;
 }
 .sqlgen-hint {
   margin-top: auto;
@@ -156,12 +161,7 @@ async function onCopy() {
   color: var(--text-primary);
   white-space: pre;
 }
-/* DataGrip Darcula scheme: keywords orange, strings green, engine
-   functions/values blue; types and identifiers stay default. */
-:deep(.sql-kw) { color: #cc7832; }
-:deep(.sql-fn) { color: #6897bb; }
-:deep(.sql-str) { color: #6a8759; }
-:deep(.sql-com) { color: #808080; font-style: italic; }
+/* Token colors come from the global .sql-* rules in style.css (theme-aware). */
 /* Free selection: text must be selectable and the caret visible. */
 .sqlgen-sql {
   user-select: text;

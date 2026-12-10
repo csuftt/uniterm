@@ -1,10 +1,10 @@
 // Lightweight SQL syntax highlighting for read-only previews (the SQL
 // generator and the table DDL tab). One pass over the text, HTML-escaped
 // first so any value can never inject markup. Colors are supplied by the
-// caller's stylesheet (.sql-kw / .sql-str / .sql-num / .sql-com / .sql-type).
-// DataGrip Darcula-style SQL coloring: keywords orange, string literals
-// green, engine-provided functions/values (CURRENT_TIMESTAMP …) blue; data
-// types and plain identifiers stay the default text color.
+// caller's stylesheet. Colors live in style.css so they can follow the app
+// theme: dark themes use the DataGrip Darcula scheme (keywords orange,
+// strings green, engine-provided values like CURRENT_TIMESTAMP blue; types
+// and numbers stay default), the light theme uses the IntelliJ light scheme.
 const KEYWORDS = new Set([
   'create', 'table', 'view', 'or', 'replace', 'if', 'not', 'exists', 'drop', 'alter',
   'primary', 'key', 'foreign', 'references', 'unique', 'index', 'constraint', 'default',
@@ -17,6 +17,15 @@ const KEYWORDS = new Set([
 
 const FUNCTIONS = new Set([
   'current_timestamp', 'current_date', 'current_time', 'now', 'localtime', 'localtimestamp',
+])
+
+const TYPES = new Set([
+  'int', 'integer', 'tinyint', 'smallint', 'mediumint', 'bigint', 'int2', 'int4', 'int8',
+  'serial', 'bigserial', 'decimal', 'numeric', 'float', 'double', 'real', 'money',
+  'char', 'varchar', 'nvarchar', 'nchar', 'text', 'tinytext', 'mediumtext', 'longtext',
+  'clob', 'blob', 'bytea', 'binary', 'varbinary', 'bit', 'boolean', 'bool', 'date',
+  'datetime', 'timestamp', 'timestamptz', 'time', 'year', 'interval', 'json', 'jsonb',
+  'uuid', 'enum', 'inet', 'cidr', 'macaddr', 'xml', 'array', 'unsigned', 'zerofill',
 ])
 
 const TOKEN_RE = new RegExp(
@@ -49,12 +58,12 @@ export function highlightSql(sql: string): string {
     } else if (ident) {
       out += `<span class="sql-id">${esc(tok)}</span>`
     } else if (num) {
-      // Numbers stay the default color in the reference scheme.
-      out += esc(tok)
+      out += `<span class="sql-num">${esc(tok)}</span>`
     } else if (word) {
       const lower = word.toLowerCase()
       if (FUNCTIONS.has(lower)) out += `<span class="sql-fn">${esc(tok)}</span>`
       else if (KEYWORDS.has(lower)) out += `<span class="sql-kw">${esc(tok)}</span>`
+      else if (TYPES.has(lower)) out += `<span class="sql-type">${esc(tok)}</span>`
       else out += esc(tok)
     }
     last = m.index + tok.length

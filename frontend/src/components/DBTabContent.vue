@@ -968,11 +968,7 @@ function onResizeEnd() {
   font-size: 0.78rem;
   color: var(--text-secondary);
 }
-/* DataGrip Darcula scheme (see SqlGeneratorDialog). */
-:deep(.sql-kw) { color: #cc7832; }
-:deep(.sql-fn) { color: #6897bb; }
-:deep(.sql-str) { color: #6a8759; }
-:deep(.sql-com) { color: #808080; font-style: italic; }
+/* Token colors come from the global .sql-* rules in style.css (theme-aware). */
 .db-ddl-sql {
   flex: 1;
   user-select: text;

@@ -6,7 +6,7 @@ describe('highlightSql', () => {
     const html = highlightSql('CREATE TABLE t (id bigint NOT NULL)')
     expect(html).toContain('<span class="sql-kw">CREATE</span>')
     expect(html).toContain('<span class="sql-kw">NOT</span>')
-    expect(html).toContain('bigint')
+    expect(html).toContain('<span class="sql-type">bigint</span>')
   })
 
   it('highlights strings, comments, numbers and quoted identifiers', () => {
@@ -14,7 +14,8 @@ describe('highlightSql', () => {
     expect(html).toContain('<span class="sql-com">-- note</span>')
     expect(html).toContain('<span class="sql-id">`t`</span>')
     expect(html).toContain('<span class="sql-str">\'x\'</span>')
-    expect(html).toContain('10')
+    expect(html).toContain('<span class="sql-num">10</span>')
+    expect(html).toContain('<span class="sql-num">0</span>')
   })
 
   it('escapes markup so DDL content cannot inject HTML', () => {
