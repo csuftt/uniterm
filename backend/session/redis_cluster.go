@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gomodule/redigo/redis"
+	"github.com/ys-ll/uniterm/backend/log"
 )
 
 const clusterSlotsCount = 16384
@@ -100,8 +101,11 @@ func clusterInfoEnabled(reply interface{}, err error) bool {
 	return false
 }
 
-// connectCluster verifies the seed node is a cluster member and builds the
-// initial slot map and per-master pools.
+// connectCluster connects to the seed node. If it is a real cluster member
+// (cluster_enabled=1), the slot table and per-master pools are built; if not
+// — the endpoint may be a plain standalone node or a proxy labelled "cluster"
+// — the session degrades to a single-node connection over the seed, the same
+// tolerance Another Redis Desktop shows, instead of failing the connect.
 func (s *RedisSession) connectCluster(config ConnectionConfig) error {
 	seed := fmt.Sprintf("%s:%d", config.Host, config.Port)
 	opts := redigoDialOptions(config.User, config.Password, config.Proxy)
@@ -118,18 +122,23 @@ func (s *RedisSession) connectCluster(config ConnectionConfig) error {
 		conn.Close()
 		return fmt.Errorf("redis cluster ping: %w", err)
 	}
-	info, err := redis.DoWithTimeout(conn, 10*time.Second, "CLUSTER", "INFO")
-	if err != nil {
-		conn.Close()
-		return fmt.Errorf("redis cluster info: %w", err)
-	}
-	enabled := clusterInfoEnabled(info, nil)
+	info, infoErr := redis.DoWithTimeout(conn, 10*time.Second, "CLUSTER", "INFO")
 	conn.Close()
-	if !enabled {
-		return fmt.Errorf("%s is not a cluster node (cluster_enabled=0) — use standalone mode", seed)
+
+	if clusterInfoEnabled(info, infoErr) {
+		s.clusterCfg = &config
+		if err := s.refreshClusterSlots(); err != nil {
+			return err
+		}
+		log.Writef("[RedisSession] cluster mode: %d masters discovered", len(s.clusterMasterAddrs()))
+		return nil
 	}
-	s.clusterCfg = &config
-	return s.refreshClusterSlots()
+	// Not (verifiably) a cluster node: fall back to the seed as a plain
+	// single-node server. clusterCfg stays nil so every key command uses the
+	// regular single-pool path.
+	log.Writef("[RedisSession] cluster probe: %s reports no cluster (err=%v) — falling back to single node", seed, infoErr)
+	s.pool = s.standalonePool(config)
+	return nil
 }
 
 // refreshClusterSlots re-reads CLUSTER SLOTS and rebuilds the slot table and

@@ -322,15 +322,13 @@ func probeRedis(config ConnectionConfig) (string, error) {
 	if _, err := redis.DoWithTimeout(conn, 10*time.Second, "PING"); err != nil {
 		return "", fmt.Errorf("redis ping: %w", err)
 	}
-	// Cluster probe: verify the seed is really a cluster member so a
-	// mis-ticked mode fails here instead of at first use.
+	// Cluster probe: a real cluster member is confirmed; anything else
+	// (standalone node, proxy) still connects as a single node — the session
+	// degrades the same way, matching the reference GUIs' tolerance.
 	if config.RedisMode == "cluster" {
 		info, err := redis.DoWithTimeout(conn, 10*time.Second, "CLUSTER", "INFO")
-		if err != nil {
-			return "", fmt.Errorf("redis cluster info: %w", err)
-		}
 		if !clusterInfoEnabled(info, err) {
-			return "", fmt.Errorf("%s is not a cluster node (cluster_enabled=0)", probeRedisAddr(config))
+			return fmt.Sprintf("redis: connected to %s (cluster not detected — connecting as a single node)", probeRedisAddr(config)), nil
 		}
 	}
 	return fmt.Sprintf("redis: connected to %s", probeRedisAddr(config)), nil
