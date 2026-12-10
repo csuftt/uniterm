@@ -241,17 +241,6 @@ const props = defineProps<{
   dbReadonly?: boolean
 }>()
 
-// PostgreSQL-family sessions bind one database at a time (the wire protocol
-// has no USE). Picking another database from the tree therefore opens its own
-// session instead of switching the current one.
-const emit = defineEmits<{ 'open-foreign-db': [dbName: string] }>()
-
-const PG_FAMILY = ['postgres', 'kingbase', 'opengauss', 'greenplum', 'gbase8c',
-  'cockroachdb', 'yugabytedb', 'highgo', 'cloudberry', 'vastbase']
-
-function isPgFamilyDb(dbType?: string): boolean {
-  return !!dbType && PG_FAMILY.includes(dbType)
-}
 
 type DocKind = 'table' | 'db-query' | 'db-objects'
 
@@ -615,14 +604,6 @@ function openStructureSub(doc: DocTab) {
 }
 
 function onOpenDatabase(dbName: string, tab: 'query' | 'objects' = 'objects') {
-  // A database other than this session's own: an empty form field dials the
-  // conventional "postgres" database (see DatabaseSession.Connect).
-  const currentDb = (props.defaultDbName || '').trim() || 'postgres'
-  if (dbName && dbName !== currentDb && isPgFamilyDb(props.dbType)) {
-    closeTree()
-    emit('open-foreign-db', dbName)
-    return
-  }
   closeTree()
   // Prefer objects list when opening a database; only open query when explicitly requested.
   const kind: DocKind = tab === 'query' ? 'db-query' : 'db-objects'

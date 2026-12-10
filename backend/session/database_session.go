@@ -15,6 +15,13 @@ type DatabaseSession struct {
 	db     *sql.DB
 	dbType string
 	closed bool
+	// mainDb is the database the primary pool dialed; cfg is kept so sibling
+	// databases of the same cluster can be opened lazily. PostgreSQL has no
+	// USE, so every database needs its own pool — they are cached for the
+	// session's lifetime and closed with it.
+	mainDb string
+	cfg    ConnectionConfig
+	pools  map[string]*sql.DB
 }
 
 func NewDatabaseSession(id string) *DatabaseSession {
@@ -112,6 +119,8 @@ func (s *DatabaseSession) Connect(config ConnectionConfig) error {
 
 	log.Writef("[DatabaseSession.Connect] ping OK, connected successfully")
 	s.db = db
+	s.mainDb = dbName
+	s.cfg = config
 	s.setStatus(StatusConnected)
 	return nil
 }
@@ -127,6 +136,10 @@ func (s *DatabaseSession) Disconnect() error {
 
 	if s.db != nil {
 		s.db.Close()
+	}
+	for name, pool := range s.pools {
+		_ = pool.Close()
+		delete(s.pools, name)
 	}
 	s.setStatus(StatusDisconnected)
 	return nil
@@ -151,6 +164,57 @@ func (s *DatabaseSession) DB() *sql.DB {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.db
+}
+
+// DBFor returns the pool bound to dbName. PostgreSQL-family sessions cannot
+// switch databases on an existing connection, so another database of the same
+// cluster gets its own lazily dialed pool (same credentials, same read-only
+// params), cached per session. Everything else — other dialects, the
+// session's own database, an empty name — uses the primary pool. A sibling
+// that fails to open falls back to the primary pool, matching the previous
+// single-database behaviour instead of breaking the call.
+func (s *DatabaseSession) DBFor(dbName string) *sql.DB {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Tree node names arrive as "db.schema" composites; only the database part
+	// selects a pool.
+	if dbName != "" {
+		if db, _ := database.SplitDbNodeName(dbName); db != "" {
+			dbName = db
+		}
+	}
+	if dbName == "" || dbName == s.mainDb || !database.IsPgFamily(s.dbType) || s.closed || s.db == nil {
+		return s.db
+	}
+	if db, ok := s.pools[dbName]; ok {
+		return db
+	}
+	cfg := s.cfg
+	cfg.DBName = dbName
+	dsn, err := database.BuildDSN(cfg.DBType, cfg.Host, cfg.User, cfg.Password, dbName, readOnlyDSNParams(cfg), cfg.Port)
+	if err != nil {
+		log.Writef("[DatabaseSession.DBFor] build DSN for %s failed: %v", dbName, err)
+		return s.db
+	}
+	db, err := database.NewDBWithDial(cfg.DBType, dsn, dbProxyDial(cfg))
+	if err != nil {
+		log.Writef("[DatabaseSession.DBFor] open %s failed: %v", dbName, err)
+		return s.db
+	}
+	db.SetMaxOpenConns(3)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(5 * time.Minute)
+	if err := db.Ping(); err != nil {
+		log.Writef("[DatabaseSession.DBFor] ping %s failed: %v", dbName, err)
+		db.Close()
+		return s.db
+	}
+	if s.pools == nil {
+		s.pools = map[string]*sql.DB{}
+	}
+	log.Writef("[DatabaseSession.DBFor] opened sibling pool for database %s", dbName)
+	s.pools[dbName] = db
+	return db
 }
 
 // DBType returns the database type string.

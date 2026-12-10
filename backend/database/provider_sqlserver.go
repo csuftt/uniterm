@@ -86,6 +86,12 @@ func splitDbNode(dbName string) (db, schema string) {
 	return db, schema
 }
 
+// SplitDbNodeName exposes splitDbNode for callers outside the package (the
+// session layer routes a "db.schema" tree node to its database's pool).
+func SplitDbNodeName(name string) (db, schema string) {
+	return splitDbNode(name)
+}
+
 // QualifyTable quotes a table identifier that may arrive schema-qualified
 // ("sales.employees" from the schema-grouped tree) or bare ("employees" from
 // the degraded flat listing). Dialects whose tables are never qualified keep

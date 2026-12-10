@@ -115,7 +115,7 @@ func (a *App) GetSchemas(sessionID string, dbName string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	schemas, err := p.GetSchemas(ds.DB(), dbName)
+	schemas, err := p.GetSchemas(ds.DBFor(dbName), dbName)
 	if err != nil {
 		log.Writef("[GetSchemas] db=%s failed: %v", dbName, err)
 	}
@@ -127,7 +127,7 @@ func (a *App) GetTables(sessionID string, dbName string) ([]database.TableInfo, 
 	if err != nil {
 		return nil, err
 	}
-	tables, err := p.GetTables(ds.DB(), dbName)
+	tables, err := p.GetTables(ds.DBFor(dbName), dbName)
 	if err != nil {
 		log.Writef("[GetTables] failed: %v", err)
 		return nil, err
@@ -154,7 +154,7 @@ func (a *App) GetTablePage(sessionID string, dbName string, query string, offset
 	if limit <= 0 || limit > 20000 {
 		limit = 200
 	}
-	infos, total, err := p.GetTablePage(ds.DB(), dbName, query, offset, limit)
+	infos, total, err := p.GetTablePage(ds.DBFor(dbName), dbName, query, offset, limit)
 	if err != nil {
 		log.Writef("[GetTablePage] db=%s query=%q offset=%d limit=%d failed: %v", dbName, query, offset, limit, err)
 		return nil, 0, err
@@ -168,7 +168,7 @@ func (a *App) GetTableSchema(sessionID string, dbName string, tableName string) 
 		return nil, err
 	}
 	start := time.Now()
-	res, err := p.GetTableSchema(ds.DB(), dbName, tableName)
+	res, err := p.GetTableSchema(ds.DBFor(dbName), dbName, tableName)
 	log.Writef("[GetTableSchema] db=%s table=%s took=%v err=%v", dbName, tableName, time.Since(start), err)
 	return res, err
 }
@@ -181,7 +181,7 @@ func (a *App) CreateDatabase(sessionID string, dbName string) error {
 	if err != nil {
 		return err
 	}
-	return p.CreateDatabase(ds.DB(), dbName)
+	return p.CreateDatabase(ds.DBFor(dbName), dbName)
 }
 
 func (a *App) DropDatabase(sessionID string, dbName string) error {
@@ -192,7 +192,7 @@ func (a *App) DropDatabase(sessionID string, dbName string) error {
 	if err != nil {
 		return err
 	}
-	return p.DropDatabase(ds.DB(), dbName)
+	return p.DropDatabase(ds.DBFor(dbName), dbName)
 }
 
 // schemaDropper is implemented by providers that manage schemas inside a
@@ -215,7 +215,7 @@ func (a *App) DropSchema(sessionID string, dbName string) error {
 	if !ok {
 		return fmt.Errorf("schema management not supported for %s", ds.DBType())
 	}
-	return sp.DropSchema(ds.DB(), dbName)
+	return sp.DropSchema(ds.DBFor(dbName), dbName)
 }
 
 func (a *App) CreateTable(sessionID string, dbName string, tableName string) error {
@@ -226,7 +226,7 @@ func (a *App) CreateTable(sessionID string, dbName string, tableName string) err
 	if err != nil {
 		return err
 	}
-	return p.CreateTable(ds.DB(), dbName, tableName)
+	return p.CreateTable(ds.DBFor(dbName), dbName, tableName)
 }
 
 func (a *App) DropTable(sessionID string, dbName string, tableName string) error {
@@ -237,7 +237,7 @@ func (a *App) DropTable(sessionID string, dbName string, tableName string) error
 	if err != nil {
 		return err
 	}
-	return p.DropTable(ds.DB(), dbName, tableName)
+	return p.DropTable(ds.DBFor(dbName), dbName, tableName)
 }
 
 func (a *App) DropView(sessionID string, dbName string, viewName string) error {
@@ -248,7 +248,7 @@ func (a *App) DropView(sessionID string, dbName string, viewName string) error {
 	if err != nil {
 		return err
 	}
-	return p.DropView(ds.DB(), dbName, viewName)
+	return p.DropView(ds.DBFor(dbName), dbName, viewName)
 }
 
 func (a *App) TruncateTable(sessionID string, dbName string, tableName string) error {
@@ -259,7 +259,7 @@ func (a *App) TruncateTable(sessionID string, dbName string, tableName string) e
 	if err != nil {
 		return err
 	}
-	return p.TruncateTable(ds.DB(), dbName, tableName)
+	return p.TruncateTable(ds.DBFor(dbName), dbName, tableName)
 }
 
 func (a *App) ExecuteQuery(sessionID string, dbName string, sql string) (*database.QueryResult, error) {
@@ -275,7 +275,7 @@ func (a *App) ExecuteQuery(sessionID string, dbName string, sql string) (*databa
 			return nil, err
 		}
 	}
-	return database.ExecuteQuery(p, ds.DB(), dbName, sql)
+	return database.ExecuteQuery(p, ds.DBFor(dbName), dbName, sql)
 }
 
 // ExecuteQuerySorted is ExecuteQuery with the DataGrip-style column sort of
@@ -293,7 +293,7 @@ func (a *App) ExecuteQuerySorted(sessionID string, dbName string, sql string, co
 			return nil, err
 		}
 	}
-	return database.ExecuteQuerySorted(p, ds.DB(), dbName, sql, column, desc)
+	return database.ExecuteQuerySorted(p, ds.DBFor(dbName), dbName, sql, column, desc)
 }
 
 func (a *App) ExecuteStatement(sessionID string, dbName string, sql string) (*database.ExecResult, error) {
@@ -307,7 +307,7 @@ func (a *App) ExecuteStatement(sessionID string, dbName string, sql string) (*da
 			return nil, err
 		}
 	}
-	return database.ExecuteStatement(p, ds.DB(), dbName, sql)
+	return database.ExecuteStatement(p, ds.DBFor(dbName), dbName, sql)
 }
 
 func (a *App) DBDefaultTableQuery(sessionID string, dbName string, tableName string, limit int, offset int) (string, error) {
@@ -328,7 +328,7 @@ func (a *App) DBDefaultTableQuery(sessionID string, dbName string, tableName str
 	// provider supports it. Lookup failure keeps the plain query.
 	query := p.DefaultTableQuery(dbName, tableName, limit, offset)
 	if rw, ok := p.(database.AggregateStateRewriter); ok {
-		query = rw.DefaultTableQueryWithList(dbName, tableName, rw.BrowseSelectList(ds.DB(), dbName, tableName), limit, offset)
+		query = rw.DefaultTableQueryWithList(dbName, tableName, rw.BrowseSelectList(ds.DBFor(dbName), dbName, tableName), limit, offset)
 	}
 	log.Writef("[DBDefaultTableQuery] db=%s table=%s done", dbName, tableName)
 	return query, nil
@@ -341,7 +341,7 @@ func (a *App) DBPagedTableQuery(sessionID string, dbName string, tableName strin
 	}
 	query := p.PagedTableQuery(dbName, tableName, limit, offset)
 	if rw, ok := p.(database.AggregateStateRewriter); ok {
-		query = rw.PagedTableQueryWithList(dbName, tableName, rw.BrowseSelectList(ds.DB(), dbName, tableName), limit, offset)
+		query = rw.PagedTableQueryWithList(dbName, tableName, rw.BrowseSelectList(ds.DBFor(dbName), dbName, tableName), limit, offset)
 	}
 	return query, nil
 }
@@ -357,7 +357,7 @@ func (a *App) ExecuteSQLScript(sessionID string, dbName string, script string) (
 			return nil, err
 		}
 	}
-	return database.ExecuteScript(p, ds.DB(), dbName, script)
+	return database.ExecuteScript(p, ds.DBFor(dbName), dbName, script)
 }
 
 func (a *App) DumpTable(sessionID string, dbName string, tableName string, withStructure bool, withData bool) (string, error) {
@@ -365,7 +365,7 @@ func (a *App) DumpTable(sessionID string, dbName string, tableName string, withS
 	if err != nil {
 		return "", err
 	}
-	return p.DumpTable(ds.DB(), dbName, tableName, database.DumpOptions{Structure: withStructure, Data: withData})
+	return p.DumpTable(ds.DBFor(dbName), dbName, tableName, database.DumpOptions{Structure: withStructure, Data: withData})
 }
 
 func (a *App) CopyTable(sessionID string, dbName string, tableName string, newTableName string) error {
@@ -376,7 +376,7 @@ func (a *App) CopyTable(sessionID string, dbName string, tableName string, newTa
 	if err != nil {
 		return err
 	}
-	return p.CopyTable(ds.DB(), dbName, tableName, newTableName)
+	return p.CopyTable(ds.DBFor(dbName), dbName, tableName, newTableName)
 }
 
 func (a *App) DBInsertRow(sessionID string, dbName string, tableName string, values map[string]any) error {
@@ -387,7 +387,7 @@ func (a *App) DBInsertRow(sessionID string, dbName string, tableName string, val
 	if err != nil {
 		return err
 	}
-	return p.InsertRow(ds.DB(), dbName, tableName, values)
+	return p.InsertRow(ds.DBFor(dbName), dbName, tableName, values)
 }
 
 func (a *App) DBUpdateRow(sessionID string, dbName string, tableName string, set map[string]any, where map[string]any) error {
@@ -398,7 +398,7 @@ func (a *App) DBUpdateRow(sessionID string, dbName string, tableName string, set
 	if err != nil {
 		return err
 	}
-	return p.UpdateRow(ds.DB(), dbName, tableName, set, where)
+	return p.UpdateRow(ds.DBFor(dbName), dbName, tableName, set, where)
 }
 
 func (a *App) DBDeleteRow(sessionID string, dbName string, tableName string, where map[string]any) error {
@@ -409,7 +409,7 @@ func (a *App) DBDeleteRow(sessionID string, dbName string, tableName string, whe
 	if err != nil {
 		return err
 	}
-	return p.DeleteRow(ds.DB(), dbName, tableName, where)
+	return p.DeleteRow(ds.DBFor(dbName), dbName, tableName, where)
 }
 
 func (a *App) DBBrowseTable(sessionID, dbName, tableName string, options database.BrowseOptions) (*database.QueryResult, error) {
@@ -420,7 +420,7 @@ func (a *App) DBBrowseTable(sessionID, dbName, tableName string, options databas
 		return nil, err
 	}
 	start := time.Now()
-	res, err := database.BrowseTable(p, ds.DB(), dbName, tableName, options)
+	res, err := database.BrowseTable(p, ds.DBFor(dbName), dbName, tableName, options)
 	log.Writef("[DBBrowseTable] EXIT db=%s table=%s rows=%d took=%v err=%v",
 		dbName, tableName,
 		func() int { if res != nil { return len(res.Rows) }; return -1 }(), time.Since(start), err)
@@ -435,7 +435,7 @@ func (a *App) DBUpdateRowsAtomic(sessionID, dbName, tableName string, updates []
 	if err != nil {
 		return err
 	}
-	return database.UpdateRowsAtomic(p, ds.DB(), dbName, tableName, updates)
+	return database.UpdateRowsAtomic(p, ds.DBFor(dbName), dbName, tableName, updates)
 }
 
 func (a *App) DBPreviewCSV(path string) (*database.CSVPreview, error) {
@@ -458,7 +458,7 @@ func (a *App) DBImportCSV(sessionID, dbName, tableName, path string, mapping []d
 	if err != nil {
 		return 0, err
 	}
-	return database.ImportCSV(p, ds.DB(), dbName, tableName, path, mapping)
+	return database.ImportCSV(p, ds.DBFor(dbName), dbName, tableName, path, mapping)
 }
 
 func (a *App) AddColumn(sessionID string, dbName string, tableName string, col database.ColumnDef) error {
@@ -469,7 +469,7 @@ func (a *App) AddColumn(sessionID string, dbName string, tableName string, col d
 	if err != nil {
 		return err
 	}
-	return p.AddColumn(ds.DB(), dbName, tableName, col)
+	return p.AddColumn(ds.DBFor(dbName), dbName, tableName, col)
 }
 
 func (a *App) ModifyColumn(sessionID string, dbName string, tableName string, col database.ColumnDef) error {
@@ -480,7 +480,7 @@ func (a *App) ModifyColumn(sessionID string, dbName string, tableName string, co
 	if err != nil {
 		return err
 	}
-	return p.ModifyColumn(ds.DB(), dbName, tableName, col)
+	return p.ModifyColumn(ds.DBFor(dbName), dbName, tableName, col)
 }
 
 func (a *App) DropColumn(sessionID string, dbName string, tableName string, colName string) error {
@@ -491,7 +491,7 @@ func (a *App) DropColumn(sessionID string, dbName string, tableName string, colN
 	if err != nil {
 		return err
 	}
-	return p.DropColumn(ds.DB(), dbName, tableName, colName)
+	return p.DropColumn(ds.DBFor(dbName), dbName, tableName, colName)
 }
 
 func (a *App) AddIndex(sessionID string, dbName string, tableName string, idx database.IndexDef) error {
@@ -502,7 +502,7 @@ func (a *App) AddIndex(sessionID string, dbName string, tableName string, idx da
 	if err != nil {
 		return err
 	}
-	return p.AddIndex(ds.DB(), dbName, tableName, idx)
+	return p.AddIndex(ds.DBFor(dbName), dbName, tableName, idx)
 }
 
 func (a *App) DropIndexOp(sessionID string, dbName string, tableName string, idxName string, isPrimary bool, autoIncCols []string) error {
@@ -513,7 +513,7 @@ func (a *App) DropIndexOp(sessionID string, dbName string, tableName string, idx
 	if err != nil {
 		return err
 	}
-	return p.DropIndex(ds.DB(), dbName, tableName, idxName, isPrimary, autoIncCols)
+	return p.DropIndex(ds.DBFor(dbName), dbName, tableName, idxName, isPrimary, autoIncCols)
 }
 
 func (a *App) GetDBCapabilities(sessionID string) (database.DBCapabilities, error) {

@@ -292,15 +292,6 @@ const props = defineProps<{
   activeTable?: string
 }>()
 
-// PostgreSQL-family sessions are bound to one database; the other databases in
-// the tree are entry points that open their own sessions (the app layer), so
-// this tree must not try to expand/load them against the current connection.
-const PG_FAMILY = ['postgres', 'kingbase', 'opengauss', 'greenplum', 'gbase8c',
-  'cockroachdb', 'yugabytedb', 'highgo', 'cloudberry', 'vastbase']
-const currentSessionDb = computed(() => (props.defaultDbName || '').trim() || 'postgres')
-function isForeignPgDb(dbName: string): boolean {
-  return !!props.dbType && PG_FAMILY.includes(props.dbType) && dbName !== currentSessionDb.value
-}
 
 const caps = ref<Record<string, any> | null>(null)
 const canCreateDatabase = computed(() => caps.value?.['supportsCreateDatabase'] ?? true)
@@ -824,13 +815,6 @@ function onSchemaContextMenu(e: MouseEvent, unitName: string) {
 }
 
 async function onDbActivate(dbName: string) {
-  if (isForeignPgDb(dbName)) {
-    // Opening another database of the cluster = a new session (owned above).
-    selectedDb.value = dbName
-    selectedTable.value = ''
-    emit('openDatabase', dbName, 'objects')
-    return
-  }
   selectedDb.value = dbName
   selectedTable.value = ''
   await ensureDbExpanded(dbName)
@@ -842,8 +826,6 @@ async function onDbClick(dbName: string) {
 }
 
 async function onToggleDb(dbName: string) {
-  // A foreign PG database has no tables to expand from this session.
-  if (isForeignPgDb(dbName) && !expandedDbs.value.has(dbName)) return
   if (expandedDbs.value.has(dbName)) {
     expandedDbs.value.delete(dbName)
     expandedDbs.value = new Set(expandedDbs.value)
