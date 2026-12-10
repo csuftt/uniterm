@@ -278,6 +278,24 @@ func (a *App) ExecuteQuery(sessionID string, dbName string, sql string) (*databa
 	return database.ExecuteQuery(p, ds.DB(), dbName, sql)
 }
 
+// ExecuteQuerySorted is ExecuteQuery with the DataGrip-style column sort of
+// the result grid: the statement's top-level ORDER BY is replaced (or the
+// clause is inserted before a trailing limit / appended) so the engine sorts
+// by the clicked column, then everything re-runs under the same read-only
+// and auto-limit rules. The original sql text is never sent to the wire.
+func (a *App) ExecuteQuerySorted(sessionID string, dbName string, sql string, column string, desc bool) (*database.QueryResult, error) {
+	ds, p, err := a.dbProvider(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if ds.Readonly() {
+		if err := database.CheckReadOnlySQL(sql); err != nil {
+			return nil, err
+		}
+	}
+	return database.ExecuteQuerySorted(p, ds.DB(), dbName, sql, column, desc)
+}
+
 func (a *App) ExecuteStatement(sessionID string, dbName string, sql string) (*database.ExecResult, error) {
 	// See ExecuteQuery: reads pass, only write-keyword statements are refused.
 	ds, p, err := a.dbProvider(sessionID)

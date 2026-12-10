@@ -43,11 +43,26 @@
         v-for="(col, colIdx) in columns"
         :key="col.name"
         :prop="col.name"
-        :min-width="uiPx(110)"
+        :width="uiPx(columnWidths[col.name] || 110)"
         show-overflow-tooltip
       >
         <template #header>
-          <div class="db-col-head" :data-db-col="colIdx">{{ colTitle(col) }}</div>
+          <div class="db-col-head" :data-db-col="colIdx">
+            <!-- DataGrip layout: the funnel stays next to the name (a little
+                 gap away), only the sort glyph hugs the far right.
+                 Triple state reads as ↕ (unsorted) → ↑ (asc) → ↓ (desc). -->
+            <span class="db-col-head-label">{{ colTitle(col) }}</span>
+            <button
+              class="db-col-filter-btn"
+              :class="{ active: hasColumnFilter(col.name) }"
+              :title="t('db.filterColumn')"
+              @mousedown.stop.prevent="openColumnFilter($event, col.name)"
+            ><Filter :size="11" /></button>
+            <span class="db-col-head-spacer" />
+            <ChevronsUpDown v-if="sortColumn !== col.name" class="db-sort-ind db-sort-none" :size="11" />
+            <ChevronUp v-else-if="!sortDesc" class="db-sort-ind" :size="11" />
+            <ChevronDown v-else class="db-sort-ind" :size="11" />
+          </div>
         </template>
         <template #default="{ row, $index }">
           <div class="db-cell-box" :data-db-r="$index" :data-db-c="colIdx">
@@ -184,16 +199,54 @@
       @update:visible="(v: boolean) => (cellEditorVisible = v)"
       @save="onCellEditorSave"
     />
+
+    <!-- 列本地筛选器（DataGrip 风格）：勾选要显示的值，计数来自列筛选前的
+         行集合，搜索框按包含匹配过滤值列表。 -->
+    <div
+      v-if="filterPopup"
+      class="db-col-filter-popup"
+      :style="{ top: filterPopup.top + 'px', left: filterPopup.left + 'px' }"
+      @mousedown.stop
+    >
+      <div class="dbcf-head">
+        <span class="dbcf-title" :title="filterPopup.column">{{ filterPopup.column }}</span>
+        <button class="dbcf-close" :title="t('common.close')" @click="closeColumnFilter"><X :size="12" /></button>
+      </div>
+      <input
+        v-model="filterSearch"
+        class="dbcf-search"
+        :placeholder="t('db.searchValues')"
+        spellcheck="false"
+      />
+      <label class="dbcf-row dbcf-all">
+        <input type="checkbox" :checked="allValuesChecked" @change="onToggleAll(($event.target as HTMLInputElement).checked)" />
+        <span class="dbcf-name">{{ t('db.allValues') }}</span>
+        <span class="dbcf-count">{{ filterStats.length }}</span>
+      </label>
+      <div class="dbcf-list">
+        <label v-for="item in filteredValueStats" :key="item.value" class="dbcf-row">
+          <input type="checkbox" :checked="filterChecked.has(item.value)" @change="onToggleValue(item.value, ($event.target as HTMLInputElement).checked)" />
+          <span class="dbcf-name" :title="item.value">{{ item.value }}</span>
+          <span class="dbcf-count">{{ item.count }}</span>
+        </label>
+        <div v-if="filteredValueStats.length === 0" class="dbcf-empty">{{ t('db.noMatchingValues') }}</div>
+      </div>
+      <div class="dbcf-foot">
+        <button class="btn btn-ghost btn-sm" @click="clearColumnFilter">{{ t('db.clearFilter') }}</button>
+        <button class="btn btn-default btn-sm" @click="closeColumnFilter">{{ t('common.close') }}</button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, shallowReactive, shallowRef, ref, watch } from 'vue'
-import { Pencil, Copy, Trash2, Maximize2 } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, shallowReactive, shallowRef, ref, watch } from 'vue'
+import { Pencil, Copy, Trash2, Maximize2, ChevronUp, ChevronDown, ChevronsUpDown, Filter, X } from '@lucide/vue'
 import MenuDivider from './MenuDivider.vue'
 import type { QueryResultColumn, ColumnInfo } from '../types/database'
 import { useI18n } from '../i18n'
 import { uiPx } from '../utils/uiScale'
+import { fmtCellValue } from '../utils/dbCellValue'
 import { writeClipboard } from '../composables/useClipboardWrite'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -213,6 +266,16 @@ const props = defineProps<{
   editLabel?: string
   duplicateLabel?: string
   deleteLabel?: string
+  /** Column the result is currently sorted by (parent-owned), '' = none. */
+  sortColumn?: string
+  sortDesc?: boolean
+  /** Local per-column filters (parent-owned): column → checked display
+   *  values. Absent entry = no filter; empty array = keep nothing. */
+  columnFilters?: Record<string, string[]>
+  /** Rows BEFORE the column filters (text filter applied) — the value list
+   *  of a filter popup counts over these so selecting one value does not
+   *  hide the others. Falls back to rows. */
+  baseRows?: Record<string, any>[]
 }>()
 
 const emit = defineEmits<{
@@ -224,6 +287,12 @@ const emit = defineEmits<{
   'editing-change': [editing: boolean]
   'insert-row': []
   'delete-rows': [rows: Record<string, any>[]]
+  /** A column header was clicked (no modifier, no drag): the parent owns
+   *  the asc → desc → none cycle and re-runs the query accordingly. */
+  'sort-column': [column: string]
+  /** The column's local filter changed: values = checked display values,
+   *  null = clear the filter for that column. */
+  'filter-column': [column: string, values: string[] | null]
 }>()
 
 const tableRef = ref<any>(null)
@@ -231,6 +300,173 @@ const cellInputEl = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 
 
 const tableKey = computed(() => `edit-${props.canEdit ? 1 : 0}-cols-${props.columns.map(c => c.name).join('|')}`)
+
+// ── Content-fit column widths (DataGrip style) ──
+// Each column is as wide as its widest visible value (or its header), capped
+// so one huge JSON/blob cell cannot eat the grid; capped cells ellipsize and
+// the existing show-overflow-tooltip shows the full text on hover.
+const COL_WIDTH_MAX = 320
+const COL_WIDTH_MIN = 56
+// Header extras: funnel + sort glyph + gaps + cell padding.
+const COL_WIDTH_CHROME = 52
+// Cell padding of el-table's .cell on both sides.
+const COL_WIDTH_PADDING = 18
+const columnWidths = ref<Record<string, number>>({})
+
+let measureCtx: CanvasRenderingContext2D | null = null
+const textWidthCache = new Map<string, number>()
+
+function textWidth(text: string): number {
+  const cached = textWidthCache.get(text)
+  if (cached !== undefined) return cached
+  let w: number
+  if (measureCtx) w = measureCtx.measureText(text).width
+  else w = text.length * 7.2 // pre-mount approximation
+  if (textWidthCache.size > 5000) textWidthCache.clear()
+  textWidthCache.set(text, w)
+  return w
+}
+
+function cellText(v: unknown): string {
+  if (v === null || v === undefined) return 'NULL'
+  if (typeof v === 'object') {
+    try { return JSON.stringify(v) } catch { return String(v) }
+  }
+  return String(v)
+}
+
+function recomputeColumnWidths() {
+  const root = gridRootEl.value
+  if (root) {
+    const style = getComputedStyle(root)
+    if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d')
+    // Cell text uses the mono stack at 0.75rem (see .cell-value).
+    const mono = style.getPropertyValue('--font-mono').trim() || 'ui-monospace, Consolas, monospace'
+    if (measureCtx) measureCtx.font = `12px ${mono}`
+  }
+  textWidthCache.clear()
+  const next: Record<string, number> = {}
+  for (const col of props.columns) {
+    let w = textWidth(colTitle(col)) + COL_WIDTH_CHROME
+    for (const row of props.rows) {
+      w = Math.max(w, textWidth(cellText(row[col.name])))
+      // Past the cap the column ellipsizes anyway; stop measuring.
+      if (w >= COL_WIDTH_MAX - COL_WIDTH_PADDING) break
+    }
+    next[col.name] = Math.ceil(Math.min(COL_WIDTH_MAX, Math.max(COL_WIDTH_MIN, w + COL_WIDTH_PADDING)))
+  }
+  columnWidths.value = next
+}
+
+watch([() => props.rows, () => props.columns], () => {
+  recomputeColumnWidths()
+}, { flush: 'post' })
+onMounted(() => {
+  recomputeColumnWidths()
+})
+
+// ── Per-column local filter popup (DataGrip's column-header funnel) ──
+// The popup only edits the checked set; the parent owns the actual filter
+// map and re-filters the rows (see DBQueryEditor). Values are compared as
+// their displayed text (fmtCellValue) so a selected value always matches the
+// rows whose cell shows exactly that.
+const filterPopup = ref<{ column: string; top: number; left: number } | null>(null)
+const filterSearch = ref('')
+const filterChecked = ref<Set<string>>(new Set())
+
+function hasColumnFilter(name: string): boolean {
+  return props.columnFilters?.[name] !== undefined
+}
+
+const filterStats = computed(() => {
+  const col = filterPopup.value?.column
+  if (!col) return [] as { value: string; count: number }[]
+  const rows = props.baseRows || props.rows
+  const map = new Map<string, number>()
+  for (const r of rows) {
+    const v = fmtCellValue(r[col])
+    map.set(v, (map.get(v) || 0) + 1)
+  }
+  return [...map.entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
+})
+
+const filteredValueStats = computed(() => {
+  const q = filterSearch.value.trim().toLowerCase()
+  if (!q) return filterStats.value
+  return filterStats.value.filter(v => v.value.toLowerCase().includes(q))
+})
+
+const allValuesChecked = computed(() =>
+  filterStats.value.length > 0 && filterStats.value.every(v => filterChecked.value.has(v.value)))
+
+function openColumnFilter(e: MouseEvent, column: string) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  const width = 260
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+  filterPopup.value = { column, top: rect.bottom + 2, left }
+  filterSearch.value = ''
+  const current = props.columnFilters?.[column]
+  // No filter yet → every value starts checked (the popup's unfiltered state).
+  filterChecked.value = new Set(current === undefined
+    ? (props.baseRows || props.rows).map(r => fmtCellValue(r[column]))
+    : current)
+}
+
+function emitColumnFilter() {
+  const col = filterPopup.value?.column
+  if (!col) return
+  const all = filterStats.value.map(v => v.value)
+  // Every value checked = no filter at all (null clears the entry); the
+  // empty set is kept as a real filter that keeps zero rows.
+  if (all.length > 0 && filterChecked.value.size >= all.length) emit('filter-column', col, null)
+  else emit('filter-column', col, [...filterChecked.value])
+}
+
+function onToggleValue(value: string, checked: boolean) {
+  const next = new Set(filterChecked.value)
+  if (checked) next.add(value)
+  else next.delete(value)
+  filterChecked.value = next
+  emitColumnFilter()
+}
+
+function onToggleAll(checked: boolean) {
+  filterChecked.value = new Set(checked ? filterStats.value.map(v => v.value) : [])
+  emitColumnFilter()
+}
+
+function clearColumnFilter() {
+  const col = filterPopup.value?.column
+  if (!col) return
+  filterChecked.value = new Set(filterStats.value.map(v => v.value))
+  emit('filter-column', col, null)
+}
+
+function closeColumnFilter() {
+  filterPopup.value = null
+}
+
+// The popup is fixed-positioned: close it on an outside click and on any
+// scroll (the header it anchors to moves with the grid).
+function onDocMousedownForFilter(e: MouseEvent) {
+  if (!filterPopup.value) return
+  const target = e.target as HTMLElement | null
+  if (target?.closest('.db-col-filter-popup') || target?.closest('.db-col-filter-btn')) return
+  filterPopup.value = null
+}
+function onDocScrollForFilter() {
+  if (filterPopup.value) filterPopup.value = null
+}
+onMounted(() => {
+  document.addEventListener('mousedown', onDocMousedownForFilter)
+  document.addEventListener('scroll', onDocScrollForFilter, true)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocMousedownForFilter)
+  document.removeEventListener('scroll', onDocScrollForFilter, true)
+})
 
 // ── 选择模型（Excel 风格多选）──
 // 单击选格、拖动画矩形；行号列点击选整行、拖动选多行；列头点击选整列、
@@ -384,13 +620,27 @@ function applySelect(kind: HitKind, r: number, c: number, extend: boolean, addit
 let dragKind: HitKind | null = null
 let dragFrame = 0
 let dragPending: { x: number; y: number } | null = null
+// Click-vs-drag discrimination for the header sort: a plain click on a column
+// header (no modifier, no drag past SORT_DRAG_THRESHOLD) emits 'sort-column'.
+const SORT_DRAG_THRESHOLD = 4
+let dragStartPos: { x: number; y: number } | null = null
+let dragMoved = false
+let pendingSortCol: number | null = null
 
-function startDrag(kind: HitKind) {
+function startDrag(kind: HitKind, x: number, y: number) {
   dragKind = kind
+  dragStartPos = { x, y }
+  dragMoved = false
   document.addEventListener('mousemove', onDragMove)
   document.addEventListener('mouseup', onDragEnd)
 }
 function onDragMove(e: MouseEvent) {
+  if (dragStartPos && !dragMoved) {
+    if (Math.abs(e.clientX - dragStartPos.x) > SORT_DRAG_THRESHOLD ||
+        Math.abs(e.clientY - dragStartPos.y) > SORT_DRAG_THRESHOLD) {
+      dragMoved = true
+    }
+  }
   dragPending = { x: e.clientX, y: e.clientY }
   if (!dragFrame) dragFrame = requestAnimationFrame(applyDragMove)
 }
@@ -424,11 +674,19 @@ function applyDragMove() {
   selRanges.value = ranges
 }
 function onDragEnd() {
+  const sortCol = !dragMoved ? pendingSortCol : null
   dragKind = null
+  dragStartPos = null
+  dragMoved = false
+  pendingSortCol = null
   if (dragFrame) { cancelAnimationFrame(dragFrame); dragFrame = 0 }
   dragPending = null
   document.removeEventListener('mousemove', onDragMove)
   document.removeEventListener('mouseup', onDragEnd)
+  if (sortCol !== null) {
+    const col = props.columns[sortCol]
+    if (col) emit('sort-column', col.name)
+  }
 }
 
 /** 网格级 mousedown 委托：单元格/行号/列头统一在这里起选、起拖。 */
@@ -441,8 +699,10 @@ function onGridMousedown(e: MouseEvent) {
   e.preventDefault()
   // 容器获得焦点，keydown（Ctrl+C）才能路由到这里；不抢编辑态 input 的焦点。
   gridRootEl.value?.focus({ preventScroll: true })
+  const plainHeaderClick = hit.kind === 'cols' && !e.shiftKey && !e.ctrlKey && !e.metaKey
+  pendingSortCol = plainHeaderClick ? (hit.c ?? null) : null
   applySelect(hit.kind, hit.r ?? 0, hit.c ?? 0, e.shiftKey, e.ctrlKey || e.metaKey)
-  if (hit.kind !== 'all') startDrag(hit.kind)
+  if (hit.kind !== 'all') startDrag(hit.kind, e.clientX, e.clientY)
 }
 
 /** 网格右键：格/行/列/全选统一处理——先按 Excel 语义选中目标，再打开菜单。
@@ -964,13 +1224,163 @@ defineExpose({
 }
 /* 行号列 / 列头 / 单元格的交互层：自带坐标属性供命中检测与拖动选择。 */
 .db-rownum-cell,
-.db-rownum-head,
-.db-col-head {
+.db-rownum-head {
   height: 100%;
   display: flex;
   align-items: center;
   user-select: none;
 }
+/* Column header: label + sort indicator (sort state is parent-owned). */
+.db-col-head {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  user-select: none;
+  gap: 0.18rem;
+  min-width: 0;
+}
+.db-col-head-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Pushes the sort glyph to the column's right edge while the funnel stays
+   next to the name. */
+.db-col-head-spacer {
+  flex: 1;
+  min-width: 0.35rem;
+}
+.db-sort-ind {
+  flex: none;
+  color: var(--accent);
+}
+/* Unsorted: the up/down glyph is present but muted (DataGrip shows it greyed
+   so the sort affordance is always visible without shouting). */
+.db-sort-ind.db-sort-none {
+  color: var(--text-muted);
+  opacity: 0.45;
+}
+/* Column-header funnel: opens the local filter popup (parent applies it). */
+.db-col-filter-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0.5;
+}
+.db-col-filter-btn:hover {
+  opacity: 1;
+  background: var(--hover-bg, rgba(127, 127, 127, 0.18));
+}
+.db-col-filter-btn.active {
+  opacity: 1;
+  color: var(--accent);
+}
+/* Fixed dark panel, same visual family as the SQL completion popup. */
+.db-col-filter-popup {
+  position: fixed;
+  z-index: 3000;
+  width: 260px;
+  max-height: 24rem;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #454545;
+  border-radius: 4px;
+  background: #1e1e1e;
+  color: #d4d4d4;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  font-size: 0.75rem;
+}
+.dbcf-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem 0.25rem;
+}
+.dbcf-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+}
+.dbcf-close {
+  flex: none;
+  display: inline-flex;
+  border: 0;
+  background: transparent;
+  color: #9a9a9a;
+  cursor: pointer;
+  padding: 0.1rem;
+}
+.dbcf-close:hover { color: #fff; }
+.dbcf-search {
+  margin: 0 0.5rem 0.35rem;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid #454545;
+  border-radius: 3px;
+  background: #2a2a2a;
+  color: #e0e0e0;
+  font-size: 0.75rem;
+}
+.dbcf-search:focus { outline: none; border-color: #2d63cf; }
+.dbcf-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid #333;
+}
+.dbcf-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+  user-select: none;
+}
+.dbcf-row:hover { background: rgba(255, 255, 255, 0.06); }
+.dbcf-all {
+  border-bottom: 1px solid #333;
+  font-weight: 600;
+}
+.dbcf-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, monospace);
+}
+.dbcf-count {
+  flex: none;
+  color: #9a9a9a;
+  font-size: 0.7rem;
+}
+.dbcf-empty {
+  padding: 0.6rem 0.5rem;
+  color: #9a9a9a;
+}
+.dbcf-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-top: 1px solid #333;
+}
+.dbcf-foot .btn { color: #d4d4d4; }
+.dbcf-foot .btn:hover { background: rgba(255, 255, 255, 0.1); }
 /* 序号列收紧左内边距：el-table .cell 自带 8px padding，去掉并给数字
    一点缩进即可。 */
 .db-result-table :deep(td.db-rownum-col .cell),

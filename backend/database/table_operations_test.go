@@ -54,6 +54,58 @@ func TestBrowseTableFiltersBeforePagination(t *testing.T) {
 	}
 }
 
+func TestBrowseTableRawClauses(t *testing.T) {
+	p, db := testTableDB(t)
+	for _, id := range []int{1, 2, 3} {
+		if _, err := db.Exec(`INSERT INTO items (id, name, qty) VALUES (?, ?, ?)`, id, "n"+string(rune('0'+id)), id*10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Raw WHERE narrows, raw ORDER BY sorts DESC, paging stays server-side.
+	result, err := BrowseTable(p, db, "main", "items", BrowseOptions{
+		RawWhere:   "id >= 2",
+		RawOrderBy: "id DESC",
+		Limit:      1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 1 || result.Rows[0]["id"] != int64(3) || !result.HasMore {
+		t.Fatalf("first raw page: %+v", result)
+	}
+	result, err = BrowseTable(p, db, "main", "items", BrowseOptions{
+		RawWhere:   "id >= 2",
+		RawOrderBy: "id DESC",
+		Limit:      1,
+		Offset:     1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 1 || result.Rows[0]["id"] != int64(2) {
+		t.Fatalf("second raw page: %+v", result)
+	}
+	// Raw ORDER BY wins over structured sorts.
+	result, err = BrowseTable(p, db, "main", "items", BrowseOptions{
+		Sorts:      []TableSort{{Column: "id", Desc: false}},
+		RawOrderBy: "id DESC",
+		Limit:      10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Rows[0]["id"] != int64(3) {
+		t.Fatalf("raw order should win, got first row %+v", result.Rows[0])
+	}
+	// Overlong clause bodies are rejected.
+	if _, err := BrowseTable(p, db, "main", "items", BrowseOptions{
+		RawWhere: strings.Repeat("x", 2001),
+		Limit:    10,
+	}); err == nil {
+		t.Fatal("expected overlong raw clause to be rejected")
+	}
+}
+
 func TestBrowseSQLDialects(t *testing.T) {
 	cols := map[string]bool{"id": true, "name": true}
 	opts := BrowseOptions{Filters: []TableFilter{{Column: "name", Op: "contains", Value: "50%_!"}}, Sorts: []TableSort{{Column: "id", Desc: true}}, Limit: 20, Offset: 40}

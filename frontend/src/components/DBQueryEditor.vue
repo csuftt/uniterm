@@ -7,7 +7,7 @@
         <button class="btn btn-default" @click="onCancelQuery">{{ t('common.cancel') }}</button>
       </div>
     </div>
-    <div class="editor-top" :style="editorCollapsed ? {} : { height: topHeight + 'px' }">
+    <div v-if="!isTableDoc" class="editor-top" :style="editorCollapsed ? {} : { height: topHeight + 'px' }">
       <div class="editor-toolbar">
         <input
           v-model="nlInput"
@@ -80,7 +80,32 @@
         />
       </div>
     </div>
-    <div v-show="!editorCollapsed" class="editor-resizer" @mousedown="onResizeStart" />
+    <div v-show="!editorCollapsed && !isTableDoc" class="editor-resizer" @mousedown="onResizeStart" />
+    <!-- Table data tab: DataGrip-style WHERE / ORDER BY inputs on one row,
+         with the run button at the end of the same row. They live OUTSIDE
+         .editor-top on purpose: that container clips its overflow and has a
+         fixed height, which cut the column-suggestion popups down to two
+         rows. -->
+    <div v-if="isTableDoc" class="browse-clause-editor">
+      <DbClauseInput
+        v-model="browseWhere"
+        label="WHERE"
+        :columns="browseColumnMeta"
+        :keywords="WHERE_KEYWORDS"
+        :placeholder="t('db.wherePlaceholder')"
+        @enter="applyBrowseClauses"
+      />
+      <DbClauseInput
+        v-model="browseOrderBy"
+        label="ORDER BY"
+        :columns="browseColumnMeta"
+        :keywords="ORDER_KEYWORDS"
+        :placeholder="t('db.orderByPlaceholder')"
+        @enter="applyBrowseClauses"
+      />
+      <button class="btn btn-primary btn-sm clause-run-btn" title="Ctrl+Enter" @click="onExecute">{{ t('db.execute') }}</button>
+      <span v-if="dbReadonly" class="readonly-badge">{{ t('db.readonlyTag') }}</span>
+    </div>
     <div class="editor-bottom">
       <div v-if="error" class="error-msg" @contextmenu="onErrorContextMenu">
         <span class="error-msg-text">{{ error }}</span>
@@ -105,9 +130,6 @@
       </div>
 
       <div v-if="queryResult" class="result-toolbar">
-        <button v-if="tableName" class="btn btn-default btn-sm" @click="onToggleBrowseControls">
-          <ListFilter :size="14" /> {{ t('db.filterSort') }}<span v-if="browseMode && (appliedFilters.length || appliedSorts.length)"> ({{ appliedFilters.length + appliedSorts.length }})</span>
-        </button>
         <input
           v-model="resultFilter"
           class="result-filter"
@@ -162,45 +184,6 @@
         </div>
       </div>
 
-      <div v-if="queryResult && browseMode && browseControlsOpen" class="browse-controls">
-        <div class="browse-rule-title">{{ t('db.filters') }}</div>
-        <div v-for="(rule, i) in filterDrafts" :key="i" class="browse-rule">
-          <select v-model="rule.column" class="browse-select">
-            <option value="">{{ t('db.chooseColumn') }}</option>
-            <option v-for="col in browseColumns" :key="col" :value="col">{{ col }}</option>
-          </select>
-          <select v-model="rule.op" class="browse-select">
-            <option value="contains">{{ t('db.contains') }}</option>
-            <option value="equals">{{ t('db.equals') }}</option>
-            <option value="startsWith">{{ t('db.startsWith') }}</option>
-            <option value="isNull">{{ t('db.isNull') }}</option>
-            <option value="isNotNull">{{ t('db.isNotNull') }}</option>
-          </select>
-          <input v-if="rule.op !== 'isNull' && rule.op !== 'isNotNull'" v-model="rule.value" class="browse-value" :placeholder="t('db.filterValue')" @keydown.enter="applyBrowseControls" />
-          <span v-else class="browse-value" />
-          <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.delete')" @click="filterDrafts.splice(i, 1)"><X :size="14" /></button>
-        </div>
-        <button class="btn btn-ghost btn-sm" @click="filterDrafts.push({ column: '', op: 'contains', value: '' })">{{ t('db.addFilter') }}</button>
-        <div class="browse-rule-title">{{ t('db.sortRules') }}</div>
-        <div v-for="(rule, i) in sortDrafts" :key="i" class="browse-rule">
-          <select v-model="rule.column" class="browse-select">
-            <option value="">{{ t('db.chooseColumn') }}</option>
-            <option v-for="col in browseColumns" :key="col" :value="col">{{ col }}</option>
-          </select>
-          <select v-model="rule.desc" class="browse-select">
-            <option :value="false">{{ t('db.ascending') }}</option>
-            <option :value="true">{{ t('db.descending') }}</option>
-          </select>
-          <span class="browse-value" />
-          <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.delete')" @click="sortDrafts.splice(i, 1)"><X :size="14" /></button>
-        </div>
-        <div class="browse-actions">
-          <button class="btn btn-ghost btn-sm" @click="sortDrafts.push({ column: '', desc: false })">{{ t('db.addSort') }}</button>
-          <button class="btn btn-default btn-sm" @click="resetBrowseControls">{{ t('db.clearFilters') }}</button>
-          <button class="btn btn-primary btn-sm" @click="applyBrowseControls">{{ t('db.applyFilterSort') }}</button>
-        </div>
-      </div>
-
       <div v-if="queryResult" class="result-grid">
         <DBResultGrid
           ref="resultGridRef"
@@ -215,6 +198,10 @@
           :edit-label="t('common.edit')"
           :duplicate-label="t('db.duplicateRow')"
           :delete-label="t('common.delete')"
+          :sort-column="sortColumn"
+          :sort-desc="sortDesc"
+          :column-filters="columnFilters"
+          :base-rows="textFilteredRows"
           @pending-change="onPendingChange"
           @edit-row="startEditRowByRow"
           @duplicate-row="onDuplicateRowByRow"
@@ -222,6 +209,8 @@
           @editing-change="onEditingChange"
           @insert-row="startInsertRow"
           @delete-rows="onDeleteRows"
+          @sort-column="onSortColumn"
+          @filter-column="onSetColumnFilter"
         />
       </div>
 
@@ -332,7 +321,7 @@
 
 <script setup lang="ts">
 import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted } from 'vue'
-import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, ListFilter, X } from '@lucide/vue'
+import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, X } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
@@ -340,10 +329,12 @@ import SyntaxEditor from './SyntaxEditor.vue'
 import { createSqlCompletion } from '../composables/useSqlCompletion'
 import { MariaSQL, MSSQL, MySQL, PLSQL, PostgreSQL, SQLite, type SQLDialect } from '@codemirror/lang-sql'
 import DBResultGrid from './DBResultGrid.vue'
+import DbClauseInput from './DbClauseInput.vue'
+import { fmtCellValue } from '../utils/dbCellValue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'
-import { ExecuteQuery, ExecuteStatement, GetDatabases, GetTables, GetTableSchema, DBDefaultTableQuery, DBBrowseTable, DBUpdateRowsAtomic, DBPreviewCSV, DBImportCSV, DBInsertRow, DBUpdateRow, DBDeleteRow, ExecuteSQLScript, OpenFileDialogFiltered, ReadFileBase64, SaveFileDialogFiltered, WriteFileBase64, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { ExecuteQuery, ExecuteQuerySorted, ExecuteStatement, GetDatabases, GetTables, GetTableSchema, DBDefaultTableQuery, DBBrowseTable, DBUpdateRowsAtomic, DBPreviewCSV, DBImportCSV, DBInsertRow, DBUpdateRow, DBDeleteRow, ExecuteSQLScript, OpenFileDialogFiltered, ReadFileBase64, SaveFileDialogFiltered, WriteFileBase64, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { chat } from '../services/llm'
 import { msg } from '../services/message'
 import { isWebServerMode, pickAndStageLocalFileInBrowser, pickBrowserFiles, readBrowserFileAsText, saveBase64InWebServerMode } from '../services/webSftpBridge'
@@ -551,15 +542,89 @@ const pageSize = ref(100)
 const browseMode = ref(false)
 const browseHasMore = ref(false)
 const browseSql = ref('')
-type FilterRule = { column: string; op: 'contains' | 'equals' | 'startsWith' | 'isNull' | 'isNotNull'; value: string }
-type SortRule = { column: string; desc: boolean }
-const browseControlsOpen = ref(false)
-const filterDrafts = ref<FilterRule[]>([])
-const sortDrafts = ref<SortRule[]>([])
-const appliedSorts = ref<SortRule[]>([])
-const appliedFilters = ref<FilterRule[]>([])
-const browseColumns = computed(() => props.tableColumns?.length ? props.tableColumns.map(c => c.name) : (queryResult.value?.columns.map(c => c.name) || []))
+// Free-text clause bodies for the table-data tab (DataGrip-style WHERE /
+// ORDER BY rows). The table name, paging and LIMIT stay ours; only the clause
+// bodies come from the user.
+const browseWhere = ref('')
+const browseOrderBy = ref('')
+const isTableDoc = computed(() => !!props.tableName)
+// Column pool for the WHERE / ORDER BY suggestions: the table's own columns
+// when the doc has one, else the current result's columns.
+const browseColumnMeta = computed(() => {
+  if (props.tableColumns?.length) return props.tableColumns.map(c => ({ name: c.name, type: c.type }))
+  return (queryResult.value?.columns || []).map(c => ({ name: c.name, type: c.type }))
+})
+const WHERE_KEYWORDS = ['AND', 'OR', 'NOT', 'NULL', 'IS', 'LIKE', 'IN', 'BETWEEN', 'EXISTS']
+const ORDER_KEYWORDS = ['ASC', 'DESC', 'NULLS FIRST', 'NULLS LAST']
 const resultFilter = ref('')
+
+// ── Column-header sort (DataGrip style) ──
+// Table-data tabs: the click writes the ORDER BY row (the engine sorts the
+// whole table, paging follows). Query consoles: the statement is re-run with
+// its ORDER BY replaced (backend database.InjectOrderBy). Either way the
+// cycle is asc → desc → none.
+const sortColumn = ref('')
+const sortDesc = ref(false)
+// The statement whose result is on screen — a header click must sort THAT,
+// not whatever the user has typed since (possibly not executed yet).
+const lastExecutedSql = ref('')
+
+// Quote a result column for the ORDER BY row, following the connection's
+// dialect family (the frontend only knows dbType, not the provider).
+function browseIdent(name: string): string {
+  if (/^[A-Za-z_][\w$]*$/.test(name)) return name
+  const dt = (props.dbType || '').toLowerCase()
+  const mysqlFamily = ['mysql', 'mariadb', 'tidb', 'oceanbase', 'doris', 'starrocks',
+    'gbase8a', 'greatsql', 'goldendb', 'clickhouse', 'sqlite'].includes(dt)
+  return mysqlFamily
+    ? '`' + name.replace(/`/g, '``') + '`'
+    : '"' + name.replace(/"/g, '""') + '"'
+}
+
+async function onSortColumn(column: string) {
+  const next = sortColumn.value !== column ? 'asc' : (sortDesc.value ? null : 'desc')
+  if (isTableDoc.value) {
+    sortColumn.value = next ? column : ''
+    sortDesc.value = next === 'desc'
+    browseOrderBy.value = next
+      ? `${browseIdent(column)} ${next === 'desc' ? 'DESC' : 'ASC'}`
+      : ''
+    page.value = 0
+    await executeBrowse()
+    return
+  }
+  if (!lastExecutedSql.value) return
+  if (next === null) {
+    sortColumn.value = ''
+    sortDesc.value = false
+  } else {
+    sortColumn.value = column
+    sortDesc.value = next === 'desc'
+  }
+  await runSortedQuery(lastExecutedSql.value, sortColumn.value, sortDesc.value)
+}
+
+async function runSortedQuery(sqlText: string, column: string, desc: boolean) {
+  if (!sqlText) return
+  error.value = ''
+  loading.value = true
+  cancelled = false
+  resultFilter.value = ''
+  const started = performance.now()
+  try {
+    const result = column
+      ? await ExecuteQuerySorted(props.sessionId, activeDb.value, sqlText, column, desc)
+      : await ExecuteQuery(props.sessionId, activeDb.value, sqlText)
+    if (!cancelled) {
+      queryResult.value = result
+      lastDurationMs.value = Math.round(performance.now() - started)
+    }
+  } catch (e: any) {
+    if (!cancelled) error.value = e?.message || String(e)
+  } finally {
+    loading.value = false
+  }
+}
 
 const historyOpen = ref(false)
 const history = ref<HistoryEntry[]>([])
@@ -571,8 +636,10 @@ async function executeBrowse() {
   const started = performance.now()
   try {
     const result = await DBBrowseTable(props.sessionId, props.dbName || '', props.tableName, {
-      filters: appliedFilters.value.map(f => ({ ...f })),
-      sorts: appliedSorts.value.map(s => ({ ...s })),
+      filters: [],
+      sorts: [],
+      rawWhere: browseWhere.value.trim(),
+      rawOrderBy: browseOrderBy.value.trim(),
       limit: pageSize.value,
       offset: page.value * pageSize.value,
     })
@@ -586,42 +653,11 @@ async function executeBrowse() {
   }
 }
 
-/** Toggle the filter/sort panel; from a custom query, jump back to the
- *  table browse view first — applied filters survive the round trip. */
-async function onToggleBrowseControls() {
-  if (browseMode.value) {
-    browseControlsOpen.value = !browseControlsOpen.value
-    return
-  }
+/** Re-run the table browse with the WHERE / ORDER BY rows as typed. */
+async function applyBrowseClauses() {
+  if (!props.tableName) return
   if (!(await confirmDiscardEdits())) return
-  browseControlsOpen.value = true
-  await loadBrowseSql(0)
-  await executeBrowse()
-}
-
-async function applyBrowseControls() {
-  const filters = filterDrafts.value.filter(f => f.column).map(f => ({ ...f }))
-  const sorts = sortDrafts.value.filter(s => s.column).map(s => ({ ...s }))
-  if (new Set(sorts.map(s => s.column)).size !== sorts.length) {
-    error.value = t('db.duplicateSortColumn')
-    return
-  }
-  if (!(await confirmDiscardEdits())) return
-  appliedFilters.value = filters
-  appliedSorts.value = sorts
   page.value = 0
-  await loadBrowseSql(0)
-  await executeBrowse()
-}
-
-async function resetBrowseControls() {
-  if (!(await confirmDiscardEdits())) return
-  filterDrafts.value = []
-  sortDrafts.value = []
-  appliedFilters.value = []
-  appliedSorts.value = []
-  page.value = 0
-  await loadBrowseSql(0)
   await executeBrowse()
 }
 
@@ -650,7 +686,10 @@ async function onDuplicateRowByRow(row: Record<string, any>) {
   }
 }
 
-const displayRows = computed(() => {
+// Rows after the quick text filter but BEFORE the per-column local filters —
+// the value list of a column's filter popup counts over this set, otherwise
+// picking one value would make every other value disappear from the popup.
+const textFilteredRows = computed(() => {
   let rows = queryResult.value?.rows || []
   // Quick filter always applies to the loaded page; in browse mode the
   // database-side filter/sort coexists with it instead of replacing it.
@@ -660,9 +699,35 @@ const displayRows = computed(() => {
       Object.values(row).some(v => v != null && String(v).toLowerCase().includes(q))
     )
   }
-  if (browseMode.value) return rows
   return rows
 })
+
+// ── Per-column local filters (DataGrip's column-header funnel) ──
+// A map column → checked value list. An absent entry means "no filter"; an
+// empty but PRESENT list means "keep nothing" (every value unchecked). The
+// grid owns the popup UI; the filtering itself happens here so table docs and
+// query consoles behave identically.
+const columnFilters = ref<Record<string, string[]>>({})
+
+const displayRows = computed(() => {
+  let rows = textFilteredRows.value
+  for (const [col, values] of Object.entries(columnFilters.value)) {
+    if (!values) continue
+    const set = new Set(values)
+    rows = rows.filter(row => set.has(fmtCellValue(row[col])))
+  }
+  return rows
+})
+
+// A new result set invalidates every column filter (columns/values change).
+watch(queryResult, () => { columnFilters.value = {} })
+
+function onSetColumnFilter(column: string, values: string[] | null) {
+  const next = { ...columnFilters.value }
+  if (values === null) delete next[column]
+  else next[column] = values
+  columnFilters.value = next
+}
 
 const browsePageTotal = computed(() => {
   const rows = queryResult.value?.rows.length ?? 0
@@ -1033,6 +1098,13 @@ Request: ${input}`,
 }
 
 async function onExecute() {
+  // Table data tab: the WHERE / ORDER BY rows ARE the query — run the browse.
+  if (isTableDoc.value) {
+    if (!(await confirmDiscardEdits())) return
+    page.value = 0
+    await executeBrowse()
+    return
+  }
   const selected = editorRef.value?.getSelectedOrAll?.() ?? sql.value
   const toRun = selected.trim()
   if (!toRun) return
@@ -1049,6 +1121,11 @@ async function onExecute() {
   loading.value = true
   cancelled = false
   resultFilter.value = ''
+  // A manual run supersedes any column sort: the result now reflects the
+  // user's own text, ORDER BY included.
+  sortColumn.value = ''
+  sortDesc.value = false
+  lastExecutedSql.value = ''
   const started = performance.now()
 
   try {
@@ -1061,9 +1138,11 @@ async function onExecute() {
         if (result?.failedLine) emit('cellUpdated')
       }
     } else if (isQuerySql(toRun)) {
-      const result = await ExecuteQuery(props.sessionId, activeDb.value, firstStatement(toRun))
+      const statement = firstStatement(toRun)
+      const result = await ExecuteQuery(props.sessionId, activeDb.value, statement)
       if (!cancelled) {
         queryResult.value = result
+        lastExecutedSql.value = statement
         browseHasMore.value = browseMode.value && result.rows.length >= pageSize.value
         lastDurationMs.value = Math.round(performance.now() - started)
         history.value = pushSqlHistory(props.sessionId, {
@@ -1841,6 +1920,20 @@ function onEditRowCancel() {
   min-width: 0;
 }
 .result-toolbar-right .danger { color: var(--error); }
+/* DataGrip-style WHERE / ORDER BY inputs for the table-data tab (replaces
+   the free-form SQL editor there): both on one row, each with a column
+   suggestion popup (see DbClauseInput). */
+.browse-clause-editor {
+  flex-shrink: 0;
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+.clause-run-btn { flex: none; }
 .browse-controls {
   max-height: 15rem;
   overflow: auto;

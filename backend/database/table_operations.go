@@ -26,8 +26,15 @@ type TableSort struct {
 type BrowseOptions struct {
 	Filters []TableFilter `json:"filters"`
 	Sorts   []TableSort   `json:"sorts"`
-	Limit   int           `json:"limit"`
-	Offset  int           `json:"offset"`
+	// RawWhere / RawOrderBy are free-text clause bodies typed by the user in
+	// the table-data tab (DataGrip-style WHERE / ORDER BY rows). They are
+	// spliced in verbatim — the user's own SQL, same trust level as the query
+	// console — while paging, LIMIT/OFFSET and the table qualification stay
+	// server-controlled. Non-empty RawOrderBy takes precedence over Sorts.
+	RawWhere   string `json:"rawWhere"`
+	RawOrderBy string `json:"rawOrderBy"`
+	Limit      int    `json:"limit"`
+	Offset     int    `json:"offset"`
 }
 
 type RowUpdate struct {
@@ -127,8 +134,16 @@ func buildBrowseSQL(p Provider, tableName string, cols map[string]bool, opts Bro
 	if opts.Limit <= 0 || opts.Limit > 1000 || opts.Offset < 0 || len(opts.Filters) > 20 || len(opts.Sorts) > 10 {
 		return "", nil, errors.New("invalid browse options")
 	}
+	rawWhere := strings.TrimSpace(opts.RawWhere)
+	rawOrderBy := strings.TrimSpace(opts.RawOrderBy)
+	if len(rawWhere) > 2000 || len(rawOrderBy) > 2000 {
+		return "", nil, errors.New("browse clause too long")
+	}
 	var args []any
 	var predicates []string
+	if rawWhere != "" {
+		predicates = append(predicates, "("+rawWhere+")")
+	}
 	for _, f := range opts.Filters {
 		if err := requireColumn(cols, f.Column); err != nil {
 			return "", nil, err
@@ -162,19 +177,24 @@ func buildBrowseSQL(p Provider, tableName string, cols map[string]bool, opts Bro
 	}
 	var order []string
 	seen := map[string]bool{}
-	for _, s := range opts.Sorts {
-		if err := requireColumn(cols, s.Column); err != nil {
-			return "", nil, err
+	if rawOrderBy != "" {
+		// Verbatim ORDER BY body, including direction and any expression.
+		order = append(order, rawOrderBy)
+	} else {
+		for _, s := range opts.Sorts {
+			if err := requireColumn(cols, s.Column); err != nil {
+				return "", nil, err
+			}
+			if seen[s.Column] {
+				return "", nil, fmt.Errorf("duplicate sort column %q", s.Column)
+			}
+			seen[s.Column] = true
+			direction := " ASC"
+			if s.Desc {
+				direction = " DESC"
+			}
+			order = append(order, p.Quote(s.Column)+direction)
 		}
-		if seen[s.Column] {
-			return "", nil, fmt.Errorf("duplicate sort column %q", s.Column)
-		}
-		seen[s.Column] = true
-		direction := " ASC"
-		if s.Desc {
-			direction = " DESC"
-		}
-		order = append(order, p.Quote(s.Column)+direction)
 	}
 	columns := "*"
 	if selectList != "" {

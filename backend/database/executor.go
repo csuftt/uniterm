@@ -51,6 +51,21 @@ func ExecuteQuery(p Provider, db *sql.DB, dbName, sqlStr string) (*QueryResult, 
 	return executeQueryArgs(p, db, dbName, sqlStr, nil, maxRows)
 }
 
+// ExecuteQuerySorted runs a SELECT re-sorted by one result column
+// (InjectOrderBy rewrites the statement) and then applies the exact
+// ExecuteQuery rules — read-only-friendly execution and the auto limit. On
+// the rewritten statement the auto limit behaves the way the user expects:
+// an explicit LIMIT/OFFSET/FETCH (and MSSQL TOP / Informix FIRST) survives
+// the rewrite and keeps the query uncapped; a bare SELECT still stops at
+// defaultResultLimit rows, now in the requested order.
+func ExecuteQuerySorted(p Provider, db *sql.DB, dbName, sqlStr, column string, desc bool) (*QueryResult, error) {
+	rewritten, err := InjectOrderBy(p, sqlStr, column, desc)
+	if err != nil {
+		return nil, err
+	}
+	return ExecuteQuery(p, db, dbName, rewritten)
+}
+
 func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any, maxRows int) (*QueryResult, error) {
 	ctx, cancel := dbCtx(db, queryTimeout)
 	defer cancel()

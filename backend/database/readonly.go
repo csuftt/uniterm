@@ -35,10 +35,14 @@ var writeVerbs = map[string]bool{
 	"optimize": true, "repair": true,
 }
 
-// sqlWord is one identifier/keyword token with the paren depth at its position.
+// sqlWord is one identifier/keyword token with the paren depth at its
+// position, plus the byte offsets of the token in the original string (used
+// by the ORDER BY injector to splice clauses).
 type sqlWord struct {
 	text  string
 	depth int
+	start int
+	end   int
 }
 
 // sqlWords scans sql and returns the word-level tokens, lowercased. String
@@ -58,7 +62,7 @@ func sqlWords(sql string) []sqlWord {
 
 	flush := func() {
 		if start >= 0 {
-			words = append(words, sqlWord{strings.ToLower(sql[start:i]), depth})
+			words = append(words, sqlWord{strings.ToLower(sql[start:i]), depth, start, i})
 			start = -1
 		}
 	}
@@ -141,7 +145,7 @@ func sqlWords(sql string) []sqlWord {
 			// it to the call's depth so REPLACE(…) etc. never reads as the
 			// top-level REPLACE statement keyword.
 			if start >= 0 {
-				words = append(words, sqlWord{strings.ToLower(sql[start:i]), depth + 1})
+				words = append(words, sqlWord{strings.ToLower(sql[start:i]), depth + 1, start, i})
 				start = -1
 			}
 			depth++
