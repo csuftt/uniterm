@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/FZambia/sentinel"
@@ -63,6 +64,9 @@ type RedisSession struct {
 	// endpoint is the real host:port dialed (never the display title, which
 	// may be a user-chosen connection name).
 	endpoint string
+	// scanStop aborts a running streaming scan (folder tools' pause button).
+	// Reset at every scan start, so stale stops never poison later scans.
+	scanStop atomic.Bool
 
 	// Cluster mode (RedisMode == "cluster"): pool stays nil; instead one
 	// pool per master node plus a slot→address table, guarded by clusterMu.
@@ -623,6 +627,7 @@ func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames 
 	if maxKeys <= 0 {
 		maxKeys = 10000
 	}
+	s.scanStop.Store(false)
 	const scanBatch = 3000
 
 	var mu sync.Mutex
@@ -672,7 +677,7 @@ func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames 
 	scanOne := func(getPooled func() (*redis.Pool, error)) {
 		var cursor uint64
 		for {
-			if truncated || scanErr != nil {
+			if truncated || scanErr != nil || s.scanStop.Load() {
 				return
 			}
 			pool, err := getPooled()
@@ -1004,68 +1009,6 @@ func parseKeyspaceInfo(info string) map[int]int64 {
 		}
 	}
 	return result
-}
-
-// DeleteByPattern scans keys matching pattern (names only, no TYPE/TTL
-// hydration — deletion does not need it) up to maxKeys, then DELs them in
-// per-node batches of 200 (cluster-safe: keys are grouped by owning node).
-// Returns the number of keys actually deleted.
-func (s *RedisSession) DeleteByPattern(pattern string, maxKeys int64) (int64, error) {
-	res, err := s.ScanAllKeysStream(pattern, maxKeys, nil)
-	if err != nil {
-		return 0, err
-	}
-	if len(res.Keys) == 0 {
-		return 0, nil
-	}
-
-	// Group keys by the node that owns them (standalone: one pool).
-	type group struct {
-		pool *redis.Pool
-		keys []interface{}
-	}
-	groups := map[string]*group{}
-	for _, k := range res.Keys {
-		var pool *redis.Pool
-		addr := ""
-		if s.isCluster() {
-			addr = s.routeAddr("DEL", []interface{}{k.Name})
-			pool = s.clusterPoolFor(addr)
-			if pool == nil {
-				continue
-			}
-		} else {
-			pool = s.Client()
-			if pool == nil {
-				return 0, fmt.Errorf("not connected")
-			}
-		}
-		g := groups[addr]
-		if g == nil {
-			g = &group{pool: pool}
-			groups[addr] = g
-		}
-		g.keys = append(g.keys, k.Name)
-	}
-
-	var deleted int64
-	const delBatch = 200
-	for _, g := range groups {
-		for start := 0; start < len(g.keys); start += delBatch {
-			end := start + delBatch
-			if end > len(g.keys) {
-				end = len(g.keys)
-			}
-			reply, err := s.doOnPool(g.pool, 30*time.Second, "DEL", g.keys[start:end]...)
-			if err != nil {
-				return deleted, fmt.Errorf("del: %w", err)
-			}
-			if n, ok := reply.(int64); ok {
-				deleted += n
-			}
-		}
-	}
-	return deleted, nil
 }
 
 // DeleteKey deletes a key from Redis.

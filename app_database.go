@@ -611,6 +611,62 @@ func (a *App) RedisDeleteByPattern(sessionID string, pattern string, maxKeys int
 	return rs.DeleteByPattern(pattern, maxKeys)
 }
 
+// RedisDeleteKeys removes exactly the listed keys (the folder-delete panel's
+// "delete all" — it deletes what it listed). Returns the number deleted.
+func (a *App) RedisDeleteKeys(sessionID string, keys []string) (int64, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return rs.DeleteKeys(keys)
+}
+
+// RedisStopScan aborts the session's streaming scan / memory analysis.
+func (a *App) RedisStopScan(sessionID string) error {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	rs.StopScan()
+	return nil
+}
+
+// RedisMemoryScanStream walks pattern and emits per-page MEMORY USAGE rows as
+// "redis:memBatch" events {requestId, rows:[{name,size}]}, then a final
+// "redis:memDone" {requestId, total, size, err}. The caller's requestID is
+// echoed so stale events from a previous run are ignored.
+func (a *App) RedisMemoryScanStream(sessionID string, pattern string, maxKeys int64, requestID string) error {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	if maxKeys <= 0 || maxKeys > 50000 {
+		maxKeys = 50000
+	}
+	var total, size int64
+	result, err := rs.MemoryScanStream(pattern, maxKeys, func(name string, bytes int64) {
+		total++
+		size += bytes
+		a.emit("redis:memBatch", map[string]any{
+			"requestId": requestID,
+			"rows":      []session.KeyMemory{{Name: name, Size: bytes}},
+		})
+	})
+	done := map[string]any{
+		"requestId": requestID,
+		"total":     total,
+		"size":      size,
+	}
+	if result != nil && result.Truncated {
+		done["truncated"] = true
+	}
+	if err != nil {
+		done["err"] = err.Error()
+	}
+	a.emit("redis:memDone", done)
+	return err
+}
+
 // RedisScanAllKeysStream is the progressive search used by the Redis panel:
 // while the keyspace walk runs, every page of matched key names is emitted as
 // a "redis:scanBatch" event {requestId, names}, and after hydration the final

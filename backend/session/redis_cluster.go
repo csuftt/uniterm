@@ -311,8 +311,154 @@ func (s *RedisSession) clusterMasterAddrs() []string {
 	return addrs
 }
 
-// clusterPipeline runs fn against ONE node's pooled connection — the cluster
-// variants of TYPE/TTL grouping call it per node.
+// StopScan aborts a streaming scan in flight (folder tools' pause button).
+func (s *RedisSession) StopScan() {
+	s.scanStop.Store(true)
+}
+
+// KeyMemory is one key's MEMORY USAGE sample.
+type KeyMemory struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// pipelinePool runs fn against ONE pooled connection (single-node path of
+// clusterPipeline).
+func (s *RedisSession) pipelinePool(pool *redis.Pool, timeout time.Duration, fn func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error) error {
+	if pool == nil {
+		return fmt.Errorf("not connected")
+	}
+	conn := pool.Get()
+	defer conn.Close()
+	send := func(cmd string, args ...interface{}) error { return conn.Send(cmd, args...) }
+	flush := func() error { return conn.Flush() }
+	receive := func() (interface{}, error) { return redis.ReceiveWithTimeout(conn, timeout) }
+	return fn(send, flush, receive)
+}
+
+// MemoryScanStream walks pattern like ScanAllKeysStream, sampling MEMORY
+// USAGE for every matched key (per-node pipelines, one round trip per page)
+// and reporting rows through onRow as pages arrive.
+func (s *RedisSession) MemoryScanStream(pattern string, maxKeys int64, onRow func(name string, size int64)) (*ScanAllResult, error) {
+	return s.ScanAllKeysStream(pattern, maxKeys, func(names []string) {
+		// Group the page's keys by owning node, then one pipeline per node.
+		byNode := map[string][]int{}
+		order := make([]string, 0, 1)
+		for i, name := range names {
+			addr := s.routeAddr("MEMORY", []interface{}{name})
+			if _, seen := byNode[addr]; !seen {
+				order = append(order, addr)
+			}
+			byNode[addr] = append(byNode[addr], i)
+		}
+		for _, addr := range order {
+			idxs := byNode[addr]
+			var pool *redis.Pool
+			if s.isCluster() {
+				pool = s.clusterPoolFor(addr)
+			} else {
+				pool = s.Client()
+			}
+			if pool == nil {
+				continue
+			}
+			err := s.pipelinePool(pool, 10*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
+				for _, i := range idxs {
+					if err := send("MEMORY", "USAGE", names[i]); err != nil {
+						return err
+					}
+				}
+				if err := flush(); err != nil {
+					return err
+				}
+				for _, i := range idxs {
+					reply, err := receive()
+					if err != nil {
+						continue
+					}
+					if n, ok := reply.(int64); ok && n >= 0 {
+						onRow(names[i], n)
+					}
+				}
+				return nil
+			})
+			if err != nil && err != redis.ErrNil {
+				log.Writef("memory usage pipeline: %v", err)
+			}
+		}
+	})
+}
+
+// DeleteKeys removes exactly the given keys (per-node batched DEL) — used by
+// the folder-delete panel, which deletes the keys it listed. Returns the
+// number actually deleted.
+func (s *RedisSession) DeleteKeys(names []string) (int64, error) {
+	if len(names) == 0 {
+		return 0, nil
+	}
+	type group struct {
+		pool *redis.Pool
+		keys []interface{}
+	}
+	groups := map[string]*group{}
+	for _, key := range names {
+		var pool *redis.Pool
+		addr := ""
+		if s.isCluster() {
+			addr = s.routeAddr("DEL", []interface{}{key})
+			pool = s.clusterPoolFor(addr)
+			if pool == nil {
+				continue
+			}
+		} else {
+			pool = s.Client()
+			if pool == nil {
+				return 0, fmt.Errorf("not connected")
+			}
+		}
+		g := groups[addr]
+		if g == nil {
+			g = &group{pool: pool}
+			groups[addr] = g
+		}
+		g.keys = append(g.keys, key)
+	}
+
+	var deleted int64
+	const delBatch = 200
+	for _, g := range groups {
+		for start := 0; start < len(g.keys); start += delBatch {
+			end := start + delBatch
+			if end > len(g.keys) {
+				end = len(g.keys)
+			}
+			reply, err := s.doOnPool(g.pool, 30*time.Second, "DEL", g.keys[start:end]...)
+			if err != nil {
+				return deleted, fmt.Errorf("del: %w", err)
+			}
+			if n, ok := reply.(int64); ok {
+				deleted += n
+			}
+		}
+	}
+	return deleted, nil
+}
+
+// DeleteByPattern scans keys matching pattern (names only, no TYPE/TTL
+// hydration — deletion does not need it) up to maxKeys, then DELs them in
+// per-node batches of 200 (cluster-safe: keys are grouped by owning node).
+// Returns the number of keys actually deleted.
+func (s *RedisSession) DeleteByPattern(pattern string, maxKeys int64) (int64, error) {
+	res, err := s.ScanAllKeysStream(pattern, maxKeys, nil)
+	if err != nil {
+		return 0, err
+	}
+	names := make([]string, 0, len(res.Keys))
+	for _, k := range res.Keys {
+		names = append(names, k.Name)
+	}
+	return s.DeleteKeys(names)
+}
 func (s *RedisSession) clusterPipeline(addr string, timeout time.Duration, fn func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error) error {
 	pool := s.clusterPoolFor(addr)
 	if pool == nil {

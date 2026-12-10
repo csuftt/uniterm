@@ -91,8 +91,17 @@
 
       <!-- Right Panel: Value Editor -->
       <div class="redis-right">
-        <!-- Server info dashboard (toggled from the toolbar) -->
+        <!-- Server info dashboard / folder tools (delete list, memory scan) -->
         <RedisInfoPanel v-if="rightView === 'info'" :session-id="props.sessionId" />
+        <RedisFolderTools
+          v-else-if="rightView === 'tools'"
+          :session-id="props.sessionId"
+          :mode="toolsMode"
+          :pattern="toolsPattern"
+          :max-keys="50000"
+          @close="rightView = 'value'"
+          @deleted="doScanAll()"
+        />
         <template v-else-if="selectedKey !== null">
           <div class="key-meta">
             <button
@@ -250,6 +259,7 @@
       </template>
       <template v-else>
         <div class="redis-ctx-item" @click="ctxLoadFolder">{{ t('redis.ctxLoadFolder') }}</div>
+        <div class="redis-ctx-item" @click="ctxMemoryScan">{{ t('redis.ctxMemoryScan') }}</div>
         <div class="redis-ctx-item danger" @click="ctxDeleteFolder">{{ t('redis.ctxDeleteFolder') }}</div>
       </template>
     </div>
@@ -366,12 +376,15 @@ import { normalizeRedisPattern } from '../utils/redisPattern'
 import { bufToHex, bytesToBase64, formatByteSize, isJsonText, prettyJson, utf8Bytes } from '../utils/redisValue'
 import { SaveFileDialog, WriteFileBase64 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import RedisInfoPanel from './RedisInfoPanel.vue'
+import RedisFolderTools from './RedisFolderTools.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
   RedisScanAllKeysStream,
-  RedisDeleteByPattern,
+  RedisDeleteKeys,
+  RedisMemoryScanStream,
+  RedisStopScan,
   RedisGetKeyInfo,
   RedisGetString,
   RedisSetString,
@@ -580,9 +593,11 @@ const selectedKey = ref<string | null>(null)
 const selectedKeyInfo = ref<RedisKeyInfo | null>(null)
 const loading = ref(false)
 const scanPattern = ref('')
-// Right panel view: the value editor for a selected key, or the server info
-// dashboard (toggled from the toolbar; selecting a key flips back).
-const rightView = ref<'value' | 'info'>('value')
+// Right panel view: the value editor for a selected key, the server info
+// dashboard (toolbar toggle), or folder tools (delete list / memory scan).
+const rightView = ref<'value' | 'info' | 'tools'>('value')
+const toolsMode = ref<'delete' | 'memory'>('delete')
+const toolsPattern = ref('')
 const currentDb = ref(0)
 const dbCount = ref(16)
 const dbSizes = ref<number[]>([])
@@ -941,30 +956,28 @@ async function ctxExportKey() {
 function ctxLoadFolder() {
   const folder = ctxMenu.value.path
   closeCtxMenu()
+  rightView.value = 'value'
   scanPattern.value = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
   void onScan()
 }
 
-async function ctxDeleteFolder() {
+// Two-stage delete: open the right-panel list first; nothing is removed
+// until the user presses 全部删除 there.
+function ctxDeleteFolder() {
   const folder = ctxMenu.value.path
-  const pattern = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
   closeCtxMenu()
-  try {
-    await ElMessageBox.confirm(
-      t('redis.ctxDeleteFolderConfirm', { folder, n: 50000 }),
-      t('redis.ctxDeleteFolder'),
-      { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' },
-    )
-  } catch (_) { return }
-  try {
-    const deleted = await RedisDeleteByPattern(props.sessionId, pattern, 50000)
-    msg.success(t('redis.ctxDeleteFolderDone', { n: Number(deleted) }))
-    if (selectedKey.value !== null && selectedKey.value.startsWith(folder)) {
-      selectedKey.value = null
-      selectedKeyInfo.value = null
-    }
-    await doScanAll()
-  } catch (e: any) { msg.error(`Delete failed: ${e?.message || e}`) }
+  toolsMode.value = 'delete'
+  toolsPattern.value = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
+  rightView.value = 'tools'
+}
+
+// Memory analysis over the folder's keys, shown in the same panel spot.
+function ctxMemoryScan() {
+  const folder = ctxMenu.value.path
+  closeCtxMenu()
+  toolsMode.value = 'memory'
+  toolsPattern.value = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
+  rightView.value = 'tools'
 }
 
 async function exportKeyByName(key: string) {
