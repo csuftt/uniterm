@@ -338,6 +338,115 @@ func (s *RedisSession) pipeline(timeout time.Duration, fn func(send func(cmd str
 	return fn(send, flush, receive)
 }
 
+// RedisDBStat is one parsed dbN line of a node's INFO keyspace section.
+type RedisDBStat struct {
+	DB      string `json:"db"`
+	Keys    int64  `json:"keys"`
+	Expires int64  `json:"expires"`
+	AvgTTL  int64  `json:"avgTtl"`
+}
+
+// RedisNodeInfo is a single node's INFO snapshot (flat key/value pairs plus
+// parsed db stats).
+type RedisNodeInfo struct {
+	Addr string            `json:"addr"`
+	Info map[string]string `json:"info"`
+	DBs  []RedisDBStat     `json:"dbs"`
+}
+
+// parseRedisInfo splits a raw INFO reply into a flat key/value map and per-db
+// stats ("db0:keys=1,expires=2,avg_ttl=3" lines under # Keyspace).
+func parseRedisInfo(text string) (map[string]string, []RedisDBStat) {
+	info := make(map[string]string)
+	var dbs []RedisDBStat
+	for _, ln := range strings.Split(text, "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" || strings.HasPrefix(ln, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(ln, ":")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(k, "db") && strings.Contains(v, "keys=") {
+			stat := RedisDBStat{DB: k}
+			for _, part := range strings.Split(v, ",") {
+				fk, fv, ok := strings.Cut(part, "=")
+				if !ok {
+					continue
+				}
+				switch fk {
+				case "keys":
+					stat.Keys, _ = strconv.ParseInt(fv, 10, 64)
+				case "expires":
+					stat.Expires, _ = strconv.ParseInt(fv, 10, 64)
+				case "avg_ttl":
+					stat.AvgTTL, _ = strconv.ParseInt(fv, 10, 64)
+				}
+			}
+			dbs = append(dbs, stat)
+			continue
+		}
+		info[k] = v
+	}
+	return info, dbs
+}
+
+// infoOnPool runs INFO on one pooled connection and parses the reply.
+func (s *RedisSession) infoOnPool(pool *redis.Pool) (map[string]string, []RedisDBStat, error) {
+	reply, err := s.doOnPool(pool, 10*time.Second, "INFO")
+	if err != nil {
+		return nil, nil, err
+	}
+	text, err := redis.String(reply, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, dbs := parseRedisInfo(text)
+	return info, dbs, nil
+}
+
+// ServerInfo snapshots every node behind the session: one entry for
+// standalone/sentinel, one per master for cluster.
+func (s *RedisSession) ServerInfo() ([]RedisNodeInfo, error) {
+	if s.isCluster() {
+		var out []RedisNodeInfo
+		for _, addr := range s.clusterMasterAddrs() {
+			pool := s.clusterPoolFor(addr)
+			if pool == nil {
+				continue
+			}
+			info, dbs, err := s.infoOnPool(pool)
+			if err != nil {
+				continue
+			}
+			out = append(out, RedisNodeInfo{Addr: addr, Info: info, DBs: dbs})
+		}
+		if len(out) == 0 {
+			return nil, fmt.Errorf("server info: no reachable node")
+		}
+		return out, nil
+	}
+	pool := s.Client()
+	if pool == nil {
+		return nil, fmt.Errorf("not connected")
+	}
+	info, dbs, err := s.infoOnPool(pool)
+	if err != nil {
+		return nil, err
+	}
+	return []RedisNodeInfo{{Addr: s.infoAddr(), Info: info, DBs: dbs}}, nil
+}
+
+// infoAddr renders the session's endpoint for display purposes (the
+// standalone title is "redis:host:port").
+func (s *RedisSession) infoAddr() string {
+	if s.isCluster() {
+		return s.seedAddr()
+	}
+	return strings.TrimPrefix(s.title, "redis:")
+}
+
 // DBIndex returns the current database index.
 func (s *RedisSession) DBIndex() int {
 	s.mu.RLock()

@@ -587,6 +587,16 @@ func (a *App) RedisScanAllKeys(sessionID string, pattern string, maxKeys int64) 
 	return rs.ScanAllKeys(pattern, maxKeys)
 }
 
+// RedisServerInfo snapshots every node behind the session (per-master for
+// cluster) with parsed INFO fields and per-db key stats.
+func (a *App) RedisServerInfo(sessionID string) ([]session.RedisNodeInfo, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.ServerInfo()
+}
+
 // RedisScanAllKeysStream is the progressive search used by the Redis panel:
 // while the keyspace walk runs, every page of matched key names is emitted as
 // a "redis:scanBatch" event {requestId, names}, and after hydration the final

@@ -20,6 +20,9 @@
             <FolderTree :size="'0.875rem'" v-if="!treeMode" />
             <List :size="'0.875rem'" v-else />
           </button>
+          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'info' }" :title="t('redis.infoPanel')" @click="rightView = rightView === 'info' ? 'value' : 'info'" style="flex-shrink: 0">
+            <Info :size="'0.875rem'" />
+          </button>
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('redis.newKey')" @click="onShowNewKeyDialog" style="flex-shrink: 0"><Plus :size="'0.875rem'" /></button>
         </div>
 
@@ -85,7 +88,9 @@
 
       <!-- Right Panel: Value Editor -->
       <div class="redis-right">
-        <template v-if="selectedKey">
+        <!-- Server info dashboard (toggled from the toolbar) -->
+        <RedisInfoPanel v-if="rightView === 'info'" :session-id="props.sessionId" />
+        <template v-else-if="selectedKey">
           <div class="key-meta">
             <button
               class="btn btn-ghost btn-icon btn-sm m-tree-toggle"
@@ -326,9 +331,10 @@ import { ref, watch, computed, onUnmounted } from 'vue'
 import { Events } from '@wailsio/runtime'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
-import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft } from '@lucide/vue'
+import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
+import RedisInfoPanel from './RedisInfoPanel.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
@@ -438,6 +444,7 @@ function onToggleFolder(id: string) {
 
 function onSelectTreeKey(node: KeyNode) {
   closeTree()
+  rightView.value = 'value'
   if (node.keyName) {
     onSelectKey({ name: node.keyName, type: node.keyType || 'string', ttl: -1 } as RedisKeyInfo)
   }
@@ -537,6 +544,9 @@ const selectedKey = ref('')
 const selectedKeyInfo = ref<RedisKeyInfo | null>(null)
 const loading = ref(false)
 const scanPattern = ref('')
+// Right panel view: the value editor for a selected key, or the server info
+// dashboard (toggled from the toolbar; selecting a key flips back).
+const rightView = ref<'value' | 'info'>('value')
 const currentDb = ref(0)
 const dbCount = ref(16)
 const dbSizes = ref<number[]>([])
@@ -727,6 +737,7 @@ async function onSwitchDB(idx: number) {
 // --- Key selection ---
 async function onSelectKey(info: RedisKeyInfo) {
   closeTree()
+  rightView.value = 'value'
   selectedKey.value = info.name
   keyLoading.value = true
   try {
