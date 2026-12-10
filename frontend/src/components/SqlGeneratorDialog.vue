@@ -6,6 +6,7 @@ import { ref, watch } from 'vue'
 import { GenerateDDL } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
+import { highlightSql } from '../utils/sqlHighlight'
 
 const props = defineProps<{
   visible: boolean
@@ -17,7 +18,9 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:visible': [visible: boolean] }>()
 
 const { t } = useI18n()
-const schemaPrefix = ref<'auto' | 'always' | 'never'>('auto')
+// Checkbox instead of DataGrip's tri-state select: ticked = qualify every
+// object, unticked = bare names.
+const useSchemaPrefix = ref(false)
 const ifNotExists = ref(false)
 const orReplace = ref(false)
 const sqlText = ref('')
@@ -30,7 +33,7 @@ async function generate() {
   error.value = ''
   try {
     sqlText.value = await GenerateDDL(props.sessionId, props.dbName, props.tableName || '', {
-      schemaPrefix: schemaPrefix.value,
+      schemaPrefix: useSchemaPrefix.value ? 'always' : 'never',
       ifNotExists: ifNotExists.value,
       orReplace: orReplace.value,
     })
@@ -47,7 +50,7 @@ watch(
   () => { if (props.visible) void generate() },
   { immediate: true },
 )
-watch([schemaPrefix, ifNotExists, orReplace], () => {
+watch([useSchemaPrefix, ifNotExists, orReplace], () => {
   if (props.visible) void generate()
 })
 
@@ -72,27 +75,24 @@ async function onCopy() {
   >
     <div class="sqlgen-layout">
       <div class="sqlgen-options">
-        <div class="sqlgen-row sqlgen-row-col">
-          <span class="sqlgen-label">{{ t('db.schemaQualify') }}</span>
-          <el-select v-model="schemaPrefix" size="small">
-            <el-option :label="t('db.schemaAuto')" value="auto" />
-            <el-option :label="t('db.schemaAlways')" value="always" />
-            <el-option :label="t('db.schemaNever')" value="never" />
-          </el-select>
-        </div>
         <label class="sqlgen-check">
-          <input v-model="orReplace" type="checkbox" />
-          <span>{{ t('db.useOrReplace') }}</span>
+          <input v-model="useSchemaPrefix" type="checkbox" />
+          <span>{{ t('db.schemaQualify') }}</span>
         </label>
         <label class="sqlgen-check">
           <input v-model="ifNotExists" type="checkbox" />
           <span>{{ t('db.useIfNotExists') }}</span>
         </label>
+        <label class="sqlgen-check">
+          <input v-model="orReplace" type="checkbox" />
+          <span>{{ t('db.useOrReplace') }}</span>
+        </label>
+        <p class="sqlgen-hint">{{ t('db.orReplaceViewsOnly') }}</p>
         <p class="sqlgen-hint">{{ tableName ? t('db.sqlGenTableHint') : t('db.sqlGenDatabaseHint') }}</p>
       </div>
       <div class="sqlgen-preview">
         <div v-if="error" class="sqlgen-error">{{ error }}</div>
-        <pre v-else-if="sqlText" class="sqlgen-sql">{{ sqlText }}</pre>
+        <pre v-else-if="sqlText" class="sqlgen-sql"><code v-html="highlightSql(sqlText)" /></pre>
         <div v-else class="sqlgen-empty">{{ loading ? t('db.loading') : t('db.noData') }}</div>
       </div>
     </div>
@@ -156,6 +156,12 @@ async function onCopy() {
   color: var(--text-primary);
   white-space: pre;
 }
+:deep(.sql-kw) { color: #569cd6; font-weight: 600; }
+:deep(.sql-type) { color: #4ec9b0; }
+:deep(.sql-str) { color: #ce9178; }
+:deep(.sql-num) { color: #b5cea8; }
+:deep(.sql-com) { color: #6a9955; font-style: italic; }
+:deep(.sql-id) { color: #9cdcfe; }
 .sqlgen-error {
   padding: 0.75rem;
   color: var(--error);

@@ -17,7 +17,11 @@ type DDLGenOptions struct {
 	OrReplace    bool   `json:"orReplace"`
 }
 
-var ddlCreateRe = regexp.MustCompile(`(?i)CREATE\s+(TABLE|VIEW)\s+`)
+var (
+	ddlCreateTableRe = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+`)
+	// Views may already carry OR REPLACE in some dialect dumps.
+	ddlCreateViewRe = regexp.MustCompile(`(?i)CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+`)
+)
 
 // GenerateDDL renders the CREATE statements for one table (tableName set) or
 // for every table of a database/schema (tableName empty). The statement body
@@ -125,11 +129,14 @@ func rewriteDDL(p Provider, dump, tableName, qualifier string, opts DDLGenOption
 		return ""
 	}
 
-	switch {
-	case opts.OrReplace:
-		out = ddlCreateRe.ReplaceAllString(out, "CREATE OR REPLACE $1 ")
-	case opts.IfNotExists:
-		out = ddlCreateRe.ReplaceAllString(out, "CREATE $1 IF NOT EXISTS ")
+	// Dialect reality: CREATE OR REPLACE exists for VIEWS (MySQL/PG/…), while
+	// tables have no such form — tables get IF NOT EXISTS instead. The two
+	// options therefore apply to different object kinds and can coexist.
+	if opts.IfNotExists {
+		out = ddlCreateTableRe.ReplaceAllString(out, "CREATE TABLE IF NOT EXISTS ")
+	}
+	if opts.OrReplace {
+		out = ddlCreateViewRe.ReplaceAllString(out, "CREATE OR REPLACE VIEW ")
 	}
 
 	if qualifier != "" {

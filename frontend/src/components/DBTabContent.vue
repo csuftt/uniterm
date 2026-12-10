@@ -161,7 +161,7 @@
                     <span class="db-ddl-title">{{ doc.tableName }}</span>
                     <button class="btn btn-ghost btn-sm" :disabled="!doc.ddlText" @click="copyDdl(doc)">{{ t('db.copyScript') }}</button>
                   </div>
-                  <pre v-if="doc.ddlText" class="db-ddl-sql">{{ doc.ddlText }}</pre>
+                  <pre v-if="doc.ddlText" class="db-ddl-sql"><code v-html="highlightSql(doc.ddlText)" /></pre>
                   <div v-else class="db-ddl-empty">{{ t('db.loading') }}</div>
                 </div>
               </div>
@@ -242,6 +242,7 @@ import DBTableStructure from './DBTableStructure.vue'
 import DBQueryEditor from './DBQueryEditor.vue'
 import DBObjectList from './DBObjectList.vue'
 import { GenerateDDL, GetTableSchema, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { highlightSql } from '../utils/sqlHighlight'
 import type { ColumnInfo } from '../types/database'
 
 defineOptions({ name: 'DBTabContent' })
@@ -967,6 +968,12 @@ function onResizeEnd() {
   font-size: 0.78rem;
   color: var(--text-secondary);
 }
+:deep(.sql-kw) { color: #569cd6; font-weight: 600; }
+:deep(.sql-type) { color: #4ec9b0; }
+:deep(.sql-str) { color: #ce9178; }
+:deep(.sql-num) { color: #b5cea8; }
+:deep(.sql-com) { color: #6a9955; font-style: italic; }
+:deep(.sql-id) { color: #9cdcfe; }
 .db-ddl-sql {
   flex: 1;
   min-height: 0;

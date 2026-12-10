@@ -1405,6 +1405,7 @@
   "db.schemaNever": "Never",
   "db.useIfNotExists": "Use CREATE IF NOT EXISTS",
   "db.useOrReplace": "Use CREATE OR REPLACE",
+  "db.orReplaceViewsOnly": "CREATE OR REPLACE applies to views (tables have no such form in MySQL/PostgreSQL; they use IF NOT EXISTS).",
   "db.copyScript": "Copy script",
   "db.sqlGenTableHint": "CREATE statements for the selected table.",
   "db.sqlGenDatabaseHint": "CREATE statements for every table in the selected database/schema.",

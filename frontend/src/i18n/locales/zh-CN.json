@@ -1405,6 +1405,7 @@
   "db.schemaNever": "从不",
   "db.useIfNotExists": "使用 CREATE IF NOT EXISTS 语法",
   "db.useOrReplace": "使用 CREATE OR REPLACE 语法",
+  "db.orReplaceViewsOnly": "CREATE OR REPLACE 仅作用于视图（MySQL/PostgreSQL 的表不支持该语法，表用 IF NOT EXISTS）。",
   "db.copyScript": "复制脚本",
   "db.sqlGenTableHint": "生成所选表的创建语句。",
   "db.sqlGenDatabaseHint": "生成所选库/模式下所有表的创建语句。",
