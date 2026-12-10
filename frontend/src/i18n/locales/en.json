@@ -1700,6 +1700,7 @@
   "shortcut.digitKeys": "digits 1-9",
   "shortcut.pressModifier": "Hold modifiers, then press any key to confirm...",
   "redis.noKeys": "No keys found",
+  "redis.blankKey": "(blank key)",
   "redis.infoPanel": "Server info",
   "redis.infoAutoRefresh": "Auto refresh",
   "redis.infoServer": "Server",

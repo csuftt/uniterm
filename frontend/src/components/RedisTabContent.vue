@@ -57,7 +57,7 @@
               >
                 <span class="table-icon-spacer" />
                 <component :is="typeIcon(row.node.keyType)" class="table-icon" :size="'0.875rem'" />
-                <span class="table-name">{{ row.node.label || row.node.keyName }}</span>
+                <span class="table-name">{{ row.node.label && row.node.label.trim() ? row.node.label : t('redis.blankKey') }}</span>
               </div>
             </template>
           </template>

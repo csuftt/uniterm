@@ -1700,6 +1700,7 @@
   "shortcut.digitKeys": "数字键 1-9",
   "shortcut.pressModifier": "按住修饰键，再按任意键确认...",
   "redis.noKeys": "暂无数据",
+  "redis.blankKey": "(空白 key)",
   "redis.infoPanel": "服务器信息",
   "redis.infoAutoRefresh": "自动刷新",
   "redis.infoServer": "服务器",
