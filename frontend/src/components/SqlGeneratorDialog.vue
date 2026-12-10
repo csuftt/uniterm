@@ -156,12 +156,17 @@ async function onCopy() {
   color: var(--text-primary);
   white-space: pre;
 }
-:deep(.sql-kw) { color: #569cd6; font-weight: 600; }
-:deep(.sql-type) { color: #4ec9b0; }
-:deep(.sql-str) { color: #ce9178; }
-:deep(.sql-num) { color: #b5cea8; }
-:deep(.sql-com) { color: #6a9955; font-style: italic; }
-:deep(.sql-id) { color: #9cdcfe; }
+/* DataGrip Darcula scheme: keywords orange, strings green, engine
+   functions/values blue; types and identifiers stay default. */
+:deep(.sql-kw) { color: #cc7832; }
+:deep(.sql-fn) { color: #6897bb; }
+:deep(.sql-str) { color: #6a8759; }
+:deep(.sql-com) { color: #808080; font-style: italic; }
+/* Free selection: text must be selectable and the caret visible. */
+.sqlgen-sql {
+  user-select: text;
+  cursor: text;
+}
 .sqlgen-error {
   padding: 0.75rem;
   color: var(--error);

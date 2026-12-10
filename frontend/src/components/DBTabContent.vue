@@ -968,14 +968,15 @@ function onResizeEnd() {
   font-size: 0.78rem;
   color: var(--text-secondary);
 }
-:deep(.sql-kw) { color: #569cd6; font-weight: 600; }
-:deep(.sql-type) { color: #4ec9b0; }
-:deep(.sql-str) { color: #ce9178; }
-:deep(.sql-num) { color: #b5cea8; }
-:deep(.sql-com) { color: #6a9955; font-style: italic; }
-:deep(.sql-id) { color: #9cdcfe; }
+/* DataGrip Darcula scheme (see SqlGeneratorDialog). */
+:deep(.sql-kw) { color: #cc7832; }
+:deep(.sql-fn) { color: #6897bb; }
+:deep(.sql-str) { color: #6a8759; }
+:deep(.sql-com) { color: #808080; font-style: italic; }
 .db-ddl-sql {
   flex: 1;
+  user-select: text;
+  cursor: text;
   min-height: 0;
   overflow: auto;
   margin: 0;
