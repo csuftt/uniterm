@@ -623,7 +623,7 @@ async function openDdlSub(doc: DocTab) {
   if (doc.ddlText !== undefined) return
   doc.ddlText = ''
   try {
-    doc.ddlText = await GenerateDDL(sessionId, doc.dbName, doc.tableName, { schemaPrefix: 'auto', ifNotExists: false, orReplace: false })
+    doc.ddlText = await GenerateDDL(props.sessionId, doc.dbName, doc.tableName, { schemaPrefix: 'auto', ifNotExists: false, orReplace: false })
   } catch (e: any) {
     doc.ddlText = `-- ${e?.message || String(e)}`
   }
