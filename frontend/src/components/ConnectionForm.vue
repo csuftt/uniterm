@@ -29,7 +29,7 @@
             :class="{ active: isSubTypeActive(st) }"
             @click="selectType(st)"
           >
-            <component :is="st.icon" :size="'1.125rem'" />
+            <DbTypeIcon :type="st.type" :db-type="st.dbType" size="1.125rem" />
             <span>{{ st.label }}</span>
           </button>
         </div>
@@ -46,7 +46,7 @@
                 :class="{ active: isSubTypeActive(st) }"
                 @click="selectType(st)"
               >
-                <component :is="st.icon" :size="'1.125rem'" />
+                <DbTypeIcon :type="st.type" :db-type="st.dbType" size="1.125rem" />
                 <span>{{ st.label }}</span>
               </button>
               <button
@@ -82,7 +82,7 @@
                   :class="{ active: isSubTypeActive(st) }"
                   @click="selectType(st)"
                 >
-                  <component :is="st.icon" :size="'1.125rem'" />
+                  <DbTypeIcon :type="st.type" :db-type="st.dbType" size="1.125rem" />
                   <span>{{ st.label }}</span>
                 </button>
               </div>
@@ -943,6 +943,7 @@ import {
 } from '../services/webSftpBridge'
 import { RDP_RESOLUTION_PRESETS } from '../utils/rdpResolutions'
 import { TAB_COLOR_OPTIONS } from '../utils/tabColors'
+import DbTypeIcon from './icons/DbTypeIcon.vue'
 import { CATEGORY_META, CATEGORY_ORDER, CONNECTION_TYPES, connectionTypeFormLabel, connectionTypeInfo, defaultPortFor } from '../utils/connectionTypes'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { backendErrorText } from '../utils/backendError'

@@ -59,7 +59,7 @@
       @dblclick="onItemDblClick(conn)"
       @contextmenu.prevent="onConnCtxMenu($event, conn)"
     >
-      <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
+      <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><DbTypeIcon :type="conn.type" :db-type="conn.dbType" size="0.875rem" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
       <div class="conn-details">
         <span class="name">{{ conn.name }}</span>
         <span class="conn-meta">
@@ -90,6 +90,7 @@ import type { GroupTreeNode } from '../stores/connectionStore'
 import { useFavoriteStore } from '../stores/favoriteStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { connectionGroupIcon as groupIcon, connectionTypeColor, connectionTypeColorOfKind } from '../utils/connectionTypes'
+import DbTypeIcon from './icons/DbTypeIcon.vue'
 
 const props = defineProps<{
   node: GroupTreeNode
@@ -115,7 +116,7 @@ const dropIndicator = inject<any>('dropIndicator')!
 const handlers = inject<any>('groupHandlers')!
 const utils = inject<any>('utils')!
 
-const { connIcon, getSubtitle, t } = utils
+const { getSubtitle, t } = utils
 
 const favoriteStore = useFavoriteStore()
 const settingsStore = useSettingsStore()

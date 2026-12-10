@@ -24,9 +24,17 @@
       class="tab-icon-wrapper"
     >
       <component
+        v-if="!tabDbConfig || tab.locked"
         :is="tab.locked ? Lock : tabIcon"
         class="tab-type-icon"
         :class="{ 'ai-locked-icon': isAILocked }"
+      />
+      <DbTypeIcon
+        v-else
+        class="tab-type-icon"
+        :class="{ 'ai-locked-icon': isAILocked }"
+        :type="tabDbConfig.type || tab.type"
+        :db-type="tabDbConfig.dbType"
       />
       <span
         v-if="isOutputLogOn"
@@ -195,6 +203,7 @@ import { saveWorkspaceToConnections } from '../composables/savedWorkspace'
 import type { TerminalTab, SettingsTab, NetscanTab, SFTPTab, RDPTab, VNCTab, SPICETab, DBTab, MonitorTab, WorkspaceTab } from '../types/workspace'
 import { connectFileMenuKey, fileTransferProto, canOpenSshTerminal, asSshTerminalConfig } from '../utils/fileTransferUtils'
 import { connectionTypeIconOfKind } from '../utils/connectionTypes'
+import DbTypeIcon from './icons/DbTypeIcon.vue'
 import { tabColorRgb, TAB_COLOR_OPTIONS } from '../utils/tabColors'
 import { useConnectionStore } from '../stores/connectionStore'
 import { useDuplicateSession } from '../composables/useDuplicateSession'
@@ -323,6 +332,16 @@ function setTabColor(color: string) {
   }
   closeContextMenu()
 }
+
+// Database tabs render the vendor icon of the backing connection instead of
+// the generic registry glyph: tab.type is only 'database' / 'redis' / …, the
+// dbType discriminator lives on the panel's connection config.
+const tabDbConfig = computed(() => {
+  const t = props.tab
+  if (t.type !== 'database' && t.type !== 'redis' && t.type !== 'mongodb' &&
+      t.type !== 'elasticsearch' && t.type !== 'opensearch') return null
+  return panelStore.getPanel(t.panelId)?.config || null
+})
 
 const tabIcon = computed(() => {
   const t = props.tab

@@ -101,7 +101,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+                <el-icon><DbTypeIcon :type="config.type" :db-type="config.dbType" size="1.75rem" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -133,7 +133,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+                <el-icon><DbTypeIcon :type="config.type" :db-type="config.dbType" size="1.75rem" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -205,7 +205,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+                <el-icon><DbTypeIcon :type="config.type" :db-type="config.dbType" size="1.75rem" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -260,7 +260,7 @@
         >
           <div class="start-card-top">
             <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-              <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+              <el-icon><DbTypeIcon :type="config.type" :db-type="config.dbType" size="1.75rem" /></el-icon>
             </div>
             <div>
               <div class="start-card-name">{{ config.name }}</div>
@@ -376,11 +376,12 @@ import { isWebServerMode } from '../services/webSftpBridge'
 import { GetRecentConnections } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { formatConnSubtitle, formatTypeFilterLabel, matchTypeFilter } from '../utils/quickConnect'
 import { matchesSearchText } from '../utils/pinyinSearch'
-import { connectionTypeIcon as connTypeIcon, connectionTypeLabel as connTypeLabel, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon as groupIcon } from '../utils/connectionTypes'
+import DbTypeIcon from './icons/DbTypeIcon.vue'
+import { connectionTypeLabel as connTypeLabel, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon as groupIcon } from '../utils/connectionTypes'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { START_PAGE_BLOCK_LABEL_KEYS, type StartPageBlock } from '../types/settings'
 import MenuItem from './MenuItem.vue'
-import { Filter, Plus, Laptop, Server, Zap, MoreHorizontal, ChevronDown, ChevronUp, Settings, Star, LayoutDashboard, Bot } from '@lucide/vue'
+import { Filter, Plus, Laptop, Zap, MoreHorizontal, ChevronDown, ChevronUp, Settings, Star, LayoutDashboard, Bot } from '@lucide/vue'
 
 const props = defineProps<{
   tab: StartTab
