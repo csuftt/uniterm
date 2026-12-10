@@ -1698,6 +1698,8 @@
   "shortcut.pressModifier": "按住修饰键，再按任意键确认...",
   "redis.noKeys": "暂无数据",
   "redis.scanCount": "{n} 个 key",
+  "redis.searchPlaceholder": "输入关键词模糊搜索，支持 * ? 模式",
+  "redis.scanTruncated": "已达最大加载 {n} 条，结果可能不全，请细化搜索条件",
   "redis.selectKey": "从左侧选择一个 Key",
   "redis.type": "类型",
   "redis.ttl": "过期时间",

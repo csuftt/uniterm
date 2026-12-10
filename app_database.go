@@ -573,6 +573,20 @@ func (a *App) RedisScanKeys(sessionID string, pattern string, cursor uint64, cou
 	return rs.ScanKeys(pattern, cursor, count)
 }
 
+// RedisScanAllKeys searches the whole keyspace for pattern and returns every
+// match up to the cap (Another-Redis-Desktop-style search). The hard ceiling
+// protects the connection; the client default is 10000.
+func (a *App) RedisScanAllKeys(sessionID string, pattern string, maxKeys int64) (*session.ScanAllResult, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if maxKeys <= 0 || maxKeys > 50000 {
+		maxKeys = 10000
+	}
+	return rs.ScanAllKeys(pattern, maxKeys)
+}
+
 func (a *App) RedisGetKeyInfo(sessionID string, key string) (*session.RedisKeyInfo, error) {
 	rs, err := a.redisSession(sessionID)
 	if err != nil {

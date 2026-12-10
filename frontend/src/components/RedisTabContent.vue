@@ -14,7 +14,7 @@
           <el-select v-model="currentDb" size="small" style="width: 5.625rem; flex-shrink: 0" @change="onSwitchDB">
             <el-option v-for="n in dbCount" :key="n-1" :label="`${n-1} (${dbSizes[n-1] ?? '?'})`" :value="n-1" />
           </el-select>
-          <el-input v-model="scanPattern" size="small" placeholder="*" style="flex: 1; min-width: 5.0rem" @keyup.enter="onScan" />
+          <el-input v-model="scanPattern" size="small" :placeholder="t('redis.searchPlaceholder')" style="flex: 1; min-width: 5.0rem" @keyup.enter="onScan" />
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="onScan" style="flex-shrink: 0"><RefreshCw :size="'0.875rem'" /></button>
           <button class="btn btn-ghost btn-icon btn-sm" :title="treeMode ? t('redis.flatView') : t('redis.treeView')" @click="treeMode = !treeMode" style="flex-shrink: 0">
             <FolderTree :size="'0.875rem'" v-if="!treeMode" />
@@ -72,16 +72,10 @@
           </template>
         </div>
 
-        <!-- Pagination -->
+        <!-- Result summary (full-keyspace search; no cursor pagination) -->
         <div class="redis-pagination">
           <span class="result-count">{{ t('redis.scanCount', { n: keys.length }) }}</span>
-          <span style="flex:1"></span>
-          <el-select v-model="pageSize" size="small" style="width: 4.375rem" @change="onPageSizeChange">
-            <el-option v-for="s in pageSizes" :key="s" :label="String(s)" :value="s" />
-          </el-select>
-          <button class="page-btn" :disabled="cursorStack.length === 0" @click="onPrevPage"><ChevronLeft :size="'0.875rem'" /></button>
-          <span class="page-num">{{ currentPage }}</span>
-          <button class="page-btn" :disabled="nextCursor === 0 && !hasMore" @click="onNextPage"><ChevronRight :size="'0.875rem'" /></button>
+          <span v-if="scanTruncated" class="scan-truncated">{{ t('redis.scanTruncated', { n: SCAN_MAX }) }}</span>
         </div>
       </div>
 
@@ -330,12 +324,12 @@
 import { ref, watch, computed, onUnmounted } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
-import { Trash2, Plus, GripVertical, RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft } from '@lucide/vue'
+import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { useI18n } from '../i18n'
 import { uiPx } from '../utils/uiScale'
 import {
-  RedisScanKeys,
+  RedisScanAllKeys,
   RedisGetKeyInfo,
   RedisGetString,
   RedisSetString,
@@ -357,7 +351,7 @@ import {
   RedisKeyspaceInfo,
   RedisDBCount,
 } from '../../bindings/github.com/ys-ll/uniterm/app'
-import type { RedisKeyInfo, FieldEntry, ScoredMember, ScanResult, KeyNode } from '../types/redis'
+import type { RedisKeyInfo, FieldEntry, ScoredMember, ScanAllResult, KeyNode } from '../types/redis'
 
 const props = defineProps<{ sessionId: string; keySeparator?: string }>()
 const { t } = useI18n()
@@ -530,13 +524,10 @@ const currentDb = ref(0)
 const dbCount = ref(16)
 const dbSizes = ref<number[]>([])
 
-// Pagination
-const pageSize = ref(100)
-const pageSizes = [50, 100, 200, 500]
-const currentPage = ref(1)
-const cursorStack = ref<number[]>([])
-const nextCursor = ref(0)
-const hasMore = ref(true)
+// Search loads the whole keyspace (Another-Redis-Desktop style) up to a cap;
+// scanTruncated tells the user the result set was cut at SCAN_MAX.
+const SCAN_MAX = 10000
+const scanTruncated = ref(false)
 
 // Value editing
 const editTTL = ref(-1)
@@ -580,41 +571,30 @@ function onNewKeyTypeChange() {
 }
 
 // --- Key scanning ---
-async function doScan(cursor: number) {
+// Bare keyword → contains-match (like Another Redis Desktop); explicit glob
+// patterns (*/?/[) pass through untouched.
+function normalizePattern(p: string): string {
+  const t = p.trim()
+  if (!t || t === '*') return '*'
+  return /[*?\[]/.test(t) ? t : `*${t}*`
+}
+async function doScanAll() {
   loading.value = true
   try {
-    const result: ScanResult = await RedisScanKeys(props.sessionId, scanPattern.value, cursor, pageSize.value)
+    const result: ScanAllResult = await RedisScanAllKeys(props.sessionId, normalizePattern(scanPattern.value), SCAN_MAX)
     keys.value = (result.keys || []).sort((a, b) => a.name.localeCompare(b.name))
-    nextCursor.value = result.cursor
-    hasMore.value = result.cursor !== 0
-    if (cursor === 0) expandedFolders.value = new Set()
+    scanTruncated.value = !!result.truncated
+    expandedFolders.value = new Set()
   } catch (e: any) {
     msg.error(`Scan failed: ${e?.message || e}`)
     keys.value = []
+    scanTruncated.value = false
   } finally {
     loading.value = false
   }
 }
 async function onScan() {
-  cursorStack.value = []
-  currentPage.value = 1
-  await doScan(0)
-}
-async function onNextPage() {
-  if (nextCursor.value === 0) return
-  cursorStack.value.push(nextCursor.value)
-  currentPage.value++
-  await doScan(nextCursor.value)
-}
-async function onPrevPage() {
-  const prev = cursorStack.value.pop()
-  currentPage.value = Math.max(1, currentPage.value - 1)
-  await doScan(prev ?? 0)
-}
-async function onPageSizeChange() {
-  cursorStack.value = []
-  currentPage.value = 1
-  await doScan(0)
+  await doScanAll()
 }
 async function fetchDBCount() {
   try {
@@ -639,10 +619,8 @@ async function onSwitchDB(idx: number) {
   try {
     await RedisSwitchDB(props.sessionId, idx)
     currentDb.value = idx
-    cursorStack.value = []
-    currentPage.value = 1
     await fetchDBSize()
-    await doScan(0)
+    await doScanAll()
   } catch (e: any) {
     msg.error(`Switch DB failed: ${e?.message || e}`)
   }
@@ -742,7 +720,7 @@ async function onDeleteKey() {
     msg.success('Key deleted')
     selectedKey.value = ''
     selectedKeyInfo.value = null
-    await doScan(cursorStack.value.length > 0 ? cursorStack.value[cursorStack.value.length - 1] : 0)
+    await doScanAll()
   } catch (e: any) { msg.error(`Delete failed: ${e?.message || e}`) }
   finally { deleting.value = false }
 }
@@ -781,7 +759,7 @@ async function onCreateKey() {
     if (newKeyTTL.value >= 0) { await RedisSetKeyTTL(props.sessionId, newKeyName.value, newKeyTTL.value) }
     showNewKeyDialog.value = false
     msg.success(t('redis.keyCreated'))
-    await doScan(cursorStack.value.length > 0 ? cursorStack.value[cursorStack.value.length - 1] : 0)
+    await doScanAll()
   } catch (e: any) { msg.error(`Create key failed: ${e?.message || e}`) }
 }
 
@@ -816,13 +794,10 @@ watch(() => props.sessionId, async (newId) => {
   if (!newId || newId === lastSessionId) return
   lastSessionId = newId
   keys.value = []
-  cursorStack.value = []
-  currentPage.value = 1
-  nextCursor.value = 0
-  hasMore.value = false
+  scanTruncated.value = false
   await fetchDBCount()
   await fetchDBSize()
-  await doScan(0)
+  await doScanAll()
 })
 </script>
 
@@ -985,23 +960,13 @@ watch(() => props.sessionId, async (newId) => {
   font-size: 0.75rem;
   white-space: nowrap;
 }
-.page-btn {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-base);
-  color: var(--text-secondary);
-  padding: 0.125rem 0.25rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
+.scan-truncated {
+  color: var(--text-muted);
   font-family: var(--font-ui);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.page-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
-.page-btn:disabled { opacity: 0.4; }
-.page-num {
-  min-width: 1.25rem;
-  text-align: center;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .key-meta {
   padding: 0.5rem 0.75rem 0.75rem 2.5rem;

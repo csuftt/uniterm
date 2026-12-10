@@ -241,6 +241,53 @@ func TestRedisScanKeys(t *testing.T) {
 	}
 }
 
+func TestRedisScanAllKeys(t *testing.T) {
+	mr := newTestRedis(t, "")
+	s := newTestSession(t, mr, "")
+
+	mr.Set("user:1", "a")
+	mr.Set("user:2", "b")
+	mr.Set("other:1", "x")
+	mr.Set("dev:005:switch", "y")
+
+	// Full-keyspace search returns every match with the cap untouched.
+	result, err := s.ScanAllKeys("user:*", 10000)
+	if err != nil {
+		t.Fatalf("scan all: %v", err)
+	}
+	if len(result.Keys) != 2 || result.Truncated {
+		t.Fatalf("scan all: got %d keys %+v truncated=%v", len(result.Keys), result.Keys, result.Truncated)
+	}
+
+	// Contains-style glob finds the key by keyword fragment.
+	result, err = s.ScanAllKeys("*005*", 10000)
+	if err != nil {
+		t.Fatalf("scan keyword: %v", err)
+	}
+	if len(result.Keys) != 1 || result.Keys[0].Name != "dev:005:switch" {
+		t.Fatalf("scan keyword: got %+v", result.Keys)
+	}
+
+	// Hitting the cap stops the scan and flags truncation.
+	result, err = s.ScanAllKeys("*", 2)
+	if err != nil {
+		t.Fatalf("scan capped: %v", err)
+	}
+	if len(result.Keys) != 2 || !result.Truncated {
+		t.Fatalf("scan capped: got %d keys, truncated=%v", len(result.Keys), result.Truncated)
+	}
+
+	// Empty keyspace / no match yields an empty, non-truncated result.
+	mr.FlushAll()
+	result, err = s.ScanAllKeys("*", 10000)
+	if err != nil {
+		t.Fatalf("scan empty: %v", err)
+	}
+	if len(result.Keys) != 0 || result.Truncated {
+		t.Fatalf("scan empty: got %+v truncated=%v", result.Keys, result.Truncated)
+	}
+}
+
 func TestRedisKeyInfoAndTTL(t *testing.T) {
 	mr := newTestRedis(t, "")
 	s := newTestSession(t, mr, "")

@@ -4,6 +4,12 @@ export interface ScanResult {
     scanCount: number
 }
 
+// Full-keyspace search outcome (Another-Redis-Desktop-style search).
+export interface ScanAllResult {
+    keys: RedisKeyInfo[]
+    truncated: boolean
+}
+
 export interface RedisKeyInfo {
     name: string
     type: 'string' | 'hash' | 'list' | 'set' | 'zset'

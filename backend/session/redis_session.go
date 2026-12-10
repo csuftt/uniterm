@@ -26,6 +26,13 @@ type ScanResult struct {
 	ScanCount int            `json:"scanCount"`
 }
 
+// ScanAllResult holds the outcome of a full-keyspace search: every match
+// until the cursor wrapped or the caller's cap was hit.
+type ScanAllResult struct {
+	Keys      []RedisKeyInfo `json:"keys"`
+	Truncated bool           `json:"truncated"` // cap reached before the cursor wrapped
+}
+
 // RedisKeyInfo holds metadata for a single Redis key.
 type RedisKeyInfo struct {
 	Name string `json:"name"`
@@ -426,6 +433,65 @@ func (s *RedisSession) ScanKeys(pattern string, cursor uint64, count int64) (*Sc
 		return result, nil
 	}
 
+	result.Keys, err = s.hydrateKeyInfos(keys)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ScanAllKeys collects every key matching pattern across the whole keyspace
+// (the "Another Redis Desktop" search behaviour): SCAN loops until the cursor
+// wraps to 0 or maxKeys matches were collected. SCAN may return duplicates,
+// so names are deduplicated; hits beyond the cap leave Truncated set.
+func (s *RedisSession) ScanAllKeys(pattern string, maxKeys int64) (*ScanAllResult, error) {
+	if maxKeys <= 0 {
+		maxKeys = 10000
+	}
+	var cursor uint64
+	seen := make(map[string]struct{})
+	names := make([]string, 0, 256)
+	truncated := false
+	for {
+		reply, err := s.do(10*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(500))
+		if err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		keys, nextCursor, err := parseScanReply(reply)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range keys {
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			names = append(names, key)
+			if int64(len(names)) >= maxKeys {
+				truncated = true
+				break
+			}
+		}
+		cursor = nextCursor
+		if truncated || cursor == 0 {
+			break
+		}
+	}
+
+	infos, err := s.hydrateKeyInfos(names)
+	if err != nil {
+		return nil, err
+	}
+	return &ScanAllResult{Keys: infos, Truncated: truncated}, nil
+}
+
+// hydrateKeyInfos batches TYPE + TTL lookups for the given key names and
+// returns their metadata, dropping keys that vanished between SCAN and TYPE.
+func (s *RedisSession) hydrateKeyInfos(keys []string) ([]RedisKeyInfo, error) {
+	if len(keys) == 0 {
+		return []RedisKeyInfo{}, nil
+	}
+
 	// Batch TYPE + TTL via pipeline
 	type typesAndTTLs struct {
 		types []string
@@ -435,7 +501,7 @@ func (s *RedisSession) ScanKeys(pattern string, cursor uint64, count int64) (*Sc
 		types: make([]string, len(keys)),
 		ttls:  make([]int64, len(keys)),
 	}
-	err = s.pipeline(10*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
+	err := s.pipeline(10*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
 		for _, key := range keys {
 			if err := send("TYPE", key); err != nil {
 				return err
@@ -469,6 +535,7 @@ func (s *RedisSession) ScanKeys(pattern string, cursor uint64, count int64) (*Sc
 		return nil, fmt.Errorf("scan pipeline: %w", err)
 	}
 
+	infos := make([]RedisKeyInfo, 0, len(keys))
 	for i, key := range keys {
 		t := batch.types[i]
 		if t == "none" {
@@ -480,13 +547,13 @@ func (s *RedisSession) ScanKeys(pattern string, cursor uint64, count int64) (*Sc
 		} else if batch.ttls[i] == -2 {
 			ttl = -2
 		}
-		result.Keys = append(result.Keys, RedisKeyInfo{
+		infos = append(infos, RedisKeyInfo{
 			Name: key,
 			Type: t,
 			TTL:  ttl,
 		})
 	}
-	return result, nil
+	return infos, nil
 }
 
 // GetKeyInfo returns metadata (type, TTL) for a single key.
