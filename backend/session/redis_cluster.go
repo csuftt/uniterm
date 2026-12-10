@@ -223,10 +223,11 @@ func (s *RedisSession) clusterPool(addr string) *redis.Pool {
 }
 
 // routeAddr resolves the node that owns cmd's key (first argument) via the
-// slot table; key-less commands land on the seed node.
+// slot table; key-less commands land on the seed node. An EMPTY key is a
+// legal Redis key (slot 0) and routes through the table like any other.
 func (s *RedisSession) routeAddr(cmd string, args []interface{}) string {
-	key, _ := redis.String(args[0], nil)
-	if key == "" {
+	key, errKey := redis.String(args[0], nil)
+	if errKey != nil {
 		return s.seedAddr()
 	}
 	s.clusterMu.Lock()

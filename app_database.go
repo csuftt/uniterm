@@ -597,6 +597,20 @@ func (a *App) RedisServerInfo(sessionID string) ([]session.RedisNodeInfo, error)
 	return rs.ServerInfo()
 }
 
+// RedisDeleteByPattern scans keys matching pattern (up to 50000) and deletes
+// them in per-node batches — the "scan and delete the whole folder" action.
+// Returns the number of keys deleted.
+func (a *App) RedisDeleteByPattern(sessionID string, pattern string, maxKeys int64) (int64, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if maxKeys <= 0 || maxKeys > 50000 {
+		maxKeys = 50000
+	}
+	return rs.DeleteByPattern(pattern, maxKeys)
+}
+
 // RedisScanAllKeysStream is the progressive search used by the Redis panel:
 // while the keyspace walk runs, every page of matched key names is emitted as
 // a "redis:scanBatch" event {requestId, names}, and after hydration the final

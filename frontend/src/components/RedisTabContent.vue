@@ -40,6 +40,7 @@
                 class="db-header"
                 :style="{ paddingLeft: (8 + row.depth * 18) + 'px' }"
                 @click="onToggleFolder(row.node.id)"
+                @contextmenu.prevent="openFolderCtx(row.node, $event)"
               >
                 <span class="db-arrow" @click.stop="onToggleFolder(row.node.id)">
                   <component :is="expandedFolders.has(row.node.id) ? ChevronDown : ChevronRight" :size="'0.75rem'" />
@@ -54,6 +55,7 @@
                 :class="{ selected: selectedKey === row.node.keyName }"
                 :style="{ paddingLeft: (8 + row.depth * 18) + 'px' }"
                 @click="onSelectTreeKey(row.node)"
+                @contextmenu.prevent="openKeyCtx(row.node, $event)"
               >
                 <span class="table-icon-spacer" />
                 <component :is="typeIcon(row.node.keyType)" class="table-icon" :size="'0.875rem'" />
@@ -68,6 +70,7 @@
               class="table-item"
               :class="{ selected: selectedKey === keyInfo.name }"
               @click="onSelectKey(keyInfo)"
+              @contextmenu.prevent="openKeyCtx({ id: keyInfo.name, label: keyInfo.name, count: 1, children: [], keyName: keyInfo.name, keyType: keyInfo.type } as KeyNode, $event)"
             >
               <span class="table-icon-spacer" />
               <component :is="typeIcon(keyInfo.type)" class="table-icon" :size="'0.875rem'" />
@@ -90,7 +93,7 @@
       <div class="redis-right">
         <!-- Server info dashboard (toggled from the toolbar) -->
         <RedisInfoPanel v-if="rightView === 'info'" :session-id="props.sessionId" />
-        <template v-else-if="selectedKey">
+        <template v-else-if="selectedKey !== null">
           <div class="key-meta">
             <button
               class="btn btn-ghost btn-icon btn-sm m-tree-toggle"
@@ -99,7 +102,7 @@
             >
               <PanelLeft :size="'0.875rem'" />
             </button>
-            <div class="meta-row"><span class="meta-label">{{ t('redis.keyName') }}</span><span class="meta-value">{{ selectedKey }}</span></div>
+            <div class="meta-row"><span class="meta-label">{{ t('redis.keyName') }}</span><span class="meta-value">{{ selectedKey === '' ? t('redis.blankKey') : selectedKey }}</span></div>
             <div class="meta-row"><span class="meta-label">{{ t('redis.type') }}</span><span class="meta-value">{{ selectedKeyInfo?.type || '-' }}</span></div>
             <div class="meta-row">
               <span class="meta-label">{{ t('redis.ttl') }}</span>
@@ -233,6 +236,24 @@
       </div>
     </div>
 
+    <!-- Tree context menu (ARDM-style: copy/delete/export for keys, load /
+         scan-delete for folders) -->
+    <div
+      v-if="ctxMenu.visible"
+      class="redis-ctx-menu"
+      :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+    >
+      <template v-if="ctxMenu.kind === 'key'">
+        <div class="redis-ctx-item" @click="ctxCopyKey">{{ t('common.copy') }}</div>
+        <div class="redis-ctx-item danger" @click="ctxDeleteKey">{{ t('common.delete') }}</div>
+        <div class="redis-ctx-item" @click="ctxExportKey">{{ t('redis.ctxExportKey') }}</div>
+      </template>
+      <template v-else>
+        <div class="redis-ctx-item" @click="ctxLoadFolder">{{ t('redis.ctxLoadFolder') }}</div>
+        <div class="redis-ctx-item danger" @click="ctxDeleteFolder">{{ t('redis.ctxDeleteFolder') }}</div>
+      </template>
+    </div>
+
     <!-- New Key Dialog -->
     <el-dialog append-to-body v-model="showNewKeyDialog" :title="t('redis.newKey')" width="31.25rem">
       <el-form label-width="5rem">
@@ -343,12 +364,14 @@ import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folde
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
 import { bufToHex, bytesToBase64, formatByteSize, isJsonText, prettyJson, utf8Bytes } from '../utils/redisValue'
+import { SaveFileDialog, WriteFileBase64 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import RedisInfoPanel from './RedisInfoPanel.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
   RedisScanAllKeysStream,
+  RedisDeleteByPattern,
   RedisGetKeyInfo,
   RedisGetString,
   RedisSetString,
@@ -552,7 +575,8 @@ onUnmounted(() => {
 
 // --- Key list state ---
 const keys = ref<RedisKeyInfo[]>([])
-const selectedKey = ref('')
+// null = nothing selected; '' is a LEGAL selection (the empty-string key).
+const selectedKey = ref<string | null>(null)
 const selectedKeyInfo = ref<RedisKeyInfo | null>(null)
 const loading = ref(false)
 const scanPattern = ref('')
@@ -731,6 +755,7 @@ onUnmounted(() => {
     clearTimeout(flushTimer)
     flushTimer = null
   }
+  document.removeEventListener('click', closeCtxMenu)
 })
 async function fetchDBCount() {
   try {
@@ -837,7 +862,7 @@ async function onSave() {
 
 // --- TTL ---
 async function onSetTTL() {
-  if (!selectedKey.value) return
+  if (selectedKey.value === null) return
   try {
     await RedisSetKeyTTL(props.sessionId, selectedKey.value, editTTL.value)
     msg.success(t('redis.ttlUpdated'))
@@ -853,19 +878,113 @@ async function onRevert() {
 }
 
 // --- Delete key ---
-async function onDeleteKey() {
+async function deleteKeyByName(key: string) {
+  const display = key === '' ? t('redis.blankKey') : key
   try {
-    await ElMessageBox.confirm(t('redis.confirmDelete', { key: selectedKey.value }), t('common.delete'), { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' })
+    await ElMessageBox.confirm(t('redis.confirmDelete', { key: display }), t('common.delete'), { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' })
   } catch (_) { return }
   deleting.value = true
   try {
-    await RedisDeleteKey(props.sessionId, selectedKey.value)
+    await RedisDeleteKey(props.sessionId, key)
     msg.success('Key deleted')
-    selectedKey.value = ''
-    selectedKeyInfo.value = null
+    if (selectedKey.value === key) {
+      selectedKey.value = null
+      selectedKeyInfo.value = null
+    }
     await doScanAll()
   } catch (e: any) { msg.error(`Delete failed: ${e?.message || e}`) }
   finally { deleting.value = false }
+}
+async function onDeleteKey() {
+  if (selectedKey.value === null) return
+  await deleteKeyByName(selectedKey.value)
+}
+
+// --- Tree context menu ---
+const ctxMenu = ref<{ visible: boolean; kind: 'key' | 'folder'; id: string; path: string; x: number; y: number }>({
+  visible: false, kind: 'key', id: '', path: '', x: 0, y: 0,
+})
+
+function openCtxMenu(kind: 'key' | 'folder', node: KeyNode, ev: MouseEvent) {
+  ctxMenu.value = { visible: true, kind, id: node.id, path: node.id, x: ev.clientX, y: ev.clientY }
+  document.addEventListener('click', closeCtxMenu, { once: true })
+}
+function openKeyCtx(node: KeyNode, ev: MouseEvent) {
+  openCtxMenu('key', node, ev)
+  selectedKey.value = node.keyName ?? null
+}
+function openFolderCtx(node: KeyNode, ev: MouseEvent) {
+  openCtxMenu('folder', node, ev)
+}
+function closeCtxMenu() {
+  ctxMenu.value.visible = false
+  document.removeEventListener('click', closeCtxMenu)
+}
+
+function ctxCopyKey() {
+  const name = ctxMenu.value.kind === 'key' ? ctxMenu.value.id : ''
+  navigator.clipboard.writeText(name).then(() => msg.success(t('common.copied'))).catch(() => {})
+}
+
+async function ctxDeleteKey() {
+  const key = ctxMenu.value.id
+  closeCtxMenu()
+  await deleteKeyByName(key)
+}
+
+async function ctxExportKey() {
+  const key = ctxMenu.value.id
+  closeCtxMenu()
+  await exportKeyByName(key)
+}
+
+function ctxLoadFolder() {
+  const folder = ctxMenu.value.path
+  closeCtxMenu()
+  scanPattern.value = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
+  void onScan()
+}
+
+async function ctxDeleteFolder() {
+  const folder = ctxMenu.value.path
+  const pattern = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
+  closeCtxMenu()
+  try {
+    await ElMessageBox.confirm(
+      t('redis.ctxDeleteFolderConfirm', { folder, n: 50000 }),
+      t('redis.ctxDeleteFolder'),
+      { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' },
+    )
+  } catch (_) { return }
+  try {
+    const deleted = await RedisDeleteByPattern(props.sessionId, pattern, 50000)
+    msg.success(t('redis.ctxDeleteFolderDone', { n: Number(deleted) }))
+    if (selectedKey.value !== null && selectedKey.value.startsWith(folder)) {
+      selectedKey.value = null
+      selectedKeyInfo.value = null
+    }
+    await doScanAll()
+  } catch (e: any) { msg.error(`Delete failed: ${e?.message || e}`) }
+}
+
+async function exportKeyByName(key: string) {
+  try {
+    const info = await RedisGetKeyInfo(props.sessionId, key)
+    let value: unknown = null
+    switch (info?.type) {
+      case 'hash': value = await RedisGetHashAll(props.sessionId, key); break
+      case 'list': value = await RedisGetListRange(props.sessionId, key, 0, -1); break
+      case 'set': value = await RedisGetSetAll(props.sessionId, key); break
+      case 'zset': value = await RedisGetSortedSetRange(props.sessionId, key, 0, -1); break
+      default: value = await RedisGetString(props.sessionId, key); break
+    }
+    const payload = JSON.stringify({ key, type: info?.type ?? 'string', ttl: info?.ttl ?? -1, value }, null, 2)
+    const safeName = (key.trim() || t('redis.blankKey')).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80)
+    const path = await SaveFileDialog(`${safeName}.json`)
+    if (!path) return
+    await WriteFileBase64(path, bytesToBase64(utf8Bytes(payload)))
+    msg.success(t('redis.ctxExportDone', { path }))
+  } catch (e: any) { msg.error(`Export failed: ${e?.message || e}`) }
 }
 
 // --- New key ---
@@ -1120,6 +1239,27 @@ watch(() => props.sessionId, async (newId) => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Tree context menu (ARDM-style). */
+.redis-ctx-menu {
+  position: fixed;
+  z-index: 3000;
+  min-width: 11rem;
+  background: var(--bg-overlay);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0.35rem 1rem rgba(0, 0, 0, 0.35);
+  padding: 0.25rem 0;
+}
+.redis-ctx-item {
+  padding: 0.3rem 0.85rem;
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.redis-ctx-item:hover { background: var(--bg-hover); }
+.redis-ctx-item.danger { color: var(--error); }
 .key-meta {
   padding: 0.5rem 0.75rem 0.75rem 2.5rem;
   border-bottom: 1px solid var(--border-subtle);
