@@ -92,7 +92,7 @@ async function onCopy() {
       </div>
       <div class="sqlgen-preview">
         <div v-if="error" class="sqlgen-error">{{ error }}</div>
-        <pre v-else-if="sqlText" class="sqlgen-sql"><code v-html="highlightSql(sqlText)" /></pre>
+        <pre v-else-if="sqlText" class="sqlgen-sql" :class="{ 'sqlgen-wrap': !sqlText.includes('\n') }"><code v-html="highlightSql(sqlText)" /></pre>
         <div v-else class="sqlgen-empty">{{ loading ? t('db.loading') : t('db.noData') }}</div>
       </div>
     </div>
@@ -166,6 +166,12 @@ async function onCopy() {
 .sqlgen-sql {
   user-select: text;
   cursor: text;
+}
+/* Single-line statements (one-row views) soft-wrap; multi-line table DDL
+   keeps its own formatting untouched. */
+.sqlgen-sql.sqlgen-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .sqlgen-error {
   padding: 0.75rem;

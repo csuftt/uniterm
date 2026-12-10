@@ -161,7 +161,7 @@
                     <span class="db-ddl-title">{{ doc.tableName }}</span>
                     <button class="btn btn-ghost btn-sm" :disabled="!doc.ddlText" @click="copyDdl(doc)">{{ t('db.copyScript') }}</button>
                   </div>
-                  <pre v-if="doc.ddlText" class="db-ddl-sql"><code v-html="highlightSql(doc.ddlText)" /></pre>
+                  <pre v-if="doc.ddlText" class="db-ddl-sql" :class="{ 'ddl-wrap': !doc.ddlText.includes('\n') }"><code v-html="highlightSql(doc.ddlText)" /></pre>
                   <div v-else class="db-ddl-empty">{{ t('db.loading') }}</div>
                 </div>
               </div>
@@ -982,6 +982,12 @@ function onResizeEnd() {
   line-height: 1.5;
   color: var(--text-primary);
   white-space: pre;
+}
+/* Single-line statements (one-row views) soft-wrap; multi-line table DDL
+   keeps its own formatting untouched. */
+.db-ddl-sql.ddl-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .db-ddl-empty {
   padding: 0.75rem;
