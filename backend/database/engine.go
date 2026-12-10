@@ -55,6 +55,20 @@ func BuildDSN(dbType, host, user, password, dbName, extraParams string, port int
 	return p.DSN(host, port, user, password, dbName, parseParams(extraParams)), nil
 }
 
+
+// pgFamilyTypes share the PostgreSQL wire protocol and the catalog queries of
+// postgresProvider (kingbase/opengauss/etc. are embedded variants).
+var pgFamilyTypes = map[string]bool{
+	"postgres": true, "kingbase": true, "opengauss": true, "greenplum": true,
+	"gbase8c": true, "cockroachdb": true, "yugabytedb": true, "highgo": true,
+	"cloudberry": true, "vastbase": true,
+}
+
+// IsPgFamily reports whether dbType speaks the PostgreSQL protocol family.
+func IsPgFamily(dbType string) bool {
+	return pgFamilyTypes[dbType]
+}
+
 // NewDB opens a database/sql connection for the given database type and DSN.
 func NewDB(dbType, dsn string) (*sql.DB, error) {
 	return NewDBWithDial(dbType, dsn, nil)

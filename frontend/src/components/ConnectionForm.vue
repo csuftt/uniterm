@@ -1031,11 +1031,12 @@ const allSubTypes = computed((): Record<string, SubTypeInfo[]> => {
 
 const currentSubTypes = computed(() => allSubTypes.value[category.value] || allSubTypes.value.terminal)
 
-// PostgreSQL-family dbTypes bind a connection to a single database, so the
-// database field is required just like plain PostgreSQL.
-const pgFamilyDbTypes = ['postgres', 'kingbase', 'opengauss']
-function requiresDbName(dbType?: string): boolean {
-  return !!dbType && pgFamilyDbTypes.includes(dbType)
+// PostgreSQL-family connections still dial ONE database (the protocol has no
+// USE), but the field is optional: empty means "the conventional postgres
+// database", and the tree lists every database of the cluster, each opening
+// its own session. So it is no longer a blocking requirement.
+function requiresDbName(_dbType?: string): boolean {
+  return false
 }
 
 // ── SQL category's collapsed pinned row ──

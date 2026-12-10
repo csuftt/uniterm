@@ -98,6 +98,7 @@
                   :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
                   :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
                   :db-readonly="getPanelConfig(activeTab.panelId)?.dbReadonly ?? false"
+                  @open-foreign-db="onOpenForeignDb(activeTab, $event)"
                 />
                 <RedisTabContent
                   v-else-if="activeTab.type === 'redis'"
@@ -1790,6 +1791,24 @@ function getPanelConfig(panelId: string): ConnectionConfig | null {
 function liveConnectionConfig(cfg: ConnectionConfig | null): ConnectionConfig | null {
   if (!cfg?.id) return cfg
   return connectionStore.connections.find(c => c.id === cfg.id) ?? cfg
+}
+
+// PostgreSQL-family: another database of the same cluster gets its own
+// session (same credentials, different dbName). An existing session for that
+// connection+database is focused instead of stacking duplicates.
+function onOpenForeignDb(tab: any, dbName: string) {
+  if (!dbName) return
+  const cfg = liveConnectionConfig(getPanelConfig(tab.panelId))
+  if (!cfg) return
+  for (const p of panelStore.panels.values()) {
+    const sameConn = p.config?.id === cfg.id
+    const sameDb = ((p.config?.dbName || '').trim() || 'postgres') === dbName
+    if (sameConn && sameDb && p.tabId !== tab.id) {
+      tabStore.setActiveTab(p.tabId)
+      return
+    }
+  }
+  void launchConnection({ ...cfg, dbName, name: `${cfg.name} [${dbName}]` })
 }
 
 

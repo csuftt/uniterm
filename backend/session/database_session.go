@@ -75,7 +75,14 @@ func (s *DatabaseSession) Connect(config ConnectionConfig) error {
 		s.title = fmt.Sprintf("%s:%s@%s:%d", config.DBType, config.User, config.Host, config.Port)
 	}
 
-	dsn, err := database.BuildDSN(config.DBType, config.Host, config.User, config.Password, config.DBName, readOnlyDSNParams(config), config.Port)
+	// PostgreSQL-family connections may leave the database empty in the form;
+	// the wire protocol needs one, so dial the conventional maintenance DB.
+	// Other databases are reachable from the tree (each opens its own session).
+	dbName := config.DBName
+	if dbName == "" && database.IsPgFamily(config.DBType) {
+		dbName = "postgres"
+	}
+	dsn, err := database.BuildDSN(config.DBType, config.Host, config.User, config.Password, dbName, readOnlyDSNParams(config), config.Port)
 	if err != nil {
 		log.Writef("[DatabaseSession.Connect] BuildDSN failed: %v", err)
 		s.setStatus(StatusError)

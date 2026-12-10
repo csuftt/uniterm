@@ -188,13 +188,14 @@ func (p *postgresProvider) GetCapabilities() DBCapabilities {
 
 // ── Schema discovery ──
 
-// GetDatabases returns only the currently connected database. A PostgreSQL
-// connection is bound to a single database and cannot query tables across
-// databases, so exposing the whole cluster would let users open other
-// databases and see "no tables". To browse a different database, open a new
-// connection with that database name.
+// GetDatabases lists every connectable database of the cluster. A PostgreSQL
+// connection is bound to ONE database and cannot query across databases, so
+// the tree shows the others as entry points: clicking one opens a session
+// bound to that database (same credentials, different dbName). This mirrors
+// what MySQL's SHOW DATABASES gives the tree, just with per-database sessions
+// standing in for USE.
 func (p *postgresProvider) GetDatabases(db *sql.DB) ([]string, error) {
-	results, err := queryStrings(db, "SELECT current_database() AS datname")
+	results, err := queryStrings(db, "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname")
 	if err != nil {
 		return nil, err
 	}
