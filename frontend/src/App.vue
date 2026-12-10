@@ -1784,6 +1784,14 @@ function getPanelConfig(panelId: string): ConnectionConfig | null {
   return panelStore.getPanel(panelId)?.config || null
 }
 
+// panel.config is a creation-time snapshot; a reconnect must dial with the
+// connection's CURRENT settings (a read-only switch flipped since then has to
+// apply to the new session), falling back to the snapshot for unsaved configs.
+function liveConnectionConfig(cfg: ConnectionConfig | null): ConnectionConfig | null {
+  if (!cfg?.id) return cfg
+  return connectionStore.connections.find(c => c.id === cfg.id) ?? cfg
+}
+
 
 function getPanelSessionId(panelId: string): string | null {
   return panelStore.getPanel(panelId)?.sessionId || null
@@ -2016,7 +2024,7 @@ async function reconnectDatabasePanel(panel: { id: string; sessionId: string | n
   if (oldId) {
     try { await CloseSession(oldId) } catch (_) {}
   }
-  const cfg = panel.config
+  const cfg = liveConnectionConfig(panel.config)
   if (!cfg) return
   // Standalone NoSQL types carry their session type in config.type; the SQL
   // family stays on the generic 'database' session.
@@ -2027,6 +2035,9 @@ async function reconnectDatabasePanel(panel: { id: string; sessionId: string | n
     const info = await CreateSession(sessionType, cfg)
     panelStore.bindSession(panel.id, info.id)
     sessionStore.initSession(info.id)
+    // The panel now hosts a session with the new mode: refresh its snapshot so
+    // the tab's read-only badge reflects it.
+    panel.config = cfg
   } catch (e: any) {
     panelStore.updateStatus(panel.id, 'error')
     msg.error(`${t('db.connectFailed')}: ${e?.message || String(e)}`)

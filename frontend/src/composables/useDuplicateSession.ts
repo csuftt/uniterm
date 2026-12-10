@@ -10,6 +10,7 @@ import {
 import { usePanelStore } from '../stores/panelStore'
 import { useTabStore } from '../stores/tabStore'
 import { useSessionStore } from '../stores/sessionStore'
+import { useConnectionStore } from '../stores/connectionStore'
 import { waitForTerminalSize } from '../services/terminalManager'
 import { fileTransferProto } from '../utils/fileTransferUtils'
 import type { ConnectionConfig } from '../types/session'
@@ -43,6 +44,16 @@ export function useDuplicateSession() {
   const panelStore = usePanelStore()
   const tabStore = useTabStore()
   const sessionStore = useSessionStore()
+  const connectionStore = useConnectionStore()
+
+  // panel.config is a creation-time snapshot. A duplicate session must use the
+  // connection's CURRENT settings (e.g. a read-only switch flipped since the
+  // original tab opened), so resolve the live saved record when the id is
+  // known and fall back to the snapshot for unsaved/ad-hoc configs.
+  function liveConfig(cfg: ConnectionConfig | null): ConnectionConfig | null {
+    if (!cfg?.id) return cfg
+    return connectionStore.connections.find(c => c.id === cfg.id) ?? cfg
+  }
 
   async function duplicateSession(
     tab: any,
@@ -87,7 +98,7 @@ export function useDuplicateSession() {
       return
     }
 
-    const newPanel = panelStore.createPanel(panel.config, panel.type)
+    const newPanel = panelStore.createPanel(liveConfig(panel.config), panel.type)
     panelStore.updateTitle(newPanel.id, panel.title)
 
     // Create + bind the session BEFORE mounting the tab, so the terminal has a
@@ -109,9 +120,10 @@ export function useDuplicateSession() {
           sessionStore.initSession(info.id)
           sessionStore.updateStatus(info.id, 'connected')
         } else {
-          const sessionType = resolveSessionType(tab.type, panel.config)
+          const live = liveConfig(panel.config) ?? panel.config
+          const sessionType = resolveSessionType(tab.type, live)
           config = {
-            ...panel.config,
+            ...live,
             initialCols: 0,
             initialRows: 0,
           }
