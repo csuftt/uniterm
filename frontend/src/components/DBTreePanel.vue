@@ -103,6 +103,7 @@
         <MenuItem v-if="!isSchemaNode && schemaCapable" @click="onCtxNewSchema">{{ t('db.newSchema') }}</MenuItem>
         <MenuItem v-if="!isSchemaNode && canCreateDatabase" @click="onCtxNewDatabase">{{ t('db.newDatabase') }}</MenuItem>
         <MenuItem @click="onCtxNewTable">{{ t('db.newTable') }}</MenuItem>
+        <MenuItem @click="onCtxSqlGenerator">{{ t('db.sqlGenerator') }}</MenuItem>
         <MenuDivider />
         <MenuSubmenu v-if="!isSchemaNode || !isDboNode" class="danger" :label="t('db.dangerZone')">
           <MenuItem v-if="isSchemaNode" class="danger" @click="onCtxDropSchema">{{ t('db.dropSchema') }}</MenuItem>
@@ -116,6 +117,7 @@
         <MenuItem v-if="current.tableType !== 'view'" @click="onCtxViewStructure">{{ t('db.tableStructure') }}</MenuItem>
         <MenuDivider />
         <MenuItem @click="onCtxCopyName">{{ t('db.copyName') }}</MenuItem>
+        <MenuItem @click="onCtxTableSqlGenerator">{{ t('db.sqlGenerator') }}</MenuItem>
         <MenuItem v-if="(current as DbMenuCtx).tableType !== 'view'" @click="onCtxCopyTable">{{ t('db.copyTable') }}</MenuItem>
         <MenuDivider />
         <MenuSubmenu :label="t('db.export')">
@@ -140,6 +142,14 @@
         <MenuItem @click="onCtxRefreshDatabases">{{ t('db.refreshDatabases') }}</MenuItem>
       </template>
     </Menu>
+
+    <SqlGeneratorDialog
+      :visible="sqlGenVisible"
+      :session-id="sessionId"
+      :db-name="sqlGenDb"
+      :table-name="sqlGenTable"
+      @update:visible="sqlGenVisible = $event"
+    />
 
     <!-- Confirm dialog -->
     <el-dialog append-to-body
@@ -249,6 +259,7 @@ import { isWebServerMode, pickBrowserFiles, readBrowserFileAsText, saveBase64InW
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'
+import SqlGeneratorDialog from './SqlGeneratorDialog.vue'
 import MenuSubmenu from './MenuSubmenu.vue'
 import type { TableInfo } from '../types/database'
 import { tryAndroidSave } from '../utils/androidSave'
@@ -905,6 +916,26 @@ interface DbMenuCtx {
 }
 
 const ctxMenuVisible = ref(false)
+
+// SQL generator (table scope from the table menu, database/schema scope from
+// the db menu).
+const sqlGenVisible = ref(false)
+const sqlGenDb = ref('')
+const sqlGenTable = ref('')
+
+function onCtxSqlGenerator() {
+  sqlGenDb.value = ctxDbName.value
+  sqlGenTable.value = ''
+  ctxMenuVisible.value = false
+  sqlGenVisible.value = true
+}
+
+function onCtxTableSqlGenerator() {
+  sqlGenDb.value = ctxDbName.value
+  sqlGenTable.value = ctxTableName.value
+  ctxMenuVisible.value = false
+  sqlGenVisible.value = true
+}
 const ctxMenuRef = ref<InstanceType<typeof Menu> | null>(null)
 const ctxDbName = ref('')
 // Schema capability comes from backend capabilities, never from

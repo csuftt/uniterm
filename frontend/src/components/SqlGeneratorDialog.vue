@@ -1,0 +1,170 @@
+<script setup lang="ts">
+// SQL generator (DataGrip style): renders CREATE statements for a table — or
+// every table of a database/schema when tableName is empty — with options for
+// schema qualification and IF NOT EXISTS / OR REPLACE.
+import { ref, watch } from 'vue'
+import { GenerateDDL } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { useI18n } from '../i18n'
+import { msg } from '../services/message'
+
+const props = defineProps<{
+  visible: boolean
+  sessionId: string
+  dbName: string
+  tableName?: string
+}>()
+
+const emit = defineEmits<{ 'update:visible': [visible: boolean] }>()
+
+const { t } = useI18n()
+const schemaPrefix = ref<'auto' | 'always' | 'never'>('auto')
+const ifNotExists = ref(false)
+const orReplace = ref(false)
+const sqlText = ref('')
+const loading = ref(false)
+const error = ref('')
+
+async function generate() {
+  if (!props.sessionId) return
+  loading.value = true
+  error.value = ''
+  try {
+    sqlText.value = await GenerateDDL(props.sessionId, props.dbName, props.tableName || '', {
+      schemaPrefix: schemaPrefix.value,
+      ifNotExists: ifNotExists.value,
+      orReplace: orReplace.value,
+    })
+  } catch (e: any) {
+    error.value = e?.message || String(e)
+    sqlText.value = ''
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => [props.visible, props.sessionId, props.dbName, props.tableName],
+  () => { if (props.visible) void generate() },
+  { immediate: true },
+)
+watch([schemaPrefix, ifNotExists, orReplace], () => {
+  if (props.visible) void generate()
+})
+
+async function onCopy() {
+  if (!sqlText.value) return
+  try {
+    await navigator.clipboard.writeText(sqlText.value)
+    msg.success(t('common.copied'))
+  } catch { /* clipboard unavailable */ }
+}
+</script>
+
+<template>
+  <el-dialog
+    :model-value="visible"
+    :title="t('db.sqlGenerator')"
+    width="64rem"
+    append-to-body
+    destroy-on-close
+    class="sqlgen-dialog"
+    @update:model-value="(v: boolean) => emit('update:visible', v)"
+  >
+    <div class="sqlgen-layout">
+      <div class="sqlgen-options">
+        <div class="sqlgen-row sqlgen-row-col">
+          <span class="sqlgen-label">{{ t('db.schemaQualify') }}</span>
+          <el-select v-model="schemaPrefix" size="small">
+            <el-option :label="t('db.schemaAuto')" value="auto" />
+            <el-option :label="t('db.schemaAlways')" value="always" />
+            <el-option :label="t('db.schemaNever')" value="never" />
+          </el-select>
+        </div>
+        <label class="sqlgen-check">
+          <input v-model="orReplace" type="checkbox" />
+          <span>{{ t('db.useOrReplace') }}</span>
+        </label>
+        <label class="sqlgen-check">
+          <input v-model="ifNotExists" type="checkbox" />
+          <span>{{ t('db.useIfNotExists') }}</span>
+        </label>
+        <p class="sqlgen-hint">{{ tableName ? t('db.sqlGenTableHint') : t('db.sqlGenDatabaseHint') }}</p>
+      </div>
+      <div class="sqlgen-preview">
+        <div v-if="error" class="sqlgen-error">{{ error }}</div>
+        <pre v-else-if="sqlText" class="sqlgen-sql">{{ sqlText }}</pre>
+        <div v-else class="sqlgen-empty">{{ loading ? t('db.loading') : t('db.noData') }}</div>
+      </div>
+    </div>
+    <template #footer>
+      <button class="btn btn-default btn-sm" :disabled="!sqlText" @click="onCopy">{{ t('db.copyScript') }}</button>
+      <button class="btn btn-primary btn-sm" @click="emit('update:visible', false)">{{ t('common.close') }}</button>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.sqlgen-layout {
+  display: flex;
+  gap: 1rem;
+  height: 30rem;
+}
+.sqlgen-options {
+  flex: 0 0 19rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.sqlgen-row-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.sqlgen-label {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+.sqlgen-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.sqlgen-hint {
+  margin-top: auto;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.sqlgen-preview {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  overflow: auto;
+}
+.sqlgen-sql {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre;
+}
+.sqlgen-error {
+  padding: 0.75rem;
+  color: var(--error);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+}
+.sqlgen-empty {
+  padding: 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+</style>

@@ -368,6 +368,17 @@ func (a *App) DumpTable(sessionID string, dbName string, tableName string, withS
 	return p.DumpTable(ds.DBFor(dbName), dbName, tableName, database.DumpOptions{Structure: withStructure, Data: withData})
 }
 
+// GenerateDDL renders CREATE statements for a table, or for every table of a
+// database/schema when tableName is empty (the tree's SQL generator). Read-only
+// friendly: it never mutates anything.
+func (a *App) GenerateDDL(sessionID string, dbName string, tableName string, options database.DDLGenOptions) (string, error) {
+	ds, p, err := a.dbProvider(sessionID)
+	if err != nil {
+		return "", err
+	}
+	return database.GenerateDDL(p, ds.DBFor(dbName), dbName, tableName, options)
+}
+
 func (a *App) CopyTable(sessionID string, dbName string, tableName string, newTableName string) error {
 	if err := a.requireWritableSession(sessionID); err != nil {
 		return err

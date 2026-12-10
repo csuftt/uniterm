@@ -126,6 +126,13 @@
                 >
                   {{ t('db.tableStructure') }}
                 </button>
+                <button
+                  class="db-tab"
+                  :class="{ active: doc.subTab === 'ddl' }"
+                  @click="openDdlSub(doc)"
+                >
+                  DDL
+                </button>
               </div>
               <div class="db-right-top-content">
                 <DBQueryEditor
@@ -149,6 +156,14 @@
                   :load-trigger="doc.structureLoadTrigger"
                   @schema-loaded="(pks) => onSchemaLoaded(doc, pks)"
                 />
+                <div v-show="doc.subTab === 'ddl'" class="db-ddl-pane">
+                  <div class="db-ddl-bar">
+                    <span class="db-ddl-title">{{ doc.tableName }}</span>
+                    <button class="btn btn-ghost btn-sm" :disabled="!doc.ddlText" @click="copyDdl(doc)">{{ t('db.copyScript') }}</button>
+                  </div>
+                  <pre v-if="doc.ddlText" class="db-ddl-sql">{{ doc.ddlText }}</pre>
+                  <div v-else class="db-ddl-empty">{{ t('db.loading') }}</div>
+                </div>
               </div>
             </template>
 
@@ -226,7 +241,7 @@ import DBTreePanel from './DBTreePanel.vue'
 import DBTableStructure from './DBTableStructure.vue'
 import DBQueryEditor from './DBQueryEditor.vue'
 import DBObjectList from './DBObjectList.vue'
-import { GetTableSchema, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { GenerateDDL, GetTableSchema, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { ColumnInfo } from '../types/database'
 
 defineOptions({ name: 'DBTabContent' })
@@ -250,10 +265,12 @@ interface DocTab {
   dbName: string
   tableName: string
   isView: boolean
-  subTab: 'data' | 'structure'
+  subTab: 'data' | 'structure' | 'ddl'
   primaryKeys: string[]
   tableColumns: ColumnInfo[]
   structureLoadTrigger: number
+  /** Cached CREATE script for the DDL sub-tab ('' = not loaded yet). */
+  ddlText?: string
 }
 
 const docs = ref<DocTab[]>([])
@@ -598,6 +615,24 @@ async function onViewStructure(dbName: string, tableName: string) {
   await loadSchema(doc)
 }
 
+// DDL sub-tab: the engine's own CREATE statement (same generator as the
+// tree's SQL generator, default options). Cached per doc.
+async function openDdlSub(doc: DocTab) {
+  doc.subTab = 'ddl'
+  if (doc.ddlText !== undefined) return
+  doc.ddlText = ''
+  try {
+    doc.ddlText = await GenerateDDL(sessionId, doc.dbName, doc.tableName, { schemaPrefix: 'auto', ifNotExists: false, orReplace: false })
+  } catch (e: any) {
+    doc.ddlText = `-- ${e?.message || String(e)}`
+  }
+}
+
+async function copyDdl(doc: DocTab) {
+  if (!doc.ddlText) return
+  try { await navigator.clipboard.writeText(doc.ddlText) } catch { /* clipboard unavailable */ }
+}
+
 function openStructureSub(doc: DocTab) {
   doc.subTab = 'structure'
   doc.structureLoadTrigger += 1
@@ -905,6 +940,49 @@ function onResizeEnd() {
   min-height: 0;
   min-width: 0;
   width: 100%;
+}
+
+/* DDL sub-tab: read-only CREATE script for the table. */
+.db-ddl-pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.db-ddl-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.db-ddl-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+.db-ddl-sql {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre;
+}
+.db-ddl-empty {
+  padding: 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
 }
 .db-placeholder {
   flex: 1;
