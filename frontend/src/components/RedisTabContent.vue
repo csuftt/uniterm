@@ -329,6 +329,7 @@ import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folde
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
 import { useI18n } from '../i18n'
+import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
   RedisScanAllKeys,
@@ -478,7 +479,17 @@ function typeIcon(type?: RedisKeyInfo['type']) {
 }
 
 // --- Resize ---
-const leftWidth = ref(280)
+// Default width; the user's last drag is persisted in local state and wins
+// over the default on the next open (0/absent = default).
+const TREE_WIDTH_DEFAULT = 360
+const TREE_WIDTH_MIN = 180
+const TREE_WIDTH_MAX = 500
+const localState = useLocalStateStore()
+const leftWidth = ref(TREE_WIDTH_DEFAULT)
+void localState.init().then(() => {
+  const saved = localState.state.redisTreeWidth
+  if (saved > 0) leftWidth.value = Math.max(TREE_WIDTH_MIN, Math.min(TREE_WIDTH_MAX, saved))
+})
 
 // Narrow screens turn the key tree into an overlay drawer (closed by
 // default); wide screens keep it inline and the toggle collapses it.
@@ -502,12 +513,15 @@ function onResizeStart(e: MouseEvent) {
 }
 function onResizeMove(e: MouseEvent) {
   const dx = e.clientX - resizeStartX
-  leftWidth.value = Math.max(180, Math.min(500, resizeStartWidth + dx))
+  leftWidth.value = Math.max(TREE_WIDTH_MIN, Math.min(TREE_WIDTH_MAX, resizeStartWidth + dx))
 }
 function onResizeEnd() {
   resizing.value = false
   document.removeEventListener('mousemove', onResizeMove)
   document.removeEventListener('mouseup', onResizeEnd)
+  // Remember the dragged width for the next open — one write per completed
+  // drag, serialized by the store's save queue.
+  localState.update({ redisTreeWidth: Math.round(leftWidth.value) })
 }
 onUnmounted(() => {
   if (resizing.value) {
@@ -521,7 +535,7 @@ const keys = ref<RedisKeyInfo[]>([])
 const selectedKey = ref('')
 const selectedKeyInfo = ref<RedisKeyInfo | null>(null)
 const loading = ref(false)
-const scanPattern = ref('*')
+const scanPattern = ref('')
 const currentDb = ref(0)
 const dbCount = ref(16)
 const dbSizes = ref<number[]>([])

@@ -16,6 +16,8 @@ interface LocalState {
   // Persisted sidebar widths in px (0 = old config, keep component default).
   sidebarWidth: number
   aiSidebarWidth: number
+  // Redis tab's key-tree panel width in px (0 = keep the component default).
+  redisTreeWidth: number
   // Notes panel list-column width in px (0 = keep the component default).
   notesListWidth: number
   // Notes editor starts in markdown-preview mode instead of editing.
@@ -103,6 +105,7 @@ const DEFAULT: LocalState = {
   aiSidebarVisible: true,
   sidebarWidth: 240,
   aiSidebarWidth: 360,
+  redisTreeWidth: 0,
   notesListWidth: 0,
   notesPreviewMode: false,
   notesCategoriesCollapsed: false,
