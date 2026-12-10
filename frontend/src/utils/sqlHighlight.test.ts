@@ -7,6 +7,8 @@ describe('highlightSql', () => {
     expect(html).toContain('<span class="sql-kw">CREATE</span>')
     expect(html).toContain('<span class="sql-kw">NOT</span>')
     expect(html).toContain('<span class="sql-type">bigint</span>')
+    // Plain identifiers (field/table names) get .sql-id — one pink in every theme.
+    expect(html).toContain('<span class="sql-id">id</span>')
   })
 
   it('highlights strings, comments, numbers and quoted identifiers', () => {

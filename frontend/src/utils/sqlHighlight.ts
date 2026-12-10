@@ -5,6 +5,8 @@
 // theme: dark themes use the DataGrip Darcula scheme (keywords orange,
 // strings green, engine-provided values like CURRENT_TIMESTAMP blue; types
 // and numbers stay default), the light theme uses the IntelliJ light scheme.
+// Identifiers (plain or quoted — i.e. field/table names) are always the
+// same pink in every theme, per the reference scheme.
 const KEYWORDS = new Set([
   'create', 'table', 'view', 'or', 'replace', 'if', 'not', 'exists', 'drop', 'alter',
   'primary', 'key', 'foreign', 'references', 'unique', 'index', 'constraint', 'default',
@@ -64,7 +66,7 @@ export function highlightSql(sql: string): string {
       if (FUNCTIONS.has(lower)) out += `<span class="sql-fn">${esc(tok)}</span>`
       else if (KEYWORDS.has(lower)) out += `<span class="sql-kw">${esc(tok)}</span>`
       else if (TYPES.has(lower)) out += `<span class="sql-type">${esc(tok)}</span>`
-      else out += esc(tok)
+      else out += `<span class="sql-id">${esc(tok)}</span>`
     }
     last = m.index + tok.length
   }

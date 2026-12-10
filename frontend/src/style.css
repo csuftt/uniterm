@@ -1851,14 +1851,16 @@ button:disabled,
 /* ── SQL syntax preview colors (highlightSql output) ─────────────────────
    Shared by the SQL generator dialog and the table DDL tab. Dark themes use
    the DataGrip Darcula scheme (keywords orange, strings green, engine values
-   like CURRENT_TIMESTAMP blue; types/numbers/identifiers stay default); the
-   light theme switches to the IntelliJ light scheme (sampled from DataGrip:
+   like CURRENT_TIMESTAMP blue; types/numbers stay default); the light theme
+   switches to the IntelliJ light scheme (sampled from DataGrip:
    keywords/types #0033b3, strings and predefined values #067d17, numbers
-   #1750eb, comments gray italic). */
+   #1750eb, comments gray italic). Identifiers (field/table names) are always
+   the same pink in every theme, per the reference scheme. */
 .sql-kw { color: #cc7832; }
 .sql-fn { color: #6897bb; }
 .sql-str { color: #6a8759; }
 .sql-com { color: #808080; font-style: italic; }
+.sql-id { color: #c77dbb; }
 [data-theme="light"] .sql-kw,
 [data-theme="light"] .sql-type { color: #0033b3; }
 [data-theme="light"] .sql-fn,
