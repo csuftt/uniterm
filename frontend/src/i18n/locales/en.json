@@ -1701,6 +1701,7 @@
   "shortcut.pressModifier": "Hold modifiers, then press any key to confirm...",
   "redis.noKeys": "No keys found",
   "redis.blankKey": "(blank key)",
+  "redis.notJson": "Not valid JSON — showing the raw value",
   "redis.infoPanel": "Server info",
   "redis.infoAutoRefresh": "Auto refresh",
   "redis.infoServer": "Server",

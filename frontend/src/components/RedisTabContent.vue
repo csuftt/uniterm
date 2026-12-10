@@ -114,7 +114,15 @@
           <div class="redis-right-content" v-loading="keyLoading">
             <!-- String Editor -->
             <template v-if="selectedKeyInfo?.type === 'string'">
-              <el-input v-model="stringValue" type="textarea" rows="10" />
+              <div class="value-format-bar">
+                <el-select v-model="valueFormat" size="small" style="width: 7rem">
+                  <el-option v-for="f in valueFormats" :key="f" :label="f" :value="f" />
+                </el-select>
+                <span class="value-size">{{ valueSizeText }}</span>
+                <span v-if="valueFormat === 'json' && !valueIsJson" class="format-warn">{{ t('redis.notJson') }}</span>
+              </div>
+              <el-input v-if="valueFormat === 'text'" v-model="stringValue" type="textarea" rows="10" />
+              <pre v-else class="value-preview">{{ formattedValue }}</pre>
             </template>
 
             <!-- Hash Editor -->
@@ -334,6 +342,7 @@ import { msg } from '../services/message'
 import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
+import { bufToHex, bytesToBase64, formatByteSize, isJsonText, prettyJson, utf8Bytes } from '../utils/redisValue'
 import RedisInfoPanel from './RedisInfoPanel.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
@@ -562,6 +571,22 @@ const scanTruncated = ref(false)
 // Value editing
 const editTTL = ref(-1)
 const stringValue = ref('')
+// Display formats for string values (ARDM's viewer set, minus the decoders
+// that need extra native libs — msgpack/php/java/pickle stay out).
+const valueFormats = ['Text', 'Hex', 'Json', 'Base64'] as const
+const valueFormat = ref('Text')
+
+const valueIsJson = computed(() => isJsonText(stringValue.value))
+const formattedValue = computed(() => {
+  const raw = stringValue.value
+  switch (valueFormat.value) {
+    case 'Hex': return bufToHex(utf8Bytes(raw))
+    case 'Json': return prettyJson(raw) ?? raw
+    case 'Base64': return bytesToBase64(utf8Bytes(raw))
+    default: return raw
+  }
+})
+const valueSizeText = computed(() => formatByteSize(utf8Bytes(stringValue.value).length))
 const hashEntries = ref<FieldEntry[]>([])
 const listEntries = ref<string[]>([])
 const setEntries = ref<string[]>([])
@@ -750,7 +775,13 @@ async function onSelectKey(info: RedisKeyInfo) {
   } catch (_) { selectedKeyInfo.value = info; editTTL.value = info.ttl }
   try {
     switch (info.type) {
-      case 'string': { const val = await RedisGetString(props.sessionId, info.name); stringValue.value = val || ''; break }
+      case 'string': {
+        const val = await RedisGetString(props.sessionId, info.name)
+        stringValue.value = val || ''
+        // Auto-suggest the Json view for JSON payloads (ARDM behaviour).
+        valueFormat.value = isJsonText(stringValue.value) ? 'Json' : 'Text'
+        break
+      }
       case 'hash': { const entries = await RedisGetHashAll(props.sessionId, info.name); hashEntries.value = entries || []; break }
       case 'list': { const items = await RedisGetListRange(props.sessionId, info.name, 0, -1); listEntries.value = items || []; break }
       case 'set': { const members = await RedisGetSetAll(props.sessionId, info.name); setEntries.value = members || []; break }
@@ -1130,6 +1161,43 @@ watch(() => props.sessionId, async (newId) => {
   flex: 1;
   overflow-y: auto;
   padding: 0.5rem;
+}
+/* String value format bar (ARDM-style viewer switcher). */
+.value-format-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.4rem;
+}
+.value-size {
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.format-warn {
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+/* Read-only formatted preview (Hex/Json/Base64): monospace, wrapping so the
+   hex escapes flow like ARDM's viewer. */
+.value-preview {
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 12rem;
+  max-height: 60vh;
+  overflow: auto;
+  user-select: text;
+  cursor: text;
 }
 .value-actions {
   display: flex;
