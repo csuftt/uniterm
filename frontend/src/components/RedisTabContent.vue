@@ -43,6 +43,7 @@
                 </span>
                 <Folder class="db-icon" :size="'0.875rem'" />
                 <span class="db-name">{{ row.node.label }}</span>
+                <span class="db-key-count">({{ row.node.count }})</span>
               </div>
               <div
                 v-else
@@ -326,6 +327,7 @@ import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
 import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
+import { normalizeRedisPattern } from '../utils/redisPattern'
 import { useI18n } from '../i18n'
 import { uiPx } from '../utils/uiScale'
 import {
@@ -571,20 +573,30 @@ function onNewKeyTypeChange() {
 }
 
 // --- Key scanning ---
-// Bare keyword → contains-match (like Another Redis Desktop); explicit glob
-// patterns (*/?/[) pass through untouched.
-function normalizePattern(p: string): string {
-  const t = p.trim()
-  if (!t || t === '*') return '*'
-  return /[*?\[]/.test(t) ? t : `*${t}*`
-}
 async function doScanAll() {
   loading.value = true
   try {
-    const result: ScanAllResult = await RedisScanAllKeys(props.sessionId, normalizePattern(scanPattern.value), SCAN_MAX)
+    const pattern = normalizeRedisPattern(scanPattern.value)
+    const result: ScanAllResult = await RedisScanAllKeys(props.sessionId, pattern, SCAN_MAX)
     keys.value = (result.keys || []).sort((a, b) => a.name.localeCompare(b.name))
     scanTruncated.value = !!result.truncated
-    expandedFolders.value = new Set()
+    // Keyword searches expand every matched folder so hits are visible at
+    // once (reference-GUI style); plain `*` browsing keeps folders collapsed.
+    if (pattern === '*') {
+      expandedFolders.value = new Set()
+    } else {
+      const ids: string[] = []
+      const walk = (nodes: KeyNode[]) => {
+        for (const n of nodes) {
+          if (n.children.length > 0) {
+            ids.push(n.id)
+            walk(n.children)
+          }
+        }
+      }
+      walk(keyTree.value)
+      expandedFolders.value = new Set(ids)
+    }
   } catch (e: any) {
     msg.error(`Scan failed: ${e?.message || e}`)
     keys.value = []
@@ -942,6 +954,15 @@ watch(() => props.sessionId, async (newId) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Matched-key count per folder, right-aligned like the reference GUI. */
+.db-key-count {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding-left: 0.375rem;
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 .redis-pagination {
   display: flex;

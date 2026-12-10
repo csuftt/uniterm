@@ -1698,7 +1698,7 @@
   "shortcut.pressModifier": "Hold modifiers, then press any key to confirm...",
   "redis.noKeys": "No keys found",
   "redis.scanCount": "{n} keys",
-  "redis.searchPlaceholder": "Keyword or glob pattern, Enter to search",
+  "redis.searchPlaceholder": "Contains match, e.g. 005; $kw = prefix, kw$ = suffix, $kw$ = exact",
   "redis.scanTruncated": "Reached the {n}-key load cap; results may be incomplete — refine the search",
   "redis.selectKey": "Select a key from the left panel",
   "redis.type": "Type",

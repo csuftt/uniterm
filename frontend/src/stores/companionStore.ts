@@ -357,10 +357,19 @@ export const useCompanionStore = defineStore('companion', () => {
     }
   }
 
-  // Follow-terminal-path is DEFAULT-OFF: the record only ever stores an
-  // explicit `true` (user turned it on); absence means disabled.
+  // Follow-terminal-path defaults: SSH companions ON (cwd polling is
+  // read-only, nothing is typed into the shell), WSL/local companions OFF —
+  // following them needs a prompt hook typed into the shell, which only
+  // happens on explicit opt-in with confirmation (issue #1388 keeps it out
+  // of session start). The record stores explicit overrides; absence means
+  // the per-type default.
+  function isFollowPathActive(panelId: string | null): boolean {
+    if (!panelId) return false
+    if (isLocalPanel(panelId)) return followPathByPanel.value[panelId] === true
+    return followPathByPanel.value[panelId] !== false
+  }
   function toggleFollowPath(panelId: string) {
-    const next = followPathByPanel.value[panelId] !== true
+    const next = !isFollowPathActive(panelId)
     followPathByPanel.value = { ...followPathByPanel.value, [panelId]: next }
   }
 
@@ -425,6 +434,7 @@ export const useCompanionStore = defineStore('companion', () => {
     monitorWidth,
     entries,
     followPathByPanel,
+    isFollowPathActive,
     sessionCwd,
     recordSessionCwd,
     activeSshPanelId,

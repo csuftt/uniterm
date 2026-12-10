@@ -694,10 +694,7 @@ function openStandaloneSftp() {
 // backend via SSH queries or OSC 7). The flag is per panel id and
 // ephemeral; rapid cd chains are debounced (trailing) so only the last path
 // navigates.
-const followActive = computed(() => {
-  const pid = companionStore.activeFilesPanelId
-  return !!pid && companionStore.followPathByPanel[pid] === true
-})
+const followActive = computed(() => companionStore.isFollowPathActive(companionStore.activeFilesPanelId))
 // Following requires a terminal panel that emits terminal:cwd: SSH (polling),
 // WSL (injected prompt hook) and local terminals (OSC-7 scanner; shells with
 // prompt integration report on their own, others get the hook injected on
@@ -716,7 +713,7 @@ const cwdHookRequested = new Set<string>()
 async function toggleFollow() {
   const pid = companionStore.activeFilesPanelId
   if (!pid) return
-  const enabling = companionStore.followPathByPanel[pid] !== true
+  const enabling = !companionStore.isFollowPathActive(pid)
   const panel = panelStore.getPanel(pid)
   if (enabling && (panel?.type === 'wsl' || panel?.type === 'local') && panel.sessionId
     && !cwdHookRequested.has(panel.sessionId)) {
@@ -770,7 +767,7 @@ function scheduleFollowNavigate(path: string) {
     // A pending report must not navigate a different tab or a disabled panel.
     if (!ownerPanelId || companionStore.activeFilesPanelId !== ownerPanelId
       || panelStore.getPanel(ownerPanelId)?.sessionId !== ownerSessionId
-      || companionStore.followPathByPanel[ownerPanelId] !== true
+      || !companionStore.isFollowPathActive(ownerPanelId)
       || !companionStore.filesVisible || path === cwd.value) return
     onNavigate(path)
   }, 300)
@@ -790,7 +787,7 @@ function onTerminalCwd(ev: { data?: unknown }) {
   if (!p?.sessionId || !p.cwd) return
   // Only the active SSH/WSL/local panel's own terminal session drives navigation.
   const pid = companionStore.activeFilesPanelId
-  if (!pid || companionStore.followPathByPanel[pid] !== true) return
+  if (!pid || !companionStore.isFollowPathActive(pid)) return
   const panel = panelStore.getPanel(pid)
   if (!panel || panel.sessionId !== p.sessionId) return
   if (companionStore.isLocalPanel(pid)) {
