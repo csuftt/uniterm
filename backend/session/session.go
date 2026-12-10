@@ -540,9 +540,12 @@ type Session interface {
 
 // ReadonlySession is implemented by sessions honoring the dbReadonly
 // connection option. The database bindings use it (type-asserted) to refuse
-// write operations on read-only sessions.
+// write operations on read-only sessions. SetReadonly flips the flag on a live
+// session so the connection-level switch applies immediately to sessions that
+// are already open (the server-side DSN fallback still needs a reconnect).
 type ReadonlySession interface {
 	Readonly() bool
+	SetReadonly(ro bool)
 }
 
 type baseSession struct {
@@ -690,6 +693,17 @@ func (s *baseSession) Readonly() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.readonly
+}
+
+// SetReadonly flips the client-side write gate on a live session (the
+// connection menu's read-only toggle). Server-side fallback parameters only
+// exist on connections opened with the flag set, so enabling on an open
+// session gates every binding immediately while full server-side read-only
+// still needs a reconnect.
+func (s *baseSession) SetReadonly(ro bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readonly = ro
 }
 func (s *baseSession) Title() string         { return s.title }
 func (s *baseSession) Status() SessionStatus { s.mu.RLock(); defer s.mu.RUnlock(); return s.status }

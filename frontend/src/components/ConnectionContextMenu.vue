@@ -75,7 +75,7 @@ import { useConnectionStore } from '../stores/connectionStore'
 import { isWorkspaceHostType } from '../composables/createWorkspace'
 import { openWorkspaceNameDialog } from '../composables/workspaceNameDialog'
 import { Browser } from '@wailsio/runtime'
-import { GetPlatform, LaunchMstsc } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { GetPlatform, LaunchMstsc, SetSessionReadonly } from '../../bindings/github.com/ys-ll/uniterm/app'
 
 // kind selects a companion view (file browser / monitor / WSL files) whose
 // session type is not derivable from config.type.
@@ -343,9 +343,16 @@ async function onToggleReadonly() {
   close()
   const saved = await connectionStore.update(target.id, { dbReadonly: next })
   if (!saved) return
+  // Live sessions get the client-side gate immediately; the server-side DSN
+  // fallback (mysql/postgres) is fixed at connect time.
+  const sessionIds = [...panelStore.panels.values()]
+    .filter(p => p.config?.id === target.id && p.sessionId)
+    .map(p => p.sessionId as string)
+  await Promise.all(sessionIds.map(id => SetSessionReadonly(id, next).catch(() => {})))
   ElMessage.success(next ? t('conn.readonlyOnDone') : t('conn.readonlyOffDone'))
-  const hasOpenSession = [...panelStore.panels.values()].some(p => p.config?.id === target.id)
-  if (hasOpenSession) ElMessage.warning(t('conn.readonlyReconnectHint'))
+  if (sessionIds.length > 0) {
+    ElMessage.info(next ? t('conn.readonlySyncedHint') : t('conn.readonlyUnlockHint'))
+  }
 }
 
 // Confirms internally, then hands the targets to the parent for removal.

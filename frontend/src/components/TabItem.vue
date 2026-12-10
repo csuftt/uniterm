@@ -36,6 +36,7 @@
         :type="tabDbConfig.type || tab.type"
         :db-type="tabDbConfig.dbType"
       />
+      <span v-if="isDbReadonly" class="tab-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="7" /></span>
       <span
         v-if="isOutputLogOn"
         class="tab-log-dot"
@@ -341,6 +342,15 @@ const tabDbConfig = computed(() => {
   if (t.type !== 'database' && t.type !== 'redis' && t.type !== 'mongodb' &&
       t.type !== 'elasticsearch' && t.type !== 'opensearch') return null
   return panelStore.getPanel(t.panelId)?.config || null
+})
+
+// Read-only badge: follows the LIVE connection record (the context-menu
+// toggle updates the store, while panel.config is a creation-time snapshot).
+const isDbReadonly = computed(() => {
+  const cfg = tabDbConfig.value
+  if (!cfg?.id) return false
+  const live = connectionStore.connections.find(c => c.id === cfg.id)
+  return (live ?? cfg).dbReadonly === true
 })
 
 const tabIcon = computed(() => {
@@ -1017,6 +1027,22 @@ onMounted(async () => {
   background: #e5484d;
   border-radius: 50%;
   pointer-events: auto;
+}
+/* Read-only database connection: a small lock on the tab icon, mirroring the
+   connection tree's badge. */
+.tab-readonly-badge {
+  position: absolute;
+  right: -0.15rem;
+  bottom: -0.2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.62rem;
+  height: 0.62rem;
+  border-radius: 50%;
+  background: var(--bg-surface, #1e1e1e);
+  color: var(--warning, #f59e0b);
+  pointer-events: none;
 }
 .tab-item.active .tab-type-icon {
   color: var(--accent);

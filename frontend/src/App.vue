@@ -97,7 +97,7 @@
                   :host-name="getPanelConfig(activeTab.panelId)?.host || ''"
                   :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
                   :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
-                  :db-readonly="getPanelConfig(activeTab.panelId)?.dbReadonly ?? false"
+                  :db-readonly="panelDbReadonly(activeTab.panelId)"
                 />
                 <RedisTabContent
                   v-else-if="activeTab.type === 'redis'"
@@ -1782,6 +1782,16 @@ async function closeTabBatch(tabIds: string[]) {
 
 function getPanelConfig(panelId: string): ConnectionConfig | null {
   return panelStore.getPanel(panelId)?.config || null
+}
+
+// The read-only switch in the connection context menu updates the saved
+// connection, while a panel's config is a creation-time snapshot — resolve the
+// live record so the console's read-only badge follows the switch.
+function panelDbReadonly(panelId: string): boolean {
+  const cfg = getPanelConfig(panelId)
+  if (!cfg) return false
+  const live = connectionStore.connections.find(c => c.id === cfg.id)
+  return (live ?? cfg).dbReadonly === true
 }
 
 function getPanelSessionId(panelId: string): string | null {
