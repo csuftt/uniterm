@@ -57,7 +57,7 @@
               >
                 <span class="table-icon-spacer" />
                 <component :is="typeIcon(row.node.keyType)" class="table-icon" :size="'0.875rem'" />
-                <span class="table-name">{{ row.node.label }}</span>
+                <span class="table-name">{{ row.node.label || row.node.keyName }}</span>
               </div>
             </template>
           </template>
@@ -408,16 +408,17 @@ function buildKeyTree(keys: RedisKeyInfo[], sep: string): KeyNode[] {
     for (const [seg, child] of raw.children) {
       if (seg.startsWith('\x00')) {
         const info = child.key!
-        // A trailing separator ("user:") yields an empty last segment — show
-        // the full key name instead of a blank row.
-        nodes.push({ id: info.name, label: seg.slice(1) || info.name, count: 1, children: [], keyName: info.name, keyType: info.type })
+        // A trailing separator or whitespace-only tail ("user:", "user: ")
+        // must not render a blank row — fall back to the full key name.
+        const leafLabel = seg.slice(1).trim() || info.name
+        nodes.push({ id: info.name, label: leafLabel, count: 1, children: [], keyName: info.name, keyType: info.type })
         continue
       }
       const childPath = path ? path + sep + seg : seg
       const grandchildren = toNodes(child, childPath)
       nodes.push({
         id: childPath,
-        label: seg || childPath || ':',
+        label: seg.trim() || childPath || ':',
         count: grandchildren.reduce((a, n) => a + n.count, 0),
         children: grandchildren,
       })
