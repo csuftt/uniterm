@@ -189,7 +189,7 @@
           ref="resultGridRef"
           :key="`grid-${canEditRows ? 1 : 0}-${queryResult.columns.map(c => c.name).join('|')}`"
           :rows="displayRows"
-          :columns="queryResult.columns"
+          :columns="visibleColumns"
           :can-edit="canEditRows"
           :primary-keys="resolvedPrimaryKeys"
           :table-columns="tableColumns"
@@ -202,6 +202,7 @@
           :sort-desc="sortDesc"
           :column-filters="columnFilters"
           :base-rows="textFilteredRows"
+          :has-hidden-columns="hiddenColumns.length > 0"
           @pending-change="onPendingChange"
           @edit-row="startEditRowByRow"
           @duplicate-row="onDuplicateRowByRow"
@@ -211,6 +212,10 @@
           @delete-rows="onDeleteRows"
           @sort-column="onSortColumn"
           @filter-column="onSetColumnFilter"
+          @hide-column="hideColumn"
+          @hide-other-columns="hideOtherColumns"
+          @show-all-columns="showAllColumns"
+          @show-column-list="columnListOpen = true"
         />
       </div>
 
@@ -313,6 +318,31 @@
         </template>
       </el-dialog>
     </div>
+      <!-- 列列表（DataGrip 的 Show Columns）：全部结果列 + 类型 + 备注，
+           已隐藏的划线；勾选即时切换显隐。 -->
+      <el-dialog v-model="columnListOpen" :title="t('db.columnList')" width="30rem" append-to-body destroy-on-close>
+        <div v-if="queryResult" class="db-column-list">
+          <label
+            v-for="c in queryResult.columns"
+            :key="c.name"
+            class="db-column-item"
+            :class="{ hidden: hiddenColumns.includes(c.name) }"
+          >
+            <input
+              type="checkbox"
+              :checked="!hiddenColumns.includes(c.name)"
+              @change="toggleColumnVisibility(c.name)"
+            />
+            <span class="db-column-item-name" :title="c.name">{{ c.name }}</span>
+            <span class="db-column-item-type">{{ c.type }}</span>
+            <span v-if="columnListComment(c.name)" class="db-column-item-note" :title="columnListComment(c.name)">{{ columnListComment(c.name) }}</span>
+          </label>
+        </div>
+        <template #footer>
+          <button class="btn btn-default btn-sm" @click="showAllColumns">{{ t('db.showAllColumns') }}</button>
+          <button class="btn btn-primary btn-sm" @click="columnListOpen = false">{{ t('common.close') }}</button>
+        </template>
+      </el-dialog>
     <Menu ref="errorCopyMenuRef" v-model:visible="errorCopyMenuVisible">
       <MenuItem @click="onErrorCopyMenu">{{ t('common.copy') }}</MenuItem>
     </Menu>
@@ -719,8 +749,60 @@ const displayRows = computed(() => {
   return rows
 })
 
+// ── Column visibility (header context menu / column-list dialog) ──
+// The grid always receives the VISIBLE columns; the full list stays in
+// queryResult.columns for the dialog and for exports. At least one column
+// must remain visible.
+const hiddenColumns = ref<string[]>([])
+const visibleColumns = computed(() => (queryResult.value?.columns || []).filter(c => !hiddenColumns.value.includes(c.name)))
+const columnListOpen = ref(false)
+
+function clearColumnFilterFor(name: string) {
+  if (!(name in columnFilters.value)) return
+  const next = { ...columnFilters.value }
+  delete next[name]
+  columnFilters.value = next
+}
+
+function hideColumn(name: string) {
+  if (visibleColumns.value.length <= 1) return
+  // A hidden column must not keep filtering rows invisibly.
+  clearColumnFilterFor(name)
+  if (!hiddenColumns.value.includes(name)) hiddenColumns.value = [...hiddenColumns.value, name]
+}
+function hideOtherColumns(name: string) {
+  const all = (queryResult.value?.columns || []).map(c => c.name)
+  if (all.length <= 1) return
+  // Keep the filter of the surviving column only.
+  for (const n of Object.keys(columnFilters.value)) {
+    if (n !== name) clearColumnFilterFor(n)
+  }
+  hiddenColumns.value = all.filter(n => n !== name)
+}
+function showAllColumns() {
+  hiddenColumns.value = []
+}
+function toggleColumnVisibility(name: string) {
+  if (hiddenColumns.value.includes(name)) {
+    hiddenColumns.value = hiddenColumns.value.filter(n => n !== name)
+  } else {
+    hideColumn(name)
+  }
+}
+// Comment for the column-list dialog: primary-key info + the column comment
+// from the table schema, clipped so one long comment cannot stretch the row.
+function columnListComment(name: string): string {
+  const meta = props.tableColumns?.find(c => c.name === name)
+  if (!meta) return ''
+  const parts: string[] = []
+  if (meta.isPrimary) parts.push('PK')
+  const comment = (meta.comment || '').trim()
+  if (comment) parts.push(comment.length > 48 ? comment.slice(0, 48) + '…' : comment)
+  return parts.join(' · ')
+}
+
 // A new result set invalidates every column filter (columns/values change).
-watch(queryResult, () => { columnFilters.value = {} })
+watch(queryResult, () => { columnFilters.value = {}; hiddenColumns.value = [] })
 
 function onSetColumnFilter(column: string, values: string[] | null) {
   const next = { ...columnFilters.value }
@@ -1934,6 +2016,49 @@ function onEditRowCancel() {
   background: var(--bg-elevated);
 }
 .clause-run-btn { flex: none; }
+/* 列列表弹窗（Show Columns）：已隐藏的列名划线，类型/备注弱化显示。 */
+.db-column-list {
+  max-height: 26rem;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.db-column-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.35rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+.db-column-item:hover { background: var(--hover-bg, rgba(127, 127, 127, 0.12)); }
+.db-column-item.hidden .db-column-item-name {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.db-column-item-name {
+  min-width: 8rem;
+  font-family: var(--font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-column-item-type {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+.db-column-item-note {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .browse-controls {
   max-height: 15rem;
   overflow: auto;

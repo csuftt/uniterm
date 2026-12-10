@@ -1319,6 +1319,18 @@ body {
   display: none !important;
 }
 
+/* Result-grid cell tooltips: a long JSON / blob value must not stretch one
+   line across the whole screen. Cap the width and let the text wrap
+   (break-all because JSON often has no spaces). DBResultGrid passes
+   popperClass 'db-cell-tooltip' through el-table's tooltip-options. */
+.el-popper.db-cell-tooltip {
+  max-width: min(560px, 70vw) !important;
+  white-space: pre-wrap !important;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
 /* Tooltips are visual-only: let mouse events pass through to underlying
    elements. Dark effect = tooltips; light poppers stay interactive. */
 .el-popper.is-dark {

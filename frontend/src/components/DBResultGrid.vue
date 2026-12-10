@@ -19,6 +19,7 @@
       :cell-class-name="cellClassName"
       :row-class-name="rowClassName"
       :header-cell-class-name="headerCellClassName"
+      :tooltip-options="{ popperClass: 'db-cell-tooltip' }"
       @cell-dblclick="onCellDblClick"
       @cell-contextmenu="onCellContextMenu"
     >
@@ -47,10 +48,16 @@
         show-overflow-tooltip
       >
         <template #header>
-          <div class="db-col-head" :data-db-col="colIdx">
+          <div
+            class="db-col-head"
+            :data-db-col="colIdx"
+            @contextmenu.prevent="openColumnMenu($event, col.name)"
+          >
             <!-- DataGrip layout: the funnel stays next to the name (a little
                  gap away), only the sort glyph hugs the far right.
-                 Triple state reads as ↕ (unsorted) → ↑ (asc) → ↓ (desc). -->
+                 Clicking the header body selects the column (Excel semantics);
+                 only the funnel / sort buttons act on their own. Triple state
+                 reads as ↕ (unsorted) → ↑ (asc) → ↓ (desc). -->
             <span class="db-col-head-label">{{ colTitle(col) }}</span>
             <button
               class="db-col-filter-btn"
@@ -59,9 +66,16 @@
               @mousedown.stop.prevent="openColumnFilter($event, col.name)"
             ><Filter :size="11" /></button>
             <span class="db-col-head-spacer" />
-            <ChevronsUpDown v-if="sortColumn !== col.name" class="db-sort-ind db-sort-none" :size="11" />
-            <ChevronUp v-else-if="!sortDesc" class="db-sort-ind" :size="11" />
-            <ChevronDown v-else class="db-sort-ind" :size="11" />
+            <button
+              class="db-col-sort-btn"
+              :title="t('db.sortColumn')"
+              @mousedown.stop.prevent
+              @click.stop="emit('sort-column', col.name)"
+            >
+              <ChevronsUpDown v-if="sortColumn !== col.name" class="db-sort-ind db-sort-none" :size="11" />
+              <ChevronUp v-else-if="!sortDesc" class="db-sort-ind" :size="11" />
+              <ChevronDown v-else class="db-sort-ind" :size="11" />
+            </button>
           </div>
         </template>
         <template #default="{ row, $index }">
@@ -156,6 +170,17 @@
       </el-table-column>
     </el-table>
 
+    <!-- 列头右键菜单：复制列名 / 选择整列 / 隐藏列 / 还原显示（列显隐归父组件管） -->
+    <Menu ref="colMenuRef" v-model:visible="colMenuVisible">
+      <MenuItem @click="colMenuCopyName">{{ t('db.copyColumnName') }}</MenuItem>
+      <MenuItem @click="colMenuSelect">{{ t('db.selectColumn') }}</MenuItem>
+      <MenuDivider />
+      <MenuItem :class="{ disabled: !canHideColumn }" @click="colMenuHide">{{ t('db.hideColumn') }}</MenuItem>
+      <MenuItem :class="{ disabled: !canHideColumn }" @click="colMenuHideOthers">{{ t('db.hideOtherColumns') }}</MenuItem>
+      <MenuItem v-if="hasHiddenColumns" @click="emit('show-all-columns')">{{ t('db.showAllColumns') }}</MenuItem>
+      <MenuItem @click="emit('show-column-list')">{{ t('db.showColumnList') }}</MenuItem>
+    </Menu>
+
     <!-- 网格右键菜单：复制 / 编辑 / 行 三组平铺，按上下文（格/行/列）禁用 -->
     <Menu ref="cellMenuRef" v-model:visible="cellMenuVisible">
       <MenuItem :class="{ disabled: !selRanges.length }" @click="copySelectionTsv">
@@ -209,7 +234,7 @@
       @mousedown.stop
     >
       <div class="dbcf-head">
-        <span class="dbcf-title" :title="filterPopup.column">{{ filterPopup.column }}</span>
+        <span class="dbcf-title" :title="filterPopup.column">{{ t('db.localFilterTitle', { name: filterPopup.column }) }}</span>
         <button class="dbcf-close" :title="t('common.close')" @click="closeColumnFilter"><X :size="12" /></button>
       </div>
       <input
@@ -269,6 +294,9 @@ const props = defineProps<{
   /** Column the result is currently sorted by (parent-owned), '' = none. */
   sortColumn?: string
   sortDesc?: boolean
+  /** True when the parent hides at least one result column — enables the
+   *  "show all columns" entry of the header context menu. */
+  hasHiddenColumns?: boolean
   /** Local per-column filters (parent-owned): column → checked display
    *  values. Absent entry = no filter; empty array = keep nothing. */
   columnFilters?: Record<string, string[]>
@@ -293,6 +321,11 @@ const emit = defineEmits<{
   /** The column's local filter changed: values = checked display values,
    *  null = clear the filter for that column. */
   'filter-column': [column: string, values: string[] | null]
+  /** Header context menu actions (the parent owns the hidden-column set). */
+  'hide-column': [column: string]
+  'hide-other-columns': [column: string]
+  'show-all-columns': []
+  'show-column-list': []
 }>()
 
 const tableRef = ref<any>(null)
@@ -300,6 +333,43 @@ const cellInputEl = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 
 
 const tableKey = computed(() => `edit-${props.canEdit ? 1 : 0}-cols-${props.columns.map(c => c.name).join('|')}`)
+
+// ── Column-header context menu ──
+// The menu only emits intent: the parent owns the hidden-column set and the
+// column-list dialog (it also knows the full column list including comments).
+const colMenuRef = ref<any>(null)
+const colMenuVisible = ref(false)
+const colMenuColumn = ref('')
+// A result must keep at least one visible column.
+const canHideColumn = computed(() => props.columns.length > 1)
+
+function openColumnMenu(e: MouseEvent, column: string) {
+  colMenuColumn.value = column
+  colMenuVisible.value = true
+  colMenuRef.value?.openAt(e.clientX, e.clientY)
+}
+
+function colMenuCopyName() {
+  if (!colMenuColumn.value) return
+  navigator.clipboard.writeText(colMenuColumn.value).catch(() => {})
+}
+
+function colMenuSelect() {
+  const idx = colIndexByName.value.get(colMenuColumn.value)
+  if (idx === undefined) return
+  applySelect('cols', 0, idx, false, false)
+  gridRootEl.value?.focus({ preventScroll: true })
+}
+
+function colMenuHide() {
+  if (!canHideColumn.value) return
+  emit('hide-column', colMenuColumn.value)
+}
+
+function colMenuHideOthers() {
+  if (!canHideColumn.value) return
+  emit('hide-other-columns', colMenuColumn.value)
+}
 
 // ── Content-fit column widths (DataGrip style) ──
 // Each column is as wide as its widest visible value (or its header), capped
@@ -620,27 +690,13 @@ function applySelect(kind: HitKind, r: number, c: number, extend: boolean, addit
 let dragKind: HitKind | null = null
 let dragFrame = 0
 let dragPending: { x: number; y: number } | null = null
-// Click-vs-drag discrimination for the header sort: a plain click on a column
-// header (no modifier, no drag past SORT_DRAG_THRESHOLD) emits 'sort-column'.
-const SORT_DRAG_THRESHOLD = 4
-let dragStartPos: { x: number; y: number } | null = null
-let dragMoved = false
-let pendingSortCol: number | null = null
 
-function startDrag(kind: HitKind, x: number, y: number) {
+function startDrag(kind: HitKind) {
   dragKind = kind
-  dragStartPos = { x, y }
-  dragMoved = false
   document.addEventListener('mousemove', onDragMove)
   document.addEventListener('mouseup', onDragEnd)
 }
 function onDragMove(e: MouseEvent) {
-  if (dragStartPos && !dragMoved) {
-    if (Math.abs(e.clientX - dragStartPos.x) > SORT_DRAG_THRESHOLD ||
-        Math.abs(e.clientY - dragStartPos.y) > SORT_DRAG_THRESHOLD) {
-      dragMoved = true
-    }
-  }
   dragPending = { x: e.clientX, y: e.clientY }
   if (!dragFrame) dragFrame = requestAnimationFrame(applyDragMove)
 }
@@ -674,19 +730,11 @@ function applyDragMove() {
   selRanges.value = ranges
 }
 function onDragEnd() {
-  const sortCol = !dragMoved ? pendingSortCol : null
   dragKind = null
-  dragStartPos = null
-  dragMoved = false
-  pendingSortCol = null
   if (dragFrame) { cancelAnimationFrame(dragFrame); dragFrame = 0 }
   dragPending = null
   document.removeEventListener('mousemove', onDragMove)
   document.removeEventListener('mouseup', onDragEnd)
-  if (sortCol !== null) {
-    const col = props.columns[sortCol]
-    if (col) emit('sort-column', col.name)
-  }
 }
 
 /** 网格级 mousedown 委托：单元格/行号/列头统一在这里起选、起拖。 */
@@ -694,15 +742,16 @@ function onGridMousedown(e: MouseEvent) {
   if (e.button !== 0) return
   // 行内编辑中不抢事件：全局 outside-mousedown 会先确认草稿。
   if (editingRowIdx.value !== null) return
+  // Header buttons act on their own (stop.prevent is bound on them too — this
+  // guard covers any event that still reaches the delegate).
+  if ((e.target as HTMLElement | null)?.closest?.('.db-col-sort-btn, .db-col-filter-btn')) return
   const hit = hitTest(e.clientX, e.clientY)
   if (!hit) return
   e.preventDefault()
   // 容器获得焦点，keydown（Ctrl+C）才能路由到这里；不抢编辑态 input 的焦点。
   gridRootEl.value?.focus({ preventScroll: true })
-  const plainHeaderClick = hit.kind === 'cols' && !e.shiftKey && !e.ctrlKey && !e.metaKey
-  pendingSortCol = plainHeaderClick ? (hit.c ?? null) : null
   applySelect(hit.kind, hit.r ?? 0, hit.c ?? 0, e.shiftKey, e.ctrlKey || e.metaKey)
-  if (hit.kind !== 'all') startDrag(hit.kind, e.clientX, e.clientY)
+  if (hit.kind !== 'all') startDrag(hit.kind)
 }
 
 /** 网格右键：格/行/列/全选统一处理——先按 Excel 语义选中目标，再打开菜单。
@@ -1285,6 +1334,26 @@ defineExpose({
 .db-col-filter-btn.active {
   opacity: 1;
   color: var(--accent);
+}
+/* Sort glyph is its own button — the header body click selects the column.
+   Keep the hit area tight (icon only): a click on the header's blank part
+   must never land here. */
+.db-col-sort-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.15rem;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+.db-col-sort-btn:hover {
+  background: var(--hover-bg, rgba(127, 127, 127, 0.18));
 }
 /* Fixed dark panel, same visual family as the SQL completion popup. */
 .db-col-filter-popup {
