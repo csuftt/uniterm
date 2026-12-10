@@ -344,14 +344,10 @@ const tabDbConfig = computed(() => {
   return panelStore.getPanel(t.panelId)?.config || null
 })
 
-// Read-only badge: follows the LIVE connection record (the context-menu
-// toggle updates the store, while panel.config is a creation-time snapshot).
-const isDbReadonly = computed(() => {
-  const cfg = tabDbConfig.value
-  if (!cfg?.id) return false
-  const live = connectionStore.connections.find(c => c.id === cfg.id)
-  return (live ?? cfg).dbReadonly === true
-})
+// Read-only badge: the panel's config is a creation-time SNAPSHOT, which is
+// exactly the session's mode — flipping the connection switch later must not
+// relabel sessions that are still writable until they are reloaded.
+const isDbReadonly = computed(() => tabDbConfig.value?.dbReadonly === true)
 
 const tabIcon = computed(() => {
   const t = props.tab

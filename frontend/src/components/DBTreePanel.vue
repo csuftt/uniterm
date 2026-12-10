@@ -8,11 +8,13 @@
         class="search-input"
         :placeholder="t('db.searchTables')"
       />
-      <button class="btn btn-ghost btn-icon btn-sm" :title="t('db.expandAll')" @click="expandAll">
-        <ChevronsUpDown :size="14" />
-      </button>
-      <button class="btn btn-ghost btn-icon btn-sm" :title="t('db.collapseAll')" @click="collapseAll">
-        <ChevronsDownUp :size="14" />
+      <button
+        class="btn btn-ghost btn-icon btn-sm"
+        :title="allDbsExpanded ? t('db.collapseAll') : t('db.expandAll')"
+        @click="onToggleExpandAll"
+      >
+        <ChevronsDownUp v-if="allDbsExpanded" :size="14" />
+        <ChevronsUpDown v-else :size="14" />
       </button>
       <button class="btn btn-ghost btn-icon btn-sm" :title="t('db.refreshDatabases')" @click="refreshAll">
         <RefreshCw :size="'0.875rem'" />
@@ -760,6 +762,19 @@ function collapseAll() {
   expandedDbs.value = new Set()
   expandedSchemas.value = new Set()
   recomputeVisible()
+}
+
+// One toolbar button: expand everything while anything is collapsed, collapse
+// everything once every database is open.
+const allDbsExpanded = computed(() => {
+  const dbs = databases.value
+  if (!dbs.length) return false
+  return dbs.every(d => expandedDbs.value.has(d.name))
+})
+
+function onToggleExpandAll() {
+  if (allDbsExpanded.value) collapseAll()
+  else void expandAll()
 }
 
 async function ensureSchemaExpanded(unitName: string) {
