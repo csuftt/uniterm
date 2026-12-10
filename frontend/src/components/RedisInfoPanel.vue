@@ -125,7 +125,7 @@ onUnmounted(() => {
         <div class="info-card-title">{{ t('redis.infoAll') }}</div>
         <el-input v-model="infoFilter" size="small" :placeholder="t('common.search')" style="width: 11rem" clearable />
       </div>
-      <el-table :data="infoRows" size="small" class="info-table" height="320">
+      <el-table :data="infoRows" size="small" class="info-table info-table-grow" height="100%">
         <el-table-column prop="key" :label="t('redis.infoKey')" sortable min-width="180" />
         <el-table-column prop="value" :label="t('redis.infoValue')" min-width="260" show-overflow-tooltip />
       </el-table>
@@ -213,7 +213,16 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 0.5rem;
 }
+/* The full-INFO table fills the remaining panel height (its own scroll). */
+.info-section:last-of-type {
+  flex: 1;
+  min-height: 10rem;
+}
 .info-table {
   width: 100%;
+}
+.info-table-grow {
+  flex: 1;
+  min-height: 0;
 }
 </style>

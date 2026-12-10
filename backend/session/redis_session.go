@@ -632,22 +632,24 @@ func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames 
 	var scanErr error
 
 	// collect adds keys under the lock; returns true once the cap is reached
-	// (and signals every scanner to stop).
+	// (and signals every scanner to stop). The cap is checked BEFORE each
+	// append: with parallel scanners each holding an in-flight page, a
+	// check-after-append allows up to len(scanners)-1 keys past the cap.
 	collect := func(keys []string) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		fresh := make([]string, 0, len(keys))
 		for _, key := range keys {
+			if int64(len(names)) >= maxKeys {
+				truncated = true
+				break
+			}
 			if _, dup := seen[key]; dup {
 				continue
 			}
 			seen[key] = struct{}{}
 			names = append(names, key)
 			fresh = append(fresh, key)
-			if int64(len(names)) >= maxKeys {
-				truncated = true
-				break
-			}
 		}
 		if len(fresh) > 0 && onNames != nil {
 			// Deliver outside the lock: the callback may hydrate or emit.

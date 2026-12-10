@@ -11,7 +11,7 @@
       >
         <!-- Controls row -->
         <div class="redis-toolbar">
-          <el-select v-model="currentDb" size="small" style="width: 5.625rem; flex-shrink: 0" @change="onSwitchDB">
+          <el-select v-model="currentDb" size="small" style="width: 8rem; flex-shrink: 0" @change="onSwitchDB">
             <el-option v-for="n in dbCount" :key="n-1" :label="`${n-1} (${dbSizes[n-1] ?? '?'})`" :value="n-1" />
           </el-select>
           <el-input v-model="scanPattern" size="small" :placeholder="t('redis.searchPlaceholder')" style="flex: 1; min-width: 5.0rem" @keyup.enter="onScan" />
@@ -408,14 +408,16 @@ function buildKeyTree(keys: RedisKeyInfo[], sep: string): KeyNode[] {
     for (const [seg, child] of raw.children) {
       if (seg.startsWith('\x00')) {
         const info = child.key!
-        nodes.push({ id: info.name, label: seg.slice(1), count: 1, children: [], keyName: info.name, keyType: info.type })
+        // A trailing separator ("user:") yields an empty last segment — show
+        // the full key name instead of a blank row.
+        nodes.push({ id: info.name, label: seg.slice(1) || info.name, count: 1, children: [], keyName: info.name, keyType: info.type })
         continue
       }
       const childPath = path ? path + sep + seg : seg
       const grandchildren = toNodes(child, childPath)
       nodes.push({
         id: childPath,
-        label: seg,
+        label: seg || childPath || ':',
         count: grandchildren.reduce((a, n) => a + n.count, 0),
         children: grandchildren,
       })
@@ -670,7 +672,7 @@ async function doScanAll() {
     offDone()
     unsubScan = null
     flushPendingKeys()
-    keys.value = (d.keys || []).sort((a, b) => a.name.localeCompare(b.name))
+    keys.value = (d.keys || []).slice(0, SCAN_MAX).sort((a, b) => a.name.localeCompare(b.name))
     scanTruncated.value = !!d.truncated
     loading.value = false
     if (d.err) msg.error(`Scan failed: ${d.err}`)
