@@ -19,8 +19,13 @@ type DDLGenOptions struct {
 
 var (
 	ddlCreateTableRe = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+`)
-	// Views may already carry OR REPLACE in some dialect dumps.
-	ddlCreateViewRe = regexp.MustCompile(`(?i)CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+`)
+	// View statements may carry dialect clauses between CREATE and VIEW —
+	// MySQL SHOW CREATE VIEW emits e.g.
+	// "CREATE ALGORITHM=UNDEFINED DEFINER=`u`@`%` SQL SECURITY DEFINER VIEW …"
+	// — with or without an existing OR REPLACE.
+	ddlViewStmtRe = regexp.MustCompile(`(?i)^CREATE\s+(?:(?:OR\s+REPLACE|ALGORITHM\s*=\s*\S+|DEFINER\s*=\s*\S+|SQL\s+SECURITY\s+\S+)\s+)*VIEW\b`)
+	// Head capture used to insert OR REPLACE while keeping the case of CREATE.
+	ddlCreateHeadRe = regexp.MustCompile(`(?i)^(CREATE\s+)`)
 )
 
 // GenerateDDL renders the CREATE statements for one table (tableName set) or
@@ -135,8 +140,14 @@ func rewriteDDL(p Provider, dump, tableName, qualifier string, opts DDLGenOption
 	if opts.IfNotExists {
 		out = ddlCreateTableRe.ReplaceAllString(out, "CREATE TABLE IF NOT EXISTS ")
 	}
-	if opts.OrReplace {
-		out = ddlCreateViewRe.ReplaceAllString(out, "CREATE OR REPLACE VIEW ")
+	if opts.OrReplace && ddlViewStmtRe.MatchString(out) {
+		// Insert OR REPLACE right after CREATE so the dialect clauses that
+		// may precede VIEW (ALGORITHM/DEFINER/SQL SECURITY) are kept intact;
+		// skip when the dump already carries OR REPLACE.
+		head := ddlViewStmtRe.FindString(out)
+		if !strings.Contains(strings.ToUpper(head), "OR REPLACE") {
+			out = ddlCreateHeadRe.ReplaceAllString(out, "${1}OR REPLACE ")
+		}
 	}
 
 	if qualifier != "" {
