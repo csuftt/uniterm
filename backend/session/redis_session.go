@@ -490,83 +490,131 @@ func (s *RedisSession) ScanKeys(pattern string, cursor uint64, count int64) (*Sc
 // (the "Another Redis Desktop" search behaviour): SCAN loops until the cursor
 // wraps to 0 or maxKeys matches were collected. SCAN may return duplicates,
 // so names are deduplicated; hits beyond the cap leave Truncated set.
-// In cluster mode every master node is scanned with its own cursor.
+// In cluster mode every master is scanned CONCURRENTLY with its own cursor —
+// a full-keyspace walk is thousands of round trips on million-key clusters,
+// and serial scanning (or a small COUNT) turns those into minutes on WAN
+// links. COUNT 3000 trades a ~300KB reply per call for 6× fewer round trips
+// than the usual 500.
 func (s *RedisSession) ScanAllKeys(pattern string, maxKeys int64) (*ScanAllResult, error) {
+	return s.ScanAllKeysStream(pattern, maxKeys, nil)
+}
+
+// ScanAllKeysStream is the progressive variant of ScanAllKeys: onNames fires
+// with each SCAN page's NEW matched key names as they arrive (nil-safe), so a
+// UI can stream results in while the walk continues. The returned result
+// carries the fully hydrated key infos.
+func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames func(names []string)) (*ScanAllResult, error) {
 	if maxKeys <= 0 {
 		maxKeys = 10000
 	}
+	const scanBatch = 3000
+
+	var mu sync.Mutex
 	seen := make(map[string]struct{})
 	names := make([]string, 0, 256)
 	truncated := false
+	var scanErr error
 
-	collect := func(keys []string, cap int64) bool {
-		// Returns true when the cap was reached.
+	// collect adds keys under the lock; returns true once the cap is reached
+	// (and signals every scanner to stop).
+	collect := func(keys []string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		fresh := make([]string, 0, len(keys))
 		for _, key := range keys {
 			if _, dup := seen[key]; dup {
 				continue
 			}
 			seen[key] = struct{}{}
 			names = append(names, key)
-			if int64(len(names)) >= cap {
-				return true
-			}
-		}
-		return false
-	}
-
-	if s.isCluster() {
-		// One independent cursor per master; a node's SCAN only reports its
-		// own slots, so all masters must complete for a full search.
-		for _, addr := range s.clusterMasterAddrs() {
-			var cursor uint64
-			for {
-				pool := s.clusterPoolFor(addr)
-				if pool == nil {
-					return nil, fmt.Errorf("not connected")
-				}
-				reply, err := s.doOnPool(pool, 10*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(500))
-				if err != nil {
-					return nil, fmt.Errorf("scan: %w", err)
-				}
-				keys, nextCursor, err := parseScanReply(reply)
-				if err != nil {
-					return nil, err
-				}
-				if collect(keys, maxKeys) {
-					truncated = true
-					break
-				}
-				cursor = nextCursor
-				if cursor == 0 {
-					break
-				}
-			}
-			if truncated {
-				break
-			}
-		}
-	} else {
-		var cursor uint64
-		for {
-			reply, err := s.do(10*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(500))
-			if err != nil {
-				return nil, fmt.Errorf("scan: %w", err)
-			}
-			keys, nextCursor, err := parseScanReply(reply)
-			if err != nil {
-				return nil, err
-			}
-			if collect(keys, maxKeys) {
+			fresh = append(fresh, key)
+			if int64(len(names)) >= maxKeys {
 				truncated = true
 				break
 			}
+		}
+		if len(fresh) > 0 && onNames != nil {
+			// Deliver outside the lock: the callback may hydrate or emit.
+			mu.Unlock()
+			onNames(fresh)
+			mu.Lock()
+		}
+		return truncated
+	}
+	setErr := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if scanErr == nil {
+			scanErr = err
+		}
+	}
+
+	// scanOne walks a single node (pooled via getPooled) until its cursor
+	// wraps or the global cap signals stop.
+	scanOne := func(getPooled func() (*redis.Pool, error)) {
+		var cursor uint64
+		for {
+			if truncated || scanErr != nil {
+				return
+			}
+			pool, err := getPooled()
+			if err != nil {
+				setErr(err)
+				return
+			}
+			reply, err := s.doOnPool(pool, 30*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(scanBatch))
+			if err != nil {
+				setErr(fmt.Errorf("scan: %w", err))
+				return
+			}
+			keys, nextCursor, err := parseScanReply(reply)
+			if err != nil {
+				setErr(err)
+				return
+			}
+			if collect(keys) {
+				return
+			}
 			cursor = nextCursor
 			if cursor == 0 {
-				break
+				return
 			}
 		}
 	}
 
+	if s.isCluster() {
+		// One cursor per master, scanned in parallel; a node's SCAN only
+		// reports its own slots, so all masters must complete for a full
+		// search.
+		addrs := s.clusterMasterAddrs()
+		var wg sync.WaitGroup
+		for _, addr := range addrs {
+			wg.Add(1)
+			go func(addr string) {
+				defer wg.Done()
+				scanOne(func() (*redis.Pool, error) {
+					pool := s.clusterPoolFor(addr)
+					if pool == nil {
+						return nil, fmt.Errorf("not connected")
+					}
+					return pool, nil
+				})
+			}(addr)
+		}
+		wg.Wait()
+	} else {
+		scanOne(func() (*redis.Pool, error) {
+			pool := s.Client()
+			if pool == nil {
+				return nil, fmt.Errorf("not connected")
+			}
+			return pool, nil
+		})
+	}
+
+	if scanErr != nil {
+		return nil, scanErr
+	}
 	infos, err := s.hydrateKeyInfos(names)
 	if err != nil {
 		return nil, err

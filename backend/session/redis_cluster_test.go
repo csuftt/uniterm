@@ -132,6 +132,30 @@ func TestRedisClusterMode(t *testing.T) {
 	}
 }
 
+func TestRedisScanAllKeysStream(t *testing.T) {
+	mr := newTestRedis(t, "")
+	s := newTestSession(t, mr, "")
+
+	mr.Set("user:1", "a")
+	mr.Set("user:2", "b")
+	mr.Set("other:1", "x")
+
+	// The stream callback receives each page's fresh names as they arrive.
+	var streamed []string
+	result, err := s.ScanAllKeysStream("user:*", 10000, func(names []string) {
+		streamed = append(streamed, names...)
+	})
+	if err != nil {
+		t.Fatalf("stream scan: %v", err)
+	}
+	if len(streamed) != 2 {
+		t.Fatalf("streamed names: %v", streamed)
+	}
+	if len(result.Keys) != 2 || result.Truncated {
+		t.Fatalf("stream result: %d keys, truncated=%v", len(result.Keys), result.Truncated)
+	}
+}
+
 // redisString converts a redigo bulk reply ([]byte) to a string.
 func redisString(v interface{}) (string, error) {
 	switch t := v.(type) {

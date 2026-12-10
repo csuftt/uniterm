@@ -587,6 +587,39 @@ func (a *App) RedisScanAllKeys(sessionID string, pattern string, maxKeys int64) 
 	return rs.ScanAllKeys(pattern, maxKeys)
 }
 
+// RedisScanAllKeysStream is the progressive search used by the Redis panel:
+// while the keyspace walk runs, every page of matched key names is emitted as
+// a "redis:scanBatch" event {requestId, names}, and after hydration the final
+// result arrives as "redis:scanDone" {requestId, keys, truncated, err}. The
+// requestID comes from the caller so a newer search can ignore stale events.
+// The method returns only after the walk (the frontend drives UI from the
+// events; the returned error mirrors the done event's err).
+func (a *App) RedisScanAllKeysStream(sessionID string, pattern string, maxKeys int64, requestID string) error {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	if maxKeys <= 0 || maxKeys > 50000 {
+		maxKeys = 10000
+	}
+	result, err := rs.ScanAllKeysStream(pattern, maxKeys, func(names []string) {
+		a.emit("redis:scanBatch", map[string]any{"requestId": requestID, "names": names})
+	})
+	done := map[string]any{
+		"requestId": requestID,
+		"truncated": result != nil && result.Truncated,
+		"keys":      []session.RedisKeyInfo{},
+	}
+	if result != nil {
+		done["keys"] = result.Keys
+	}
+	if err != nil {
+		done["err"] = err.Error()
+	}
+	a.emit("redis:scanDone", done)
+	return err
+}
+
 func (a *App) RedisGetKeyInfo(sessionID string, key string) (*session.RedisKeyInfo, error) {
 	rs, err := a.redisSession(sessionID)
 	if err != nil {

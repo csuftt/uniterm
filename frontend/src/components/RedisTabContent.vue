@@ -323,6 +323,7 @@
 
 <script setup lang="ts">
 import { ref, watch, computed, onUnmounted } from 'vue'
+import { Events } from '@wailsio/runtime'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
 import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft } from '@lucide/vue'
@@ -332,7 +333,7 @@ import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
-  RedisScanAllKeys,
+  RedisScanAllKeysStream,
   RedisGetKeyInfo,
   RedisGetString,
   RedisSetString,
@@ -354,7 +355,7 @@ import {
   RedisKeyspaceInfo,
   RedisDBCount,
 } from '../../bindings/github.com/ys-ll/uniterm/app'
-import type { RedisKeyInfo, FieldEntry, ScoredMember, ScanAllResult, KeyNode } from '../types/redis'
+import type { RedisKeyInfo, FieldEntry, ScoredMember, KeyNode } from '../types/redis'
 
 const props = defineProps<{ sessionId: string; keySeparator?: string }>()
 const { t } = useI18n()
@@ -587,41 +588,112 @@ function onNewKeyTypeChange() {
 }
 
 // --- Key scanning ---
-async function doScanAll() {
-  loading.value = true
-  try {
-    const pattern = normalizeRedisPattern(scanPattern.value)
-    const result: ScanAllResult = await RedisScanAllKeys(props.sessionId, pattern, SCAN_MAX)
-    keys.value = (result.keys || []).sort((a, b) => a.name.localeCompare(b.name))
-    scanTruncated.value = !!result.truncated
-    // Keyword searches expand every matched folder so hits are visible at
-    // once (reference-GUI style); plain `*` browsing keeps folders collapsed.
-    if (pattern === '*') {
-      expandedFolders.value = new Set()
-    } else {
-      const ids: string[] = []
-      const walk = (nodes: KeyNode[]) => {
-        for (const n of nodes) {
-          if (n.children.length > 0) {
-            ids.push(n.id)
-            walk(n.children)
-          }
-        }
+// Search streams: the backend walks the keyspace and pushes each page of
+// matched names as "redis:scanBatch" events (rendered throttled), then the
+// hydrated result arrives as "redis:scanDone". On million-key clusters the
+// first matches show up in ~1s while the walk continues.
+let scanSeq = 0
+let unsubScan: (() => void) | null = null
+let pendingKeys: RedisKeyInfo[] = []
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+
+function flushPendingKeys() {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  if (pendingKeys.length === 0) return
+  keys.value.push(...pendingKeys)
+  pendingKeys = []
+}
+
+function expandMatchedFolders() {
+  // Keyword searches expand every matched folder so hits are visible at
+  // once (reference-GUI style); plain `*` browsing keeps folders collapsed.
+  const pattern = normalizeRedisPattern(scanPattern.value)
+  if (pattern === '*') {
+    expandedFolders.value = new Set()
+    return
+  }
+  const ids: string[] = []
+  const walk = (nodes: KeyNode[]) => {
+    for (const n of nodes) {
+      if (n.children.length > 0) {
+        ids.push(n.id)
+        walk(n.children)
       }
-      walk(keyTree.value)
-      expandedFolders.value = new Set(ids)
     }
-  } catch (e: any) {
-    msg.error(`Scan failed: ${e?.message || e}`)
-    keys.value = []
-    scanTruncated.value = false
-  } finally {
+  }
+  walk(keyTree.value)
+  expandedFolders.value = new Set(ids)
+}
+
+async function doScanAll() {
+  // Invalidate any previous run first (its events are ignored by requestId).
+  unsubScan?.()
+  unsubScan = null
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  pendingKeys = []
+  keys.value = []
+  scanTruncated.value = false
+  loading.value = true
+  const requestId = `${props.sessionId}#${++scanSeq}`
+  const pattern = normalizeRedisPattern(scanPattern.value)
+
+  const offBatch = Events.On('redis:scanBatch', (ev: any) => {
+    const d = ev?.data
+    if (!d || d.requestId !== requestId) return
+    const fresh: string[] = d.names || []
+    for (const n of fresh) {
+      // Types hydrate at completion; placeholders render immediately.
+      pendingKeys.push({ name: n, type: '', ttl: -1 } as RedisKeyInfo)
+    }
+    if (pendingKeys.length > 0 && !flushTimer) flushTimer = setTimeout(flushPendingKeys, 250)
+  })
+  const offDone = Events.On('redis:scanDone', (ev: any) => {
+    const d = ev?.data
+    if (!d || d.requestId !== requestId) return
+    offBatch()
+    offDone()
+    unsubScan = null
+    flushPendingKeys()
+    keys.value = (d.keys || []).sort((a, b) => a.name.localeCompare(b.name))
+    scanTruncated.value = !!d.truncated
     loading.value = false
+    if (d.err) msg.error(`Scan failed: ${d.err}`)
+    expandMatchedFolders()
+  })
+  unsubScan = () => {
+    offBatch()
+    offDone()
+  }
+
+  try {
+    // Resolves when the walk finishes; the done event (already handled above)
+    // carries the result or error.
+    await RedisScanAllKeysStream(props.sessionId, pattern, SCAN_MAX, requestId)
+  } catch (e: any) {
+    if (`${props.sessionId}#${scanSeq}` !== requestId) return
+    msg.error(`Scan failed: ${e?.message || e}`)
+    loading.value = false
+    unsubScan?.()
+    unsubScan = null
   }
 }
 async function onScan() {
   await doScanAll()
 }
+onUnmounted(() => {
+  unsubScan?.()
+  unsubScan = null
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+})
 async function fetchDBCount() {
   try {
     const count = await RedisDBCount(props.sessionId)
