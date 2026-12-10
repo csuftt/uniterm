@@ -147,6 +147,8 @@
   "conn.redisMode": "模式",
   "conn.redisModeStandalone": "单机",
   "conn.redisModeSentinel": "哨兵",
+  "conn.redisClusterHint": "填任意一个节点的地址即可，会自动识别其它节点（仅支持 db 0）",
+  "conn.redisModeCluster": "集群",
   "conn.redisKeySeparator": "Key 分组分隔符",
   "conn.redisSentinels": "哨兵节点",
   "conn.redisSentinelsPlaceholder": "host1:26379, host2:26379",

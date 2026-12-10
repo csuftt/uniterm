@@ -186,8 +186,10 @@ type ConnectionConfig struct {
 	EsUseSSL     bool   `json:"esUseSsl,omitempty"`     // use HTTPS
 	EsPathPrefix string `json:"esPathPrefix,omitempty"` // optional path prefix, e.g. "/es"
 	EsSkipVerify bool   `json:"esSkipVerify,omitempty"` // insecureSkipVerify for self-signed certs
-	// Redis Sentinel fields (only used when RedisMode == "sentinel")
-	RedisMode        string `json:"redisMode,omitempty"`        // ""/"standalone"(default) | "sentinel"
+	// Redis Sentinel fields (only used when RedisMode == "sentinel");
+	// RedisMode == "cluster" uses Host/Port as the seed node and
+	// auto-discovers the rest via CLUSTER SLOTS.
+	RedisMode        string `json:"redisMode,omitempty"`        // ""/"standalone"(default) | "sentinel" | "cluster"
 	RedisMasterName  string `json:"redisMasterName,omitempty"`  // Sentinel primary group name, e.g. "mymaster"
 	RedisSentinels   string `json:"redisSentinels,omitempty"`   // comma-separated sentinel host:port list
 	SentinelUser     string `json:"sentinelUser,omitempty"`     // Sentinel ACL user (optional)

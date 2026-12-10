@@ -128,6 +128,7 @@
               <el-radio-group v-model="form.redisMode">
                 <el-radio-button value="standalone">{{ t('conn.redisModeStandalone') }}</el-radio-button>
                 <el-radio-button value="sentinel">{{ t('conn.redisModeSentinel') }}</el-radio-button>
+                <el-radio-button value="cluster">{{ t('conn.redisModeCluster') }}</el-radio-button>
               </el-radio-group>
             </el-form-item>
             <template v-if="isRedisSentinel">
@@ -138,6 +139,9 @@
                 <el-input v-model="form.redisMasterName" placeholder="mymaster" />
               </el-form-item>
             </template>
+            <el-form-item v-if="form.type === 'redis' && form.redisMode === 'cluster'" :label="' '">
+              <div class="field-hint">{{ t('conn.redisClusterHint') }}</div>
+            </el-form-item>
             <el-form-item :label="form.type === 's3' ? 'Endpoint' : form.type === 'webdav' || form.type === 'web' ? 'URL' : t('conn.host')" :required="form.type !== 'web'" v-if="!isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'k8s' && form.type !== 'container' && !isRedisSentinel">
               <div class="host-port-row">
                 <el-input ref="hostInputRef" v-model="form.host" class="host-input" :class="{ 'host-input-full': form.type === 's3' || form.type === 'webdav' || form.type === 'web' }" :placeholder="form.type === 's3' ? 'e.g. https://s3.amazonaws.com' : form.type === 'webdav' ? 'https://dav.example.com/dav/' : form.type === 'web' ? t('conn.webUrlPlaceholder') : t('conn.hostPlaceholder')" />

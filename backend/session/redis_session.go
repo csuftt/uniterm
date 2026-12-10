@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/FZambia/sentinel"
@@ -59,6 +60,13 @@ type RedisSession struct {
 	pool   *redis.Pool
 	dbIdx  int
 	closed bool
+
+	// Cluster mode (RedisMode == "cluster"): pool stays nil; instead one
+	// pool per master node plus a slot→address table, guarded by clusterMu.
+	clusterMu        sync.Mutex
+	clusterCfg       *ConnectionConfig
+	clusterSlotTable [clusterSlotsCount]string
+	clusterPools     map[string]*redis.Pool
 }
 
 // NewRedisSession creates a new RedisSession with the given ID.
@@ -143,6 +151,15 @@ func (s *RedisSession) Connect(config ConnectionConfig) error {
 			return fmt.Errorf("redis sentinel: master name required")
 		}
 		pool = s.sentinelPool(config, addrs)
+	} else if config.RedisMode == "cluster" {
+		if err := s.connectCluster(config); err != nil {
+			log.Writef("[RedisSession.Connect] cluster failed: %v", err)
+			s.setStatus(StatusError)
+			return err
+		}
+		log.Writef("[RedisSession.Connect] connected successfully (cluster, %d masters)", len(s.clusterMasterAddrs()))
+		s.setStatus(StatusConnected)
+		return nil
 	} else {
 		pool = s.standalonePool(config)
 	}
@@ -244,8 +261,23 @@ func (s *RedisSession) Disconnect() error {
 	if s.pool != nil {
 		s.pool.Close()
 	}
+	// Cluster mode: close every per-master pool.
+	s.clusterMu.Lock()
+	for _, p := range s.clusterPools {
+		p.Close()
+	}
+	s.clusterPools = nil
+	s.clusterCfg = nil
+	s.clusterMu.Unlock()
 	s.setStatus(StatusDisconnected)
 	return nil
+}
+
+// isCluster reports whether the session runs against a Redis Cluster.
+func (s *RedisSession) isCluster() bool {
+	s.clusterMu.Lock()
+	defer s.clusterMu.Unlock()
+	return s.clusterCfg != nil
 }
 
 // IsConnected returns true if the session is connected and the pool is valid.
@@ -270,6 +302,9 @@ func (s *RedisSession) Client() *redis.Pool {
 
 // do runs a single command with the given timeout on a pooled connection.
 func (s *RedisSession) do(timeout time.Duration, cmd string, args ...interface{}) (interface{}, error) {
+	if s.isCluster() {
+		return s.doCluster(timeout, cmd, args...)
+	}
 	pool := s.Client()
 	if pool == nil {
 		return nil, fmt.Errorf("not connected")
@@ -321,6 +356,13 @@ func (s *RedisSession) SwitchDB(idx int) error {
 	if idx < 0 {
 		return fmt.Errorf("invalid db index: %d (must be >= 0)", idx)
 	}
+	// Cluster has only db 0 — switching is a no-op there.
+	if s.isCluster() {
+		if idx == 0 {
+			return nil
+		}
+		return fmt.Errorf("redis cluster: only db 0 exists")
+	}
 	var switchErr error
 	err := s.pipeline(5*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
 		if err := send("SELECT", idx); err != nil {
@@ -357,6 +399,10 @@ func (s *RedisSession) SwitchDB(idx int) error {
 // back to the highest db index reported by INFO keyspace plus one, and
 // finally to the Redis default of 16.
 func (s *RedisSession) DBCount() (int, error) {
+	// Cluster has only db 0.
+	if s.isCluster() {
+		return 1, nil
+	}
 	reply, err := s.do(5*time.Second, "CONFIG", "GET", "databases")
 	if err != nil {
 		log.Writef("[RedisSession.DBCount] CONFIG GET databases failed: %v", err)
@@ -444,37 +490,80 @@ func (s *RedisSession) ScanKeys(pattern string, cursor uint64, count int64) (*Sc
 // (the "Another Redis Desktop" search behaviour): SCAN loops until the cursor
 // wraps to 0 or maxKeys matches were collected. SCAN may return duplicates,
 // so names are deduplicated; hits beyond the cap leave Truncated set.
+// In cluster mode every master node is scanned with its own cursor.
 func (s *RedisSession) ScanAllKeys(pattern string, maxKeys int64) (*ScanAllResult, error) {
 	if maxKeys <= 0 {
 		maxKeys = 10000
 	}
-	var cursor uint64
 	seen := make(map[string]struct{})
 	names := make([]string, 0, 256)
 	truncated := false
-	for {
-		reply, err := s.do(10*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(500))
-		if err != nil {
-			return nil, fmt.Errorf("scan: %w", err)
-		}
-		keys, nextCursor, err := parseScanReply(reply)
-		if err != nil {
-			return nil, err
-		}
+
+	collect := func(keys []string, cap int64) bool {
+		// Returns true when the cap was reached.
 		for _, key := range keys {
 			if _, dup := seen[key]; dup {
 				continue
 			}
 			seen[key] = struct{}{}
 			names = append(names, key)
-			if int64(len(names)) >= maxKeys {
-				truncated = true
+			if int64(len(names)) >= cap {
+				return true
+			}
+		}
+		return false
+	}
+
+	if s.isCluster() {
+		// One independent cursor per master; a node's SCAN only reports its
+		// own slots, so all masters must complete for a full search.
+		for _, addr := range s.clusterMasterAddrs() {
+			var cursor uint64
+			for {
+				pool := s.clusterPoolFor(addr)
+				if pool == nil {
+					return nil, fmt.Errorf("not connected")
+				}
+				reply, err := s.doOnPool(pool, 10*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(500))
+				if err != nil {
+					return nil, fmt.Errorf("scan: %w", err)
+				}
+				keys, nextCursor, err := parseScanReply(reply)
+				if err != nil {
+					return nil, err
+				}
+				if collect(keys, maxKeys) {
+					truncated = true
+					break
+				}
+				cursor = nextCursor
+				if cursor == 0 {
+					break
+				}
+			}
+			if truncated {
 				break
 			}
 		}
-		cursor = nextCursor
-		if truncated || cursor == 0 {
-			break
+	} else {
+		var cursor uint64
+		for {
+			reply, err := s.do(10*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(500))
+			if err != nil {
+				return nil, fmt.Errorf("scan: %w", err)
+			}
+			keys, nextCursor, err := parseScanReply(reply)
+			if err != nil {
+				return nil, err
+			}
+			if collect(keys, maxKeys) {
+				truncated = true
+				break
+			}
+			cursor = nextCursor
+			if cursor == 0 {
+				break
+			}
 		}
 	}
 
@@ -490,6 +579,71 @@ func (s *RedisSession) ScanAllKeys(pattern string, maxKeys int64) (*ScanAllResul
 func (s *RedisSession) hydrateKeyInfos(keys []string) ([]RedisKeyInfo, error) {
 	if len(keys) == 0 {
 		return []RedisKeyInfo{}, nil
+	}
+	// Cluster: keys scatter across masters — group them by owning node,
+	// pipeline TYPE/TTL per node, then reassemble in the original order.
+	if s.isCluster() {
+		byNode := map[string][]int{}
+		order := make([]string, 0, len(byNode))
+		for i, key := range keys {
+			addr := s.routeAddr("GET", []interface{}{key})
+			if _, ok := byNode[addr]; !ok {
+				order = append(order, addr)
+			}
+			byNode[addr] = append(byNode[addr], i)
+		}
+		types := make([]string, len(keys))
+		ttls := make([]int64, len(keys))
+		for _, addr := range order {
+			idxs := byNode[addr]
+			err := s.clusterPipeline(addr, 10*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
+				for _, i := range idxs {
+					if err := send("TYPE", keys[i]); err != nil {
+						return err
+					}
+					if err := send("TTL", keys[i]); err != nil {
+						return err
+					}
+				}
+				if err := flush(); err != nil {
+					return err
+				}
+				for _, i := range idxs {
+					typeReply, err := receive()
+					if err != nil {
+						return err
+					}
+					if t, ok := typeReply.(string); ok {
+						types[i] = t
+					}
+					ttlReply, err := receive()
+					if err != nil {
+						return err
+					}
+					if ttl, ok := ttlReply.(int64); ok {
+						ttls[i] = ttl
+					}
+				}
+				return nil
+			})
+			if err != nil && err != redis.ErrNil {
+				return nil, fmt.Errorf("scan pipeline: %w", err)
+			}
+		}
+		infos := make([]RedisKeyInfo, 0, len(keys))
+		for i, key := range keys {
+			if types[i] == "" || types[i] == "none" {
+				continue
+			}
+			ttl := int64(-1)
+			if ttls[i] > 0 {
+				ttl = ttls[i]
+			} else if ttls[i] == -2 {
+				ttl = -2
+			}
+			infos = append(infos, RedisKeyInfo{Name: key, Type: types[i], TTL: ttl})
+		}
+		return infos, nil
 	}
 
 	// Batch TYPE + TTL via pipeline
@@ -603,6 +757,20 @@ func (s *RedisSession) GetKeyInfo(key string) (*RedisKeyInfo, error) {
 
 // DBSize returns the number of keys in the current database.
 func (s *RedisSession) DBSize() (int64, error) {
+	// Cluster: DBSIZE is node-local; sum it over all masters.
+	if s.isCluster() {
+		var total int64
+		for _, addr := range s.clusterMasterAddrs() {
+			reply, err := s.doOnPool(s.clusterPoolFor(addr), 5*time.Second, "DBSIZE")
+			if err != nil {
+				continue
+			}
+			if n, ok := reply.(int64); ok {
+				total += n
+			}
+		}
+		return total, nil
+	}
 	reply, err := s.do(5*time.Second, "DBSIZE")
 	if err != nil {
 		return 0, err
@@ -616,6 +784,14 @@ func (s *RedisSession) DBSize() (int64, error) {
 // KeyspaceInfo returns key counts for all databases via INFO keyspace.
 // Returns a map of db index -> key count. Empty dbs are omitted by Redis.
 func (s *RedisSession) KeyspaceInfo() (map[int]int64, error) {
+	// Cluster: report db 0 with the key total summed across masters.
+	if s.isCluster() {
+		total, err := s.DBSize()
+		if err != nil {
+			return nil, err
+		}
+		return map[int]int64{0: total}, nil
+	}
 	reply, err := s.do(5*time.Second, "INFO", "keyspace")
 	if err != nil {
 		return nil, err

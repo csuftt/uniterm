@@ -147,6 +147,8 @@
   "conn.redisMode": "Mode",
   "conn.redisModeStandalone": "Standalone",
   "conn.redisModeSentinel": "Sentinel",
+  "conn.redisClusterHint": "Fill in any one node address; the other nodes are discovered automatically (db 0 only)",
+  "conn.redisModeCluster": "Cluster",
   "conn.redisKeySeparator": "Key Separator",
   "conn.redisSentinels": "Sentinel Nodes",
   "conn.redisSentinelsPlaceholder": "host1:26379, host2:26379",
