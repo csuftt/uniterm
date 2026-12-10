@@ -8,6 +8,12 @@
         class="search-input"
         :placeholder="t('db.searchTables')"
       />
+      <button class="btn btn-ghost btn-icon btn-sm" :title="t('db.expandAll')" @click="expandAll">
+        <ChevronsUpDown :size="14" />
+      </button>
+      <button class="btn btn-ghost btn-icon btn-sm" :title="t('db.collapseAll')" @click="collapseAll">
+        <ChevronsDownUp :size="14" />
+      </button>
       <button class="btn btn-ghost btn-icon btn-sm" :title="t('db.refreshDatabases')" @click="refreshAll">
         <RefreshCw :size="'0.875rem'" />
       </button>
@@ -232,7 +238,7 @@
 
 <script setup lang="ts">
 import { ref, watch, computed, nextTick, h } from 'vue'
-import { Database, Table, Eye, FolderOpen, ChevronRight, ChevronDown, RefreshCw, MoreHorizontal } from '@lucide/vue'
+import { Database, Table, Eye, FolderOpen, ChevronRight, ChevronDown, ChevronsUpDown, ChevronsDownUp, RefreshCw, MoreHorizontal } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import { ElMessageBox } from 'element-plus'
 import { GetDatabases, GetSchemas, GetTablePage, CreateDatabase, DropDatabase, DropSchema, CreateTable, DropTable, DropView, TruncateTable, CopyTable, GetDBCapabilities, DumpTable, SaveFileDialogFiltered, WriteFileBase64, OpenFileDialogFiltered, ReadFileBase64, ExecuteSQLScript } from '../../bindings/github.com/ys-ll/uniterm/app'
@@ -738,6 +744,23 @@ async function ensureDbExpanded(dbName: string) {
 }
 
 // ── Second-level (schema) expansion ──
+
+// ── Expand / collapse all (toolbar buttons) ──
+// Expand walks every database through the same ensure* helpers a click uses,
+// so lazily paged table lists load exactly as they would one by one.
+async function expandAll() {
+  const names = databases.value.map(d => d.name)
+  await Promise.all(names.map(n => ensureDbExpanded(n).catch(() => {})))
+  const units = databases.value.flatMap(d => (d.schemaUnits || []).map(s => s.name))
+  await Promise.all(units.map(n => ensureSchemaExpanded(n).catch(() => {})))
+  recomputeVisible()
+}
+
+function collapseAll() {
+  expandedDbs.value = new Set()
+  expandedSchemas.value = new Set()
+  recomputeVisible()
+}
 
 async function ensureSchemaExpanded(unitName: string) {
   if (expandedSchemas.value.has(unitName)) return

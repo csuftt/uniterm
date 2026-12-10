@@ -23,6 +23,11 @@
     <MenuItem v-if="config && canLocate" @click="locateSession">{{ t('sidebar.locateSession') }}</MenuItem>
     <MenuItem v-if="canBatchExecute" @click="onBatchExecute">{{ t('sidebar.batchExecute') }}</MenuItem>
     <MenuItem v-if="canViewTotpCode" @click="onViewTotpCode">{{ t('conn.totpViewCode') }}</MenuItem>
+    <!-- Read-only toggle for SQL database connections (same flag the edit
+         form exposes); open sessions keep their mode until reopened. -->
+    <MenuItem v-if="config?.type === 'database' && targets.length === 1" @click="onToggleReadonly">
+      {{ config?.dbReadonly ? t('conn.readonlyOff') : t('conn.readonlyOn') }}
+    </MenuItem>
     <MenuDivider />
     <MenuItem :class="{ disabled: targets.length > 1 }" @click="targets.length === 1 && onEditClick()">{{ t('sidebar.edit') }}</MenuItem>
     <MenuItem @click="duplicate()">{{ t('sidebar.duplicate') }}</MenuItem>
@@ -326,6 +331,21 @@ async function duplicate() {
     }
     connectionStore.add(dup)
   }
+}
+
+// Toggle the connection's read-only flag (the SQL family only). Sessions that
+// are already open were created with the old mode, so point that out instead
+// of pretending the switch applies live.
+async function onToggleReadonly() {
+  const target = props.config
+  if (!target?.id) return
+  const next = !target.dbReadonly
+  close()
+  const saved = await connectionStore.update(target.id, { dbReadonly: next })
+  if (!saved) return
+  ElMessage.success(next ? t('conn.readonlyOnDone') : t('conn.readonlyOffDone'))
+  const hasOpenSession = [...panelStore.panels.values()].some(p => p.config?.id === target.id)
+  if (hasOpenSession) ElMessage.warning(t('conn.readonlyReconnectHint'))
 }
 
 // Confirms internally, then hands the targets to the parent for removal.

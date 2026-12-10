@@ -1263,16 +1263,16 @@ function onItemDblClick(conn: ConnectionConfig) {
     t('sidebar.duplicateSessionMessage', { name: conn.name, count: open.length }),
     t('sidebar.duplicateSessionTitle'),
     {
-      confirmButtonText: t('sidebar.openNewSession'),
-      cancelButtonText: t('sidebar.locateSession'),
+      confirmButtonText: t('sidebar.locateSession'),
+      cancelButtonText: t('sidebar.openNewSession'),
       distinguishCancelAndClose: true,
       type: 'info',
     },
   ).then(() => {
-    emit('connect', conn)
+    activateSession(open[0])
   }).catch((action: string) => {
     if (action !== 'cancel') return
-    activateSession(open[0])
+    emit('connect', conn)
   })
 }
 
