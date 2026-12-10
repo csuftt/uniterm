@@ -712,6 +712,17 @@ func (s *RedisSession) hydrateKeyInfos(keys []string) ([]RedisKeyInfo, error) {
 
 // GetKeyInfo returns metadata (type, TTL) for a single key.
 func (s *RedisSession) GetKeyInfo(key string) (*RedisKeyInfo, error) {
+	// Cluster: route through the slot-aware hydrated lookup for this key.
+	if s.isCluster() {
+		infos, err := s.hydrateKeyInfos([]string{key})
+		if err != nil {
+			return nil, fmt.Errorf("get key info: %w", err)
+		}
+		if len(infos) == 0 {
+			return nil, fmt.Errorf("key not found: %s", key)
+		}
+		return &infos[0], nil
+	}
 	info := &RedisKeyInfo{Name: key}
 	err := s.pipeline(5*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
 		if err := send("TYPE", key); err != nil {

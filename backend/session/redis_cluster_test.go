@@ -6,19 +6,25 @@ import (
 )
 
 func TestClusterInfoEnabled(t *testing.T) {
-	// Real reply shape: ONE bulk string of CRLF-separated "key: value" lines.
-	bulk := []interface{}{} // sentinel: wrong type must read as disabled
-	if clusterInfoEnabled(bulk, nil) {
-		t.Fatalf("array reply must not parse as enabled")
+	// Redis 7.x: CLUSTER INFO succeeds (no cluster_enabled line) on members
+	// and errors on non-members. The real reply shape is ONE bulk string of
+	// CRLF-separated "key: value" lines.
+	modern := "cluster_state:ok\r\ncluster_slots_assigned:16384\r\ncluster_known_nodes:6\r\ncluster_size:3\r\n"
+	if !clusterInfoExists(t, modern) {
+		t.Fatalf("modern cluster reply without cluster_enabled line must read as enabled")
 	}
-	if !clusterInfoExists(t, "cluster_enabled:1\r\ncluster_known_nodes:6\r\ncluster_size:3\r\n") {
-		t.Fatalf("cluster_enabled:1 must parse as enabled")
+	if !clusterInfoExists(t, "cluster_enabled:1\r\ncluster_state:ok\r\n") {
+		t.Fatalf("legacy cluster_enabled:1 must read as enabled")
 	}
 	if clusterInfoExists(t, "cluster_enabled:0\r\n") {
-		t.Fatalf("cluster_enabled:0 must parse as disabled")
+		t.Fatalf("cluster_enabled:0 must read as disabled")
 	}
 	if clusterInfoExists(t, "") {
-		t.Fatalf("empty reply must parse as disabled")
+		t.Fatalf("empty reply must read as disabled")
+	}
+	bulk := []interface{}{} // wrong reply type must read as disabled
+	if clusterInfoEnabled(bulk, nil) {
+		t.Fatalf("array reply must not parse as enabled")
 	}
 }
 

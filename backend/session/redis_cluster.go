@@ -82,23 +82,27 @@ var firstKeyCommands = map[string]bool{
 	"zadd": true, "zrem": true,
 }
 
-// clusterInfoEnabled parses a CLUSTER INFO bulk reply (one CRLF-separated
-// "key: value" text block) and reports cluster_enabled=1.
+// clusterInfoEnabled decides whether a CLUSTER INFO reply says the node is a
+// cluster member. Modern Redis (7.x) only answers CLUSTER INFO when cluster
+// mode is on (the command errors otherwise) and its output no longer carries
+// a cluster_enabled line — an absent line means enabled. Older builds still
+// emit cluster_enabled:0/1, which wins when present.
 func clusterInfoEnabled(reply interface{}, err error) bool {
 	if err != nil {
 		return false
 	}
 	text, err := redis.String(reply, nil)
-	if err != nil {
+	if err != nil || text == "" {
 		return false
 	}
+	enabled := true
 	for _, ln := range strings.Split(text, "\n") {
 		ln = strings.TrimSpace(ln)
 		if strings.HasPrefix(ln, "cluster_enabled:") {
-			return strings.TrimSpace(strings.TrimPrefix(ln, "cluster_enabled:")) == "1"
+			enabled = strings.TrimSpace(strings.TrimPrefix(ln, "cluster_enabled:")) == "1"
 		}
 	}
-	return false
+	return enabled
 }
 
 // connectCluster connects to the seed node. If it is a real cluster member
