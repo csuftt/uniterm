@@ -143,7 +143,7 @@ var connectionTypes = map[string]typeSpec{
 		{"dbParams", optString, nil, "extra DSN parameters such as sslmode=require&connect_timeout=30"},
 	}},
 	"redis": {port: 6379, requireHost: true, auth: passwordAuth, options: []optionSpec{
-		{"redisMode", optEnum, []string{"standalone", "sentinel"}, "default standalone"},
+		{"redisMode", optEnum, []string{"standalone", "sentinel", "cluster"}, "default standalone; cluster fills ANY one node into host/port and discovers the rest"},
 		{"redisMasterName", optString, nil, "sentinel primary group name (sentinel mode)"},
 		{"redisSentinels", optString, nil, "comma-separated sentinel host:port list (sentinel mode)"},
 		{"sentinelUser", optString, nil, "sentinel ACL user (sentinel mode)"},

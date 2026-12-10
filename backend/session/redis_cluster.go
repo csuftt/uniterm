@@ -81,6 +81,25 @@ var firstKeyCommands = map[string]bool{
 	"zadd": true, "zrem": true,
 }
 
+// clusterInfoEnabled parses a CLUSTER INFO bulk reply (one CRLF-separated
+// "key: value" text block) and reports cluster_enabled=1.
+func clusterInfoEnabled(reply interface{}, err error) bool {
+	if err != nil {
+		return false
+	}
+	text, err := redis.String(reply, nil)
+	if err != nil {
+		return false
+	}
+	for _, ln := range strings.Split(text, "\n") {
+		ln = strings.TrimSpace(ln)
+		if strings.HasPrefix(ln, "cluster_enabled:") {
+			return strings.TrimSpace(strings.TrimPrefix(ln, "cluster_enabled:")) == "1"
+		}
+	}
+	return false
+}
+
 // connectCluster verifies the seed node is a cluster member and builds the
 // initial slot map and per-master pools.
 func (s *RedisSession) connectCluster(config ConnectionConfig) error {
@@ -104,13 +123,7 @@ func (s *RedisSession) connectCluster(config ConnectionConfig) error {
 		conn.Close()
 		return fmt.Errorf("redis cluster info: %w", err)
 	}
-	lines, _ := redis.Strings(info, nil)
-	enabled := false
-	for _, ln := range lines {
-		if strings.HasPrefix(ln, "cluster_enabled:") {
-			enabled = strings.TrimSpace(strings.TrimPrefix(ln, "cluster_enabled:")) == "1"
-		}
-	}
+	enabled := clusterInfoEnabled(info, nil)
 	conn.Close()
 	if !enabled {
 		return fmt.Errorf("%s is not a cluster node (cluster_enabled=0) — use standalone mode", seed)

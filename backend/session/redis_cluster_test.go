@@ -5,6 +5,29 @@ import (
 	"time"
 )
 
+func TestClusterInfoEnabled(t *testing.T) {
+	// Real reply shape: ONE bulk string of CRLF-separated "key: value" lines.
+	bulk := []interface{}{} // sentinel: wrong type must read as disabled
+	if clusterInfoEnabled(bulk, nil) {
+		t.Fatalf("array reply must not parse as enabled")
+	}
+	if !clusterInfoExists(t, "cluster_enabled:1\r\ncluster_known_nodes:6\r\ncluster_size:3\r\n") {
+		t.Fatalf("cluster_enabled:1 must parse as enabled")
+	}
+	if clusterInfoExists(t, "cluster_enabled:0\r\n") {
+		t.Fatalf("cluster_enabled:0 must parse as disabled")
+	}
+	if clusterInfoExists(t, "") {
+		t.Fatalf("empty reply must parse as disabled")
+	}
+}
+
+// clusterInfoExists feeds text through clusterInfoEnabled as a bulk reply.
+func clusterInfoExists(t *testing.T, text string) bool {
+	t.Helper()
+	return clusterInfoEnabled([]byte(text), nil)
+}
+
 func TestKeySlotVectors(t *testing.T) {
 	// Verified against an independent CRC16-XMODEM oracle (crc_hqx).
 	if got := keySlot("foo"); got != 12182 {

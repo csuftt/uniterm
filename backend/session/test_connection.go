@@ -329,14 +329,7 @@ func probeRedis(config ConnectionConfig) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("redis cluster info: %w", err)
 		}
-		lines, _ := redis.Strings(info, nil)
-		enabled := false
-		for _, ln := range lines {
-			if strings.HasPrefix(ln, "cluster_enabled:") {
-				enabled = strings.TrimSpace(strings.TrimPrefix(ln, "cluster_enabled:")) == "1"
-			}
-		}
-		if !enabled {
+		if !clusterInfoEnabled(info, err) {
 			return "", fmt.Errorf("%s is not a cluster node (cluster_enabled=0)", probeRedisAddr(config))
 		}
 	}
