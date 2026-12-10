@@ -60,6 +60,9 @@ type RedisSession struct {
 	pool   *redis.Pool
 	dbIdx  int
 	closed bool
+	// endpoint is the real host:port dialed (never the display title, which
+	// may be a user-chosen connection name).
+	endpoint string
 
 	// Cluster mode (RedisMode == "cluster"): pool stays nil; instead one
 	// pool per master node plus a slot→address table, guarded by clusterMu.
@@ -133,6 +136,7 @@ func (s *RedisSession) Connect(config ConnectionConfig) error {
 	} else {
 		s.title = fmt.Sprintf("redis:%s:%d", config.Host, config.Port)
 	}
+	s.endpoint = fmt.Sprintf("%s:%d", config.Host, config.Port)
 
 	var pool *redis.Pool
 	if config.RedisMode == "sentinel" {
@@ -438,11 +442,14 @@ func (s *RedisSession) ServerInfo() ([]RedisNodeInfo, error) {
 	return []RedisNodeInfo{{Addr: s.infoAddr(), Info: info, DBs: dbs}}, nil
 }
 
-// infoAddr renders the session's endpoint for display purposes (the
-// standalone title is "redis:host:port").
+// infoAddr renders the session's endpoint for display purposes — always the
+// real host:port, never the user-chosen connection name (title).
 func (s *RedisSession) infoAddr() string {
 	if s.isCluster() {
 		return s.seedAddr()
+	}
+	if s.endpoint != "" {
+		return s.endpoint
 	}
 	return strings.TrimPrefix(s.title, "redis:")
 }
