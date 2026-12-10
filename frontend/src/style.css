@@ -1860,7 +1860,7 @@ button:disabled,
 .sql-fn { color: #6897bb; }
 .sql-str { color: #6a8759; }
 .sql-com { color: #808080; font-style: italic; }
-.sql-id { color: #c77dbb; }
+.sql-id { color: #c25cb6; }
 [data-theme="light"] .sql-kw,
 [data-theme="light"] .sql-type { color: #0033b3; }
 [data-theme="light"] .sql-fn,
