@@ -218,23 +218,6 @@ func (a *App) DropSchema(sessionID string, dbName string) error {
 	return sp.DropSchema(ds.DB(), dbName)
 }
 
-// SetSessionReadonly flips the client-side write gate on a live session so a
-// connection's read-only switch applies without reconnecting. Server-side
-// fallback parameters (mysql/postgres DSN) are fixed at connect time, so the
-// engine-level fallback only follows on the next reconnect.
-func (a *App) SetSessionReadonly(sessionID string, readonly bool) error {
-	s, ok := a.sessionManager.Get(sessionID)
-	if !ok {
-		return fmt.Errorf("session not found: %s", sessionID)
-	}
-	ro, ok := s.(session.ReadonlySession)
-	if !ok {
-		return fmt.Errorf("session does not support read-only: %s", sessionID)
-	}
-	ro.SetReadonly(readonly)
-	return nil
-}
-
 func (a *App) CreateTable(sessionID string, dbName string, tableName string) error {
 	if err := a.requireWritableSession(sessionID); err != nil {
 		return err
