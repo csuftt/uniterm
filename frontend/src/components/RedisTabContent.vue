@@ -255,11 +255,17 @@
               <el-button size="small" style="margin-top: 0.25rem" @click="zsetEntries.push({ member: '', score: 0 })"><Plus :size="'0.875rem'" /></el-button>
             </template>
 
+            <!-- Stream Editor: entries and consumer groups; changes apply
+                 immediately, so there is no save / revert for streams. -->
+            <template v-else-if="selectedKeyInfo?.type === 'stream'">
+              <RedisStreamEditor :session-id="props.sessionId" :key-name="selectedKey" />
+            </template>
+
             <!-- Action buttons -->
             <div class="value-actions">
-              <el-button type="primary" size="small" @click="onSave" :loading="saving">{{ t('common.save') }}</el-button>
+              <el-button v-if="selectedKeyInfo?.type !== 'stream'" type="primary" size="small" @click="onSave" :loading="saving">{{ t('common.save') }}</el-button>
               <el-button type="danger" size="small" @click="onDeleteKey" :loading="deleting">{{ t('common.delete') }}</el-button>
-              <el-button v-if="valueDirty" size="small" @click="onRevert">{{ t('redis.revert') }}</el-button>
+              <el-button v-if="valueDirty && selectedKeyInfo?.type !== 'stream'" size="small" @click="onRevert">{{ t('redis.revert') }}</el-button>
             </div>
           </div>
         </template>
@@ -401,7 +407,7 @@ import { ref, watch, computed, nextTick, onUnmounted } from 'vue'
 import { Events } from '@wailsio/runtime'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
-import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy, History, SquareTerminal } from '@lucide/vue'
+import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy, History, SquareTerminal, Waves } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
 import { diffCollection, hasCollectionChanges, isCollectionKind, snapshotOf, type ListRow } from '../utils/redisCollection'
@@ -412,6 +418,7 @@ import RedisInfoPanel from './RedisInfoPanel.vue'
 import RedisFolderTools from './RedisFolderTools.vue'
 import RedisSlowLogPanel from './RedisSlowLogPanel.vue'
 import RedisCollectionBar from './RedisCollectionBar.vue'
+import RedisStreamEditor from './RedisStreamEditor.vue'
 import RedisCliPanel from './RedisCliPanel.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
@@ -564,6 +571,7 @@ function typeIcon(type?: RedisKeyInfo['type']) {
     case 'list': return List
     case 'set': return ListMinus
     case 'zset': return ListOrdered
+    case 'stream': return Waves
     case 'string':
     default: return Type
   }

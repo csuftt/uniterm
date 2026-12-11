@@ -680,6 +680,81 @@ func (a *App) RedisApplyListEdits(sessionID, key string, sets []session.ListEdit
 	return rs.ApplyListEdits(key, sets, removed, appends)
 }
 
+// ── Redis stream methods ──
+
+// RedisStreamRange loads one page of a stream's entries, oldest first.
+func (a *App) RedisStreamRange(sessionID, key, start string, count int64) (*session.StreamPage, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.StreamRange(key, start, count)
+}
+
+func (a *App) RedisStreamGroups(sessionID, key string) ([]session.StreamGroup, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.StreamGroups(key)
+}
+
+func (a *App) RedisStreamConsumers(sessionID, key, group string) ([]session.StreamConsumer, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.StreamConsumers(key, group)
+}
+
+// RedisStreamAdd appends an entry (id "" = auto).
+func (a *App) RedisStreamAdd(sessionID, key, id string, fields []session.FieldEntry) (string, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return "", err
+	}
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return "", err
+	}
+	return rs.StreamAdd(key, id, fields)
+}
+
+// RedisStreamDeleteEntry removes one entry by ID.
+func (a *App) RedisStreamDeleteEntry(sessionID, key, id string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return rs.StreamDeleteEntry(key, id)
+}
+
+// RedisStreamGroupCreate creates a consumer group (id "$" = new entries only).
+func (a *App) RedisStreamGroupCreate(sessionID, key, group, id string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return rs.StreamGroupCreate(key, group, id)
+}
+
+// RedisStreamGroupDestroy deletes a consumer group.
+func (a *App) RedisStreamGroupDestroy(sessionID, key, group string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return rs.StreamGroupDestroy(key, group)
+}
+
 // RedisDeleteByPattern scans keys matching pattern (up to 50000) and deletes
 // them in per-node batches — the "scan and delete the whole folder" action.
 // Returns the number of keys deleted.

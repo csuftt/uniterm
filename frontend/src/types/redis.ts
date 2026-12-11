@@ -12,7 +12,7 @@ export interface ScanAllResult {
 
 export interface RedisKeyInfo {
     name: string
-    type: 'string' | 'hash' | 'list' | 'set' | 'zset'
+    type: 'string' | 'hash' | 'list' | 'set' | 'zset' | 'stream'
     ttl: number
 }
 
