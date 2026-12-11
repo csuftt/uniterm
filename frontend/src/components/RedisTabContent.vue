@@ -237,8 +237,8 @@
             <!-- Action buttons -->
             <div class="value-actions">
               <el-button type="primary" size="small" @click="onSave" :loading="saving">{{ t('common.save') }}</el-button>
-              <el-button v-if="valueDirty" size="small" @click="onRevert">{{ t('redis.revert') }}</el-button>
               <el-button type="danger" size="small" @click="onDeleteKey" :loading="deleting">{{ t('common.delete') }}</el-button>
+              <el-button v-if="valueDirty" size="small" @click="onRevert">{{ t('redis.revert') }}</el-button>
             </div>
           </div>
         </template>
@@ -707,24 +707,11 @@ function onNewKeyTypeChange() {
 }
 
 // --- Key scanning ---
-// Search streams: the backend walks the keyspace and pushes each page of
-// matched names as "redis:scanBatch" events (rendered throttled), then the
-// hydrated result arrives as "redis:scanDone". On million-key clusters the
-// first matches show up in ~1s while the walk continues.
+// The backend walks the whole keyspace and emits "redis:scanDone" with the
+// hydrated result; the tree renders only when the walk completes (partial
+// results would grey out and be un-clickable, which reads as broken).
 let scanSeq = 0
 let unsubScan: (() => void) | null = null
-let pendingKeys: RedisKeyInfo[] = []
-let flushTimer: ReturnType<typeof setTimeout> | null = null
-
-function flushPendingKeys() {
-  if (flushTimer) {
-    clearTimeout(flushTimer)
-    flushTimer = null
-  }
-  if (pendingKeys.length === 0) return
-  keys.value.push(...pendingKeys)
-  pendingKeys = []
-}
 
 function expandMatchedFolders() {
   // Keyword searches expand every matched folder so hits are visible at
@@ -751,44 +738,24 @@ async function doScanAll() {
   // Invalidate any previous run first (its events are ignored by requestId).
   unsubScan?.()
   unsubScan = null
-  if (flushTimer) {
-    clearTimeout(flushTimer)
-    flushTimer = null
-  }
-  pendingKeys = []
   keys.value = []
   scanTruncated.value = false
   loading.value = true
   const requestId = `${props.sessionId}#${++scanSeq}`
   const pattern = normalizeRedisPattern(scanPattern.value)
 
-  const offBatch = Events.On('redis:scanBatch', (ev: any) => {
-    const d = ev?.data
-    if (!d || d.requestId !== requestId) return
-    const fresh: string[] = d.names || []
-    for (const n of fresh) {
-      // Types hydrate at completion; placeholders render immediately.
-      pendingKeys.push({ name: n, type: '', ttl: -1 } as RedisKeyInfo)
-    }
-    if (pendingKeys.length > 0 && !flushTimer) flushTimer = setTimeout(flushPendingKeys, 250)
-  })
   const offDone = Events.On('redis:scanDone', (ev: any) => {
     const d = ev?.data
     if (!d || d.requestId !== requestId) return
-    offBatch()
     offDone()
     unsubScan = null
-    flushPendingKeys()
     keys.value = (d.keys || []).slice(0, SCAN_MAX).sort((a, b) => a.name.localeCompare(b.name))
     scanTruncated.value = !!d.truncated
     loading.value = false
     if (d.err) msg.error(`Scan failed: ${d.err}`)
     expandMatchedFolders()
   })
-  unsubScan = () => {
-    offBatch()
-    offDone()
-  }
+  unsubScan = () => offDone()
 
   try {
     // Resolves when the walk finishes; the done event (already handled above)
@@ -808,10 +775,6 @@ async function onScan() {
 onUnmounted(() => {
   unsubScan?.()
   unsubScan = null
-  if (flushTimer) {
-    clearTimeout(flushTimer)
-    flushTimer = null
-  }
   document.removeEventListener('click', closeCtxMenu)
 })
 async function fetchDBCount() {
