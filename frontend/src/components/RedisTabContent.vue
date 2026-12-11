@@ -27,8 +27,8 @@
         </div>
 
         <!-- Key tree / flat list -->
-        <div class="redis-key-list" v-loading="loading">
-          <div v-if="keys.length === 0 && !loading" class="redis-placeholder">{{ t('redis.noKeys') }}</div>
+        <div class="redis-key-list">
+          <div v-if="keys.length === 0 && !scanning && !loading" class="redis-placeholder">{{ t('redis.noKeys') }}</div>
           <template v-else-if="treeMode">
             <!-- Rows render directly in the template (the DB tree's mode) so
                  the scoped .db-header/.table-item styles actually reach them.
@@ -82,6 +82,7 @@
         <!-- Result summary (full-keyspace search; no cursor pagination) -->
         <div class="redis-pagination">
           <span class="result-count">{{ t('redis.scanCount', { n: keys.length }) }}</span>
+          <span v-if="scanning" class="scan-truncated">{{ t('redis.toolsScanning') }}</span>
           <span v-if="scanTruncated" class="scan-truncated">{{ t('redis.scanTruncated', { n: SCAN_MAX }) }}</span>
         </div>
       </div>
@@ -707,11 +708,25 @@ function onNewKeyTypeChange() {
 }
 
 // --- Key scanning ---
-// The backend walks the whole keyspace and emits "redis:scanDone" with the
-// hydrated result; the tree renders only when the walk completes (partial
-// results would grey out and be un-clickable, which reads as broken).
+// Streaming search: the backend walks the keyspace and pushes each page of
+// matched names as "redis:scanBatch" events; rows render throttled (250ms)
+// and are clickable right away, then the hydrated result (real types/TTLs)
+// replaces them when "redis:scanDone" arrives.
 let scanSeq = 0
 let unsubScan: (() => void) | null = null
+let pendingKeys: RedisKeyInfo[] = []
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+const scanning = ref(false)
+
+function flushPendingKeys() {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  if (pendingKeys.length === 0) return
+  keys.value.push(...pendingKeys)
+  pendingKeys = []
+}
 
 function expandMatchedFolders() {
   // Keyword searches expand every matched folder so hits are visible at
@@ -738,24 +753,44 @@ async function doScanAll() {
   // Invalidate any previous run first (its events are ignored by requestId).
   unsubScan?.()
   unsubScan = null
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  pendingKeys = []
   keys.value = []
   scanTruncated.value = false
-  loading.value = true
+  scanning.value = true
+  loading.value = false
   const requestId = `${props.sessionId}#${++scanSeq}`
   const pattern = normalizeRedisPattern(scanPattern.value)
 
+  const offBatch = Events.On('redis:scanBatch', (ev: any) => {
+    const d = ev?.data
+    if (!d || d.requestId !== requestId) return
+    for (const n of d.names || []) {
+      // Types hydrate at completion; rows stay clickable meanwhile.
+      pendingKeys.push({ name: n, type: '', ttl: -1 } as RedisKeyInfo)
+    }
+    if (pendingKeys.length > 0 && !flushTimer) flushTimer = setTimeout(flushPendingKeys, 250)
+  })
   const offDone = Events.On('redis:scanDone', (ev: any) => {
     const d = ev?.data
     if (!d || d.requestId !== requestId) return
+    offBatch()
     offDone()
     unsubScan = null
+    flushPendingKeys()
     keys.value = (d.keys || []).slice(0, SCAN_MAX).sort((a, b) => a.name.localeCompare(b.name))
     scanTruncated.value = !!d.truncated
-    loading.value = false
+    scanning.value = false
     if (d.err) msg.error(`Scan failed: ${d.err}`)
     expandMatchedFolders()
   })
-  unsubScan = () => offDone()
+  unsubScan = () => {
+    offBatch()
+    offDone()
+  }
 
   try {
     // Resolves when the walk finishes; the done event (already handled above)
@@ -764,7 +799,7 @@ async function doScanAll() {
   } catch (e: any) {
     if (`${props.sessionId}#${scanSeq}` !== requestId) return
     msg.error(`Scan failed: ${e?.message || e}`)
-    loading.value = false
+    scanning.value = false
     unsubScan?.()
     unsubScan = null
   }
@@ -775,6 +810,10 @@ async function onScan() {
 onUnmounted(() => {
   unsubScan?.()
   unsubScan = null
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
   document.removeEventListener('click', closeCtxMenu)
 })
 async function fetchDBCount() {
@@ -1404,6 +1443,10 @@ watch(() => props.sessionId, async (newId) => {
   display: flex;
   gap: 0.5rem;
   margin-top: 0.5rem;
+}
+/* el-button adds its own 12px sibling margin — gap alone is enough. */
+.value-actions .el-button + .el-button {
+  margin-left: 0;
 }
 .redis-placeholder {
   color: var(--text-secondary);
