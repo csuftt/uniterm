@@ -2,7 +2,8 @@
 //
 // Three sources merged into one popup:
 //   - keywords: lang-sql's keywordCompletionSource for the connection's
-//     dialect (upper-case),
+//     dialect, casing following the typed word (lowercase input → lowercase
+//     suggestions, any uppercase letter → upper-case list),
 //   - tables/columns: OUR OWN live source over caller-owned metadata
 //     (lang-sql's schemaCompletionSource snapshots the schema at creation
 //     time — completeFromSchema builds its completion tree eagerly — so
@@ -16,9 +17,10 @@
 // Metadata loads lazily: completion after a dotted chain with no cached
 // columns/tables fires the caller's loaders, and once loaded the popup
 // re-opens automatically if the cursor is still there.
-import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
-import type { Extension } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { acceptCompletion, autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
+import { EditorState, type Extension } from '@codemirror/state'
+import { EditorView, keymap, type Command } from '@codemirror/view'
+import { indentMore } from '@codemirror/commands'
 import { keywordCompletionSource, StandardSQL, type SQLDialect } from '@codemirror/lang-sql'
 
 export interface SqlCompletionOptions {
@@ -217,9 +219,53 @@ function snippetSource(ctx: CompletionContext): CompletionResult | null {
   return { from: word.from, options, validFor: VALID_FOR }
 }
 
+// Keywords are followed by a space in practically every statement (`FROM`,
+// `WHERE`, `GROUP BY` …), so accepting one (Tab/Enter) also types that space.
+// When whitespace already follows the cursor only the keyword goes in, so the
+// accept never doubles up. Tables/columns keep their bare apply: they lead
+// into `.` chains or aliases.
+function applyKeyword(label: string) {
+  return (view: EditorView, _completion: Completion, from: number, to: number) => {
+    const after = to < view.state.doc.length ? view.state.sliceDoc(to, to + 1) : ''
+    const insert = /\s/.test(after) ? label : label + ' '
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+    })
+  }
+}
+
+function withKeywordSpace(result: CompletionResult): CompletionResult {
+  return {
+    ...result,
+    options: result.options.map(o => ({ ...o, apply: applyKeyword(o.label) })),
+  }
+}
+
+// Tab with no completion popup: type a real tab at the cursor. The editor's
+// indentWithTab only shifts the line's leading whitespace (a mid-line Tab did
+// nothing), while selections keep block-indenting; Shift-Tab still unindents
+// through the editor keymap.
+const insertTab: Command = (view) => {
+  if (view.state.selection.ranges.some(r => !r.empty)) return indentMore(view)
+  view.dispatch(view.state.replaceSelection('\t'))
+  return true
+}
+
 export function createSqlCompletion(opts: SqlCompletionOptions): Extension[] {
   const inflight = new Map<string, Promise<void>>()
-  const keywordSource = keywordCompletionSource(opts.dialect ?? StandardSQL, true)
+  // Both casings are built once; the source picks per keystroke below.
+  const keywordSourceUpper = keywordCompletionSource(opts.dialect ?? StandardSQL, true)
+  const keywordSourceLower = keywordCompletionSource(opts.dialect ?? StandardSQL, false)
+
+  // Keywords follow the typed word: all-lowercase (or no word) → the
+  // lowercase list, any uppercase letter → the upper-case list. Matching in
+  // the popup is case-insensitive, so a mixed prefix still completes.
+  function keywordSource(ctx: CompletionContext): CompletionResult | Promise<CompletionResult | null> | null {
+    const word = ctx.matchBefore(/[\w$]+$/)
+    if (word && /[A-Z]/.test(word.text)) return keywordSourceUpper(ctx)
+    return keywordSourceLower(ctx)
+  }
 
   // Fire a metadata load once per signature; dedup concurrent calls.
   function once(key: string, run: () => void | Promise<void>) {
@@ -355,7 +401,7 @@ export function createSqlCompletion(opts: SqlCompletionOptions): Extension[] {
 
   async function combinedSource(ctx: CompletionContext): Promise<CompletionResult | null> {
     const results = (await Promise.all([
-      Promise.resolve(keywordSource(ctx)),
+      Promise.resolve(keywordSource(ctx)).then(r => (r ? withKeywordSpace(r) : null)),
       Promise.resolve(schemaSource(ctx)),
       Promise.resolve(snippetSource(ctx)),
     ])).filter((r): r is CompletionResult => r !== null)
@@ -447,6 +493,15 @@ export function createSqlCompletion(opts: SqlCompletionOptions): Extension[] {
         if (curChain && curChain.parents.join('.') === signature) startCompletion(u.view)
       })
     }),
+    // Tab accepts the active completion (CodeMirror's built-in
+    // completionKeymap only binds Enter); with no popup it types a tab.
+    // Two-column tab stops match the editor's 2-space indent unit, so the
+    // inserted tab indents like two spaces.
+    EditorState.tabSize.of(2),
+    keymap.of([
+      { key: 'Tab', run: acceptCompletion },
+      { key: 'Tab', run: insertTab },
+    ]),
     autocompletion({ override: [combinedSource] }),
   ]
 }

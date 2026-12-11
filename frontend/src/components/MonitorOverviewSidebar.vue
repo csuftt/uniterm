@@ -14,6 +14,14 @@
         <div class="sys-row">
           <span class="sys-label">{{ t('companion.host') }}</span>
           <span class="sys-value" :title="hostText">{{ hostText }}</span>
+          <button
+            v-if="hostText && hostText !== '-'"
+            class="host-copy-btn"
+            :title="t('common.copy')"
+            @click.stop="copyHost"
+          >
+            <Copy :size="'0.75rem'" />
+          </button>
         </div>
         <div class="sys-row">
           <span class="sys-label">{{ t('monitor.os') }}</span>
@@ -157,8 +165,9 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { ChevronRight } from '@lucide/vue'
+import { ChevronRight, Copy } from '@lucide/vue'
 import { useI18n } from '../i18n'
+import { msg } from '../services/message'
 import { useCompanionStore } from '../stores/companionStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -218,6 +227,15 @@ const hostText = computed(() => {
   if (host) return host
   return '-'
 })
+
+async function copyHost() {
+  const text = hostText.value
+  if (!text || text === '-') return
+  try {
+    await navigator.clipboard.writeText(text)
+    msg.success(t('common.copied'))
+  } catch { /* clipboard unavailable */ }
+}
 
 const uptimeText = computed(() => {
   const sec = Number(systemInfo.value?.uptimeSec || 0)
@@ -683,6 +701,25 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 0.5rem;
   min-width: 0;
+}
+/* Copy button on the host row (appears on hover, keeps the row compact). */
+.host-copy-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0.1rem;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.sys-row:hover .host-copy-btn { opacity: 1; }
+.host-copy-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 .sys-label {
   font-size: 0.625rem;

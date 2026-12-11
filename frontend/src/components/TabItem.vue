@@ -44,7 +44,7 @@
       />
       <span v-else-if="!isActive && hasNotification && !tab.locked" class="tab-notification-dot" />
     </span>
-    <span v-if="!editing" class="tab-name" :class="{ 'tab-disconnected': isDisconnected }" :title="tab.name + (tabShortcut ? ` (${tabShortcut})` : '')" @dblclick.stop="startEdit">
+    <span v-if="!editing" class="tab-name" :class="{ 'tab-disconnected': isDisconnected }" :title="tabHoverTitle" @dblclick.stop="startEdit">
       <ArrowDownUp v-if="hasActiveTransfers" class="transfer-indicator" :size="'0.875rem'" title="Transferring..." />
       <span class="tab-name-text">{{ tab.name }}</span>
     </span>
@@ -547,6 +547,20 @@ const serverHost = computed(() => {
   return panelStore.getPanel(props.tab.panelId)?.config?.host || ''
 })
 const hasServerHost = computed(() => !!serverHost.value)
+
+// Hover tooltip: tab name + the connection address (host:port), so two
+// same-named tabs can be told apart without opening them.
+const tabHoverTitle = computed(() => {
+  let title = props.tab.name
+  const cfg = 'panelId' in props.tab ? panelStore.getPanel(props.tab.panelId)?.config : null
+  if (cfg?.host) {
+    let addr = cfg.host
+    if (cfg.port) addr += `:${cfg.port}`
+    title += ` · ${addr}`
+  }
+  if (props.shortcut) title += ` (${props.shortcut})`
+  return title
+})
 
 // "标签" submenu visibility: true when at least one of its children (copy
 // host, lock AI, rename, locate, lock) is shown. The rename/lock pair covers
