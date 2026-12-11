@@ -74,6 +74,10 @@ type RedisSession struct {
 	// cmdLog is the ring of the most recent commands this session issued.
 	cmdLogMu sync.Mutex
 	cmdLog   []LoggedCommand
+	// live holds the dedicated connections of running Pub/Sub / MONITOR
+	// streams, by request id (see redis_pubsub.go).
+	liveMu sync.Mutex
+	live   map[string]redis.Conn
 
 	// Cluster mode (RedisMode == "cluster"): pool stays nil; instead one
 	// pool per master node plus a slot→address table, guarded by clusterMu.
@@ -309,6 +313,8 @@ func (s *RedisSession) Disconnect() error {
 	s.closed = true
 	s.mu.Unlock()
 
+	// End Pub/Sub / MONITOR streams before their connections go away.
+	s.closeAllLive()
 	if s.pool != nil {
 		s.pool.Close()
 	}

@@ -52,6 +52,13 @@
                 @click="onToggleFolder(row.node.id)"
                 @contextmenu.prevent="openFolderCtx(row.node, $event)"
               >
+                <input
+                  type="checkbox"
+                  class="row-check"
+                  :checked="folderSelectionState(row.node) === 'all'"
+                  :title="t('redis.ctxMultiSelect')"
+                  @click.stop="toggleFolderSelect(row.node)"
+                />
                 <span class="db-arrow" @click.stop="onToggleFolder(row.node.id)">
                   <component :is="expandedFolders.has(row.node.id) ? ChevronDown : ChevronRight" :size="'0.75rem'" />
                 </span>
@@ -68,6 +75,13 @@
                 @click="onSelectTreeKey(row.node)"
                 @contextmenu.prevent="openKeyCtx(row.node, $event)"
               >
+                <input
+                  type="checkbox"
+                  class="row-check"
+                  :checked="selectedKeys.has(row.node.keyName ?? '')"
+                  :title="t('redis.ctxMultiSelect')"
+                  @click.stop="toggleKeySelect(row.node.keyName ?? '')"
+                />
                 <span class="table-icon-spacer" />
                 <component :is="typeIcon(row.node.keyType)" class="table-icon" :size="'0.875rem'" />
                 <span class="table-name">{{ row.node.label && row.node.label.trim() ? row.node.label : t('redis.blankKey') }}</span>
@@ -84,6 +98,13 @@
               @click="onSelectKey(keyInfo)"
               @contextmenu.prevent="openKeyCtx({ id: keyInfo.name, label: keyInfo.name, count: 1, children: [], keyName: keyInfo.name, keyType: keyInfo.type } as KeyNode, $event)"
             >
+              <input
+                type="checkbox"
+                class="row-check"
+                :checked="selectedKeys.has(keyInfo.name)"
+                :title="t('redis.ctxMultiSelect')"
+                @click.stop="toggleKeySelect(keyInfo.name)"
+              />
               <span class="table-icon-spacer" />
               <component :is="typeIcon(keyInfo.type)" class="table-icon" :size="'0.875rem'" />
               <span class="table-name">{{ keyInfo.name }}</span>
@@ -94,6 +115,13 @@
         <!-- Result summary (full-keyspace search; no cursor pagination) -->
         <div class="redis-pagination" :title="t('redis.hotkeysHint')">
           <span class="result-count">{{ t('redis.scanCount', { n: keys.length }) }}</span>
+          <span v-if="selectionCount > 0" class="sel-bar">
+            <span class="sel-count">{{ t('redis.selectedCount', { n: selectionCount }) }}</span>
+            <button class="btn btn-ghost btn-sm" @click="copySelectedNames">{{ t('common.copy') }}</button>
+            <button class="btn btn-ghost btn-sm" @click="exportSelectedKeys">{{ t('redis.ctxExportKey') }}</button>
+            <button class="btn btn-ghost btn-sm danger" :disabled="deleting" @click="deleteSelectedKeys">{{ t('common.delete') }}</button>
+            <button class="btn btn-ghost btn-sm" @click="setSelection(new Set())">{{ t('redis.clearSelection') }}</button>
+          </span>
           <span v-if="scanning" class="scan-truncated">{{ t('redis.toolsScanning') }}</span>
           <span v-if="scanTruncated" class="scan-truncated">{{ t('redis.scanTruncated', { n: SCAN_MAX }) }}</span>
         </div>
@@ -425,7 +453,9 @@ import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
   RedisScanAllKeysStream,
+  RedisDeleteKeys,
   RedisScanCollection,
+  RedisStreamRange,
   RedisHashSetMany,
   RedisApplyListEdits,
   RedisGetKeyInfo,
@@ -865,6 +895,11 @@ function onKeyListKeydown(e: KeyboardEvent) {
     void onScan()
     return
   }
+  if (mod && (e.key === 'a' || e.key === 'A')) {
+    e.preventDefault()
+    selectAllLoaded()
+    return
+  }
   const rows = navRows.value
   if (rows.length === 0) return
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -904,6 +939,13 @@ function onKeyListKeydown(e: KeyboardEvent) {
     onToggleFolder(cur.id)
     return
   }
+  if (e.key === ' ') {
+    e.preventDefault()
+    const name = rowKeyName(cur)
+    if (name !== undefined) toggleKeySelect(name)
+    else if (cur.node) toggleFolderSelect(cur.node)
+    return
+  }
   if (e.key === 'Delete') {
     const name = rowKeyName(cur)
     if (name !== undefined) {
@@ -911,6 +953,50 @@ function onKeyListKeydown(e: KeyboardEvent) {
       void deleteKeyByName(name)
     }
   }
+}
+
+
+// ── Multi-select: tick keys in the list, then act on all of them ─────────
+const selectedKeys = ref(new Set<string>())
+const selectionCount = computed(() => selectedKeys.value.size)
+
+function setSelection(next: Set<string>) {
+  selectedKeys.value = next
+}
+
+function toggleKeySelect(name: string) {
+  const next = new Set(selectedKeys.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  setSelection(next)
+}
+
+// folderKeyNames lists the loaded keys under a folder node.
+function folderKeyNames(node: KeyNode): string[] {
+  const out: string[] = []
+  const walk = (n: KeyNode) => {
+    if (n.children.length > 0) n.children.forEach(walk)
+    else if (n.keyName != null) out.push(n.keyName)
+  }
+  walk(node)
+  return out
+}
+
+function folderSelectionState(node: KeyNode): 'all' | 'none' {
+  const names = folderKeyNames(node)
+  return names.length > 0 && names.every(n => selectedKeys.value.has(n)) ? 'all' : 'none'
+}
+
+function toggleFolderSelect(node: KeyNode) {
+  const names = folderKeyNames(node)
+  const next = new Set(selectedKeys.value)
+  if (names.every(n => next.has(n))) names.forEach(n => next.delete(n))
+  else names.forEach(n => next.add(n))
+  setSelection(next)
+}
+
+function selectAllLoaded() {
+  setSelection(new Set(keys.value.map(k => k.name)))
 }
 
 // --- Key scanning ---
@@ -969,6 +1055,7 @@ async function doScanAll() {
   scanning.value = true
   loading.value = false
   navIndex.value = -1
+  setSelection(new Set())
   const requestId = `${props.sessionId}#${++scanSeq}`
   const pattern = normalizeRedisPattern(scanPattern.value)
 
@@ -1231,24 +1318,73 @@ function ctxMemoryScan() {
   rightView.value = 'tools'
 }
 
+// readKeySnapshot reads one key's whole value — exports take everything.
+async function readKeySnapshot(key: string) {
+  const info = await RedisGetKeyInfo(props.sessionId, key)
+  let value: unknown = null
+  switch (info?.type) {
+    case 'hash': value = await RedisGetHashAll(props.sessionId, key); break
+    case 'list': value = await RedisGetListRange(props.sessionId, key, 0, -1); break
+    case 'set': value = await RedisGetSetAll(props.sessionId, key); break
+    case 'zset': value = await RedisGetSortedSetRange(props.sessionId, key, '-inf', '+inf'); break
+    case 'stream': value = (await RedisStreamRange(props.sessionId, key, '', 1000))?.entries ?? []; break
+    default: value = await RedisGetString(props.sessionId, key); break
+  }
+  return { key, type: info?.type ?? 'string', ttl: info?.ttl ?? -1, value }
+}
+
+async function saveJsonFile(name: string, payload: string) {
+  const path = await SaveFileDialog(name)
+  if (!path) return
+  await WriteFileBase64(path, bytesToBase64(utf8Bytes(payload)))
+  msg.success(t('redis.ctxExportDone', { path }))
+}
+
 async function exportKeyByName(key: string) {
   try {
-    const info = await RedisGetKeyInfo(props.sessionId, key)
-    let value: unknown = null
-    switch (info?.type) {
-      case 'hash': value = await RedisGetHashAll(props.sessionId, key); break
-      case 'list': value = await RedisGetListRange(props.sessionId, key, 0, -1); break
-      case 'set': value = await RedisGetSetAll(props.sessionId, key); break
-      case 'zset': value = await RedisGetSortedSetRange(props.sessionId, key, 0, -1); break
-      default: value = await RedisGetString(props.sessionId, key); break
-    }
-    const payload = JSON.stringify({ key, type: info?.type ?? 'string', ttl: info?.ttl ?? -1, value }, null, 2)
+    const payload = JSON.stringify(await readKeySnapshot(key), null, 2)
     const safeName = (key.trim() || t('redis.blankKey')).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80)
-    const path = await SaveFileDialog(`${safeName}.json`)
-    if (!path) return
-    await WriteFileBase64(path, bytesToBase64(utf8Bytes(payload)))
-    msg.success(t('redis.ctxExportDone', { path }))
+    await saveJsonFile(`${safeName}.json`, payload)
   } catch (e: any) { msg.error(`Export failed: ${e?.message || e}`) }
+}
+
+async function copySelectedNames() {
+  try {
+    await navigator.clipboard.writeText([...selectedKeys.value].join('\n'))
+    msg.success(t('common.copied'))
+  } catch { /* clipboard unavailable */ }
+}
+
+async function exportSelectedKeys() {
+  const names = [...selectedKeys.value]
+  if (names.length === 0) return
+  try {
+    const items = []
+    for (const name of names) items.push(await readKeySnapshot(name))
+    await saveJsonFile(`${names.length}-keys.json`, JSON.stringify(items, null, 2))
+  } catch (e: any) { msg.error(`Export failed: ${e?.message || e}`) }
+}
+
+async function deleteSelectedKeys() {
+  const names = [...selectedKeys.value]
+  if (names.length === 0) return
+  try {
+    await ElMessageBox.confirm(t('redis.deleteSelectedConfirm', { n: names.length }), t('common.delete'), {
+      confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning',
+    })
+  } catch (_) { return }
+  deleting.value = true
+  try {
+    const deleted = await RedisDeleteKeys(props.sessionId, names)
+    msg.success(t('redis.ctxDeleteFolderDone', { n: Number(deleted) }))
+    setSelection(new Set())
+    if (selectedKey.value !== null && names.includes(selectedKey.value)) {
+      selectedKey.value = null
+      selectedKeyInfo.value = null
+    }
+    await doScanAll()
+  } catch (e: any) { msg.error(`Delete failed: ${e?.message || e}`) }
+  finally { deleting.value = false }
 }
 
 // --- New key ---
@@ -1486,6 +1622,8 @@ watch(() => props.sessionId, async (newId) => {
 }
 .redis-pagination {
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
   align-items: center;
   gap: 0.25rem;
   padding: 0.375rem 0.5rem;
@@ -1514,6 +1652,25 @@ watch(() => props.sessionId, async (newId) => {
 .nav-cursor {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
+}
+/* Multi-select: the checkbox in front of each row and the selection bar. */
+.row-check {
+  margin: 0 0.3rem 0 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.sel-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.sel-count {
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  margin-right: 0.25rem;
 }
 /* Tree context menu (ARDM-style). */
 .redis-ctx-menu {

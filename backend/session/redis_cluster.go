@@ -250,6 +250,16 @@ func (s *RedisSession) routeAddr(cmd string, args []interface{}) string {
 	return addr
 }
 
+// clusterConfig returns a snapshot of the cluster connection settings.
+func (s *RedisSession) clusterConfig() (ConnectionConfig, bool) {
+	s.clusterMu.Lock()
+	defer s.clusterMu.Unlock()
+	if s.clusterCfg == nil {
+		return ConnectionConfig{}, false
+	}
+	return *s.clusterCfg, true
+}
+
 // seedAddr returns the configured seed node address.
 func (s *RedisSession) seedAddr() string {
 	s.clusterMu.Lock()

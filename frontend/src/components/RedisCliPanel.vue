@@ -10,6 +10,7 @@ import { msg } from '../services/message'
 import { splitRedisCommand } from '../utils/redisCommand'
 import { isJsonText, prettyJson } from '../utils/redisValue'
 import { highlightJSON } from '../utils/jsonHighlight'
+import RedisLivePanel from './RedisLivePanel.vue'
 
 interface Reply { type: string; value?: string; items?: Reply[]; truncated?: boolean; total?: number }
 interface Entry { cmd: string; pending: boolean; ms: number; reply?: Reply; error?: string }
@@ -37,7 +38,7 @@ function consoleState(id: string) {
 const state = consoleState(props.sessionId)
 const entries = computed(() => state.entries)
 
-const tab = ref<'console' | 'log'>('console')
+const tab = ref<'console' | 'log' | 'pubsub' | 'monitor'>('console')
 const input = ref('')
 const running = ref(false)
 const outputEl = ref<HTMLElement | null>(null)
@@ -253,6 +254,8 @@ onMounted(async () => {
     <div class="cli-tabs">
       <button class="cli-tab" :class="{ active: tab === 'console' }" @click="tab = 'console'; inputEl?.focus()">{{ t('redis.cliConsole') }}</button>
       <button class="cli-tab" :class="{ active: tab === 'log' }" @click="tab = 'log'">{{ t('redis.cliLog') }}</button>
+      <button class="cli-tab" :class="{ active: tab === 'pubsub' }" @click="tab = 'pubsub'">{{ t('redis.cliPubsub') }}</button>
+      <button class="cli-tab" :class="{ active: tab === 'monitor' }" @click="tab = 'monitor'">Monitor</button>
       <span v-if="tab === 'log'" class="cli-tabs-hint">{{ t('redis.cliLogHint') }}</span>
       <span style="flex: 1" />
       <button v-if="tab === 'console'" class="btn btn-ghost btn-sm" :disabled="entries.length === 0" @click="clear">{{ t('redis.cliClear') }}</button>
@@ -318,6 +321,9 @@ onMounted(async () => {
         <button class="btn btn-primary btn-sm" :disabled="!input.trim() || running" @click="run">{{ t('redis.cliRun') }}</button>
       </div>
     </template>
+
+    <RedisLivePanel v-else-if="tab === 'pubsub'" :session-id="props.sessionId" mode="pubsub" />
+    <RedisLivePanel v-else-if="tab === 'monitor'" :session-id="props.sessionId" mode="monitor" />
 
     <div v-else class="cli-log">
       <el-table :data="logRows" size="small" height="100%">

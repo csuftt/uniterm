@@ -1412,3 +1412,66 @@ func (a *App) EsRest(sessionID string, method string, path string, bodyJSON stri
 	}
 	return es.Rest(method, path, bodyJSON)
 }
+
+// ── Redis live streams (Pub/Sub, MONITOR) ──
+
+// RedisSubscribe subscribes to channels — glob patterns when pattern is set
+// — and forwards every publication as a "redis:pubsub" event
+// {requestId, messages:[{kind, channel, payload}]}. RedisUnsubscribe ends
+// it; a final "redis:pubsubDone" {requestId, error?} marks the end. The
+// call returns when the subscription ends.
+func (a *App) RedisSubscribe(sessionID string, channels []string, pattern bool, requestID string) error {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	err = rs.Subscribe(requestID, channels, pattern, func(batch []session.PubsubMessage) {
+		a.emit("redis:pubsub", map[string]any{"requestId": requestID, "messages": batch})
+	})
+	a.emitLiveDone("redis:pubsubDone", requestID, err)
+	return err
+}
+
+func (a *App) RedisUnsubscribe(sessionID, requestID string) error {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	rs.StopLive(requestID)
+	return nil
+}
+
+// RedisMonitor runs MONITOR on a dedicated connection and forwards the
+// server's command stream as "redis:monitor" events
+// {requestId, lines:[{time, db, client, command}]}. RedisMonitorStop ends
+// it; a final "redis:monitorDone" {requestId, error?} marks the end.
+func (a *App) RedisMonitor(sessionID, requestID string) error {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	err = rs.Monitor(requestID, func(batch []session.MonitorLine) {
+		a.emit("redis:monitor", map[string]any{"requestId": requestID, "lines": batch})
+	})
+	a.emitLiveDone("redis:monitorDone", requestID, err)
+	return err
+}
+
+func (a *App) RedisMonitorStop(sessionID, requestID string) error {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	rs.StopLive(requestID)
+	return nil
+}
+
+// emitLiveDone marks the end of a live stream; error is absent when the
+// stream was stopped on purpose.
+func (a *App) emitLiveDone(name, requestID string, err error) {
+	done := map[string]any{"requestId": requestID}
+	if err != nil {
+		done["error"] = err.Error()
+	}
+	a.emit(name, done)
+}
