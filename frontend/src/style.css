@@ -1867,3 +1867,13 @@ button:disabled,
 [data-theme="light"] .sql-str { color: #067d17; }
 [data-theme="light"] .sql-num { color: #1750eb; }
 [data-theme="light"] .sql-com { color: #8c8c8c; font-style: italic; }
+
+/* ── Redis value viewer JSON colors ──────────────────────────────────────
+   Ported from ARDM's JsonEditor (Monaco vs-dark + overrides): string values
+   green #42b983, numbers pink #fc1e70, keys stay near-default (#ebebec on
+   #f3f3f4 in dark — visually plain, exactly like the reference). Scoped to
+   the redis value preview so the tools tab keeps its own scheme. */
+.redis-value-preview .tok-string { color: #42b983; }
+.redis-value-preview .tok-number { color: #fc1e70; }
+.redis-value-preview .tok-key { color: #ebebec; }
+[data-theme="light"] .redis-value-preview .tok-key { color: #111111; }

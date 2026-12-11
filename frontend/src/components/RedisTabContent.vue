@@ -133,7 +133,8 @@
                 <span class="value-size">{{ valueSizeText }}</span>
                 <span v-if="valueFormat === 'json' && !valueIsJson" class="format-warn">{{ t('redis.notJson') }}</span>
               </div>
-              <el-input v-if="valueFormat === 'text'" v-model="stringValue" type="textarea" rows="10" />
+              <el-input v-if="valueFormat === 'Text'" v-model="stringValue" type="textarea" rows="10" />
+              <pre v-else-if="valueFormat === 'Json'" class="value-preview redis-value-preview"><code v-html="jsonPreviewHtml" /></pre>
               <pre v-else class="value-preview">{{ formattedValue }}</pre>
             </template>
 
@@ -373,6 +374,7 @@ import { msg } from '../services/message'
 import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
+import { highlightJSON } from '../utils/jsonHighlight'
 import { bufToHex, bytesToBase64, formatByteSize, isJsonText, prettyJson, utf8Bytes } from '../utils/redisValue'
 import { SaveFileDialog, WriteFileBase64 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import RedisInfoPanel from './RedisInfoPanel.vue'
@@ -626,6 +628,8 @@ const formattedValue = computed(() => {
   }
 })
 const valueSizeText = computed(() => formatByteSize(utf8Bytes(stringValue.value).length))
+// Json view renders ARDM-colored syntax highlighting (styles in style.css).
+const jsonPreviewHtml = computed(() => highlightJSON(formattedValue.value))
 const hashEntries = ref<FieldEntry[]>([])
 const listEntries = ref<string[]>([])
 const setEntries = ref<string[]>([])
