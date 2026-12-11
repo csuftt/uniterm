@@ -1,5 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { splitRedisCommand } from './redisCommand'
+import { parseCommandLines, splitRedisCommand } from './redisCommand'
+
+describe('parseCommandLines', () => {
+  it('reads one command per line and skips blanks and comments', () => {
+    const file = '# a dump\nSET a 1\n\n  GET a  \n# end\n'
+    expect(parseCommandLines(file)).toEqual([['SET', 'a', '1'], ['GET', 'a']])
+  })
+
+  it('accepts CRLF files and quoted values with spaces', () => {
+    expect(parseCommandLines('SET k "a b"\r\nDEL k\r\n')).toEqual([['SET', 'k', 'a b'], ['DEL', 'k']])
+  })
+
+  it('joins a quoted value that spans lines', () => {
+    expect(parseCommandLines('SET k "first\nsecond"')).toEqual([['SET', 'k', 'first\nsecond']])
+  })
+
+  it('refuses a file with an unterminated quote instead of running it', () => {
+    expect(() => parseCommandLines('SET a 1\nGET "oops')).toThrow('unterminated quote')
+    expect(() => parseCommandLines('SET a 1\nGET "oops\n')).toThrow('unterminated quote')
+  })
+
+  it('returns nothing for an empty file', () => {
+    expect(parseCommandLines('')).toEqual([])
+    expect(parseCommandLines('\n\n# only a comment\n')).toEqual([])
+  })
+})
 
 describe('splitRedisCommand', () => {
   it('splits on whitespace and ignores extra spaces', () => {

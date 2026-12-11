@@ -1475,3 +1475,28 @@ func (a *App) emitLiveDone(name, requestID string, err error) {
 	}
 	a.emit(name, done)
 }
+
+// ── Redis hash field TTL (7.4+) ──
+
+// RedisHashFieldTTL returns the remaining TTL, in seconds, of the given
+// hash fields (-1 no expiry, -2 the field does not exist).
+func (a *App) RedisHashFieldTTL(sessionID, key string, fields []string) ([]int64, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.HashFieldTTL(key, fields)
+}
+
+// RedisHashFieldExpire sets the TTL of hash fields, or clears it when
+// seconds is negative.
+func (a *App) RedisHashFieldExpire(sessionID, key string, fields []string, seconds int64) ([]int64, error) {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return nil, err
+	}
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.HashFieldExpire(key, fields, seconds)
+}

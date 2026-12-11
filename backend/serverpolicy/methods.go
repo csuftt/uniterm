@@ -464,6 +464,8 @@ var Methods = map[string]Group{
 	"RedisGetSortedSetRange":         GroupRemote,
 	"RedisGetString":                 GroupRemote,
 	"RedisHashDel":                   GroupRemote,
+	"RedisHashFieldExpire":           GroupRemote,
+	"RedisHashFieldTTL":              GroupRemote,
 	"RedisHashSet":                   GroupRemote,
 	"RedisHashSetMany":               GroupRemote,
 	"RedisKeyExists":                 GroupRemote,

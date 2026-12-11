@@ -4,10 +4,10 @@
 // the session's command log — what the GUI and the console issued.
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { RedisCommandCatalog, RedisCommandLog, RedisExecute } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { OpenFileDialog, ReadFileBase64, RedisCommandCatalog, RedisCommandLog, RedisExecute } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
-import { splitRedisCommand } from '../utils/redisCommand'
+import { parseCommandLines, splitRedisCommand } from '../utils/redisCommand'
 import { isJsonText, prettyJson } from '../utils/redisValue'
 import { highlightJSON } from '../utils/jsonHighlight'
 import RedisLivePanel from './RedisLivePanel.vue'
@@ -100,9 +100,16 @@ async function run() {
   }
   if (state.history[state.history.length - 1] !== line) state.history.push(line)
   historyPos.value = -1
+  input.value = ''
+  await execute(args, line)
+}
+
+// execute runs one command through the same checks as typed input (blocked
+// commands, read-only policy, dangerous-command confirmation) and appends
+// its result to the output. True when the command did not fail.
+async function execute(args: string[], line: string): Promise<boolean> {
   const entry = reactive<Entry>({ cmd: line, pending: true, ms: 0 })
   state.entries.push(entry)
-  input.value = ''
   scrollToEnd()
   running.value = true
   try {
@@ -118,11 +125,55 @@ async function run() {
   } catch (e: any) {
     if (e === 'cancel' || e === 'close') entry.error = t('redis.cliCancelled')
     else entry.error = e?.message || String(e)
+    return false
   } finally {
     entry.pending = false
     running.value = false
     scrollToEnd()
   }
+  return true
+}
+
+// ── Import a file of commands (a redis-cli dump: one command per line) ──
+
+function decodeBase64(b64: string): string {
+  const binary = atob(b64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new TextDecoder().decode(bytes)
+}
+
+async function importCommandFile() {
+  if (running.value) return
+  let commands: string[][] = []
+  let name = ''
+  try {
+    const path = await OpenFileDialog()
+    if (!path) return
+    name = path.replace(/[\\/]+/g, '/').split('/').pop() || path
+    commands = parseCommandLines(decodeBase64(await ReadFileBase64(path)))
+  } catch (e: any) {
+    msg.error(e?.message || String(e))
+    return
+  }
+  if (commands.length === 0) {
+    msg.warning(t('redis.cliImportEmpty'))
+    return
+  }
+  try {
+    await ElMessageBox.confirm(t('redis.cliImportConfirm', { n: commands.length, name }), t('redis.cliImport'), {
+      confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning',
+    })
+  } catch { return }
+  // One after another, each with the usual checks and its own result line;
+  // a failure does not stop the rest.
+  let ok = 0
+  let failed = 0
+  for (const args of commands) {
+    if (await execute(args, args.join(' '))) ok++
+    else failed++
+  }
+  msg.success(t('redis.cliImportDone', { ok, failed }))
 }
 
 // ── input history (↑ / ↓) ────────────────────────────────────────────────
@@ -258,6 +309,7 @@ onMounted(async () => {
       <button class="cli-tab" :class="{ active: tab === 'monitor' }" @click="tab = 'monitor'">Monitor</button>
       <span v-if="tab === 'log'" class="cli-tabs-hint">{{ t('redis.cliLogHint') }}</span>
       <span style="flex: 1" />
+      <button v-if="tab === 'console'" class="btn btn-ghost btn-sm" :disabled="running" @click="importCommandFile">{{ t('redis.cliImport') }}</button>
       <button v-if="tab === 'console'" class="btn btn-ghost btn-sm" :disabled="entries.length === 0" @click="clear">{{ t('redis.cliClear') }}</button>
     </div>
 

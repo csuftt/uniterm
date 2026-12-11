@@ -91,3 +91,31 @@ export function splitRedisCommand(line: string): string[] {
   if (has) out.push(cur)
   return out
 }
+
+// parseCommandLines reads a file of commands (a redis-cli dump: one command
+// per line). Blank lines and `#` comments are skipped; a quoted value that
+// spans lines is joined before splitting. A line that still does not split
+// throws, so the caller can refuse the file instead of running it halfway.
+export function parseCommandLines(text: string): string[][] {
+  const lines = text.split(/\r?\n/)
+  const out: string[][] = []
+  let i = 0
+  while (i < lines.length) {
+    let line = lines[i].trim()
+    i++
+    if (!line || line.startsWith('#')) continue
+    for (;;) {
+      try {
+        const args = splitRedisCommand(line)
+        if (args.length > 0) out.push(args)
+        break
+      } catch (e) {
+        const unterminated = String((e as Error)?.message).includes('unterminated quote')
+        if (!unterminated || i >= lines.length) throw e
+        line += '\n' + lines[i]
+        i++
+      }
+    }
+  }
+  return out
+}

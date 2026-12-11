@@ -205,6 +205,13 @@
                     <el-input v-model="hashEntries[$index].value" size="small" type="textarea" :rows="1" autosize />
                   </template>
                 </el-table-column>
+                <el-table-column v-if="hashTTLSupported" :label="t('redis.hashFieldTtl')" :width="uiPx(110)">
+                  <template #default="{ $index }">
+                    <button class="hash-ttl" :title="t('redis.hashFieldTtlSet')" :disabled="!hashEntries[$index].field" @click="onEditFieldTTL($index)">
+                      {{ fieldTTLText(hashEntries[$index].field) }}
+                    </button>
+                  </template>
+                </el-table-column>
                 <el-table-column :width="uiPx(50)">
                   <template #default="{ $index }">
                     <button class="btn btn-ghost btn-icon btn-sm danger" title="Delete" @click="hashEntries.splice($index, 1)"><Trash2 :size="'0.875rem'" /></button>
@@ -457,6 +464,8 @@ import {
   RedisScanCollection,
   RedisStreamRange,
   RedisHashSetMany,
+  RedisHashFieldTTL,
+  RedisHashFieldExpire,
   RedisApplyListEdits,
   RedisGetKeyInfo,
   RedisGetString,
@@ -761,6 +770,7 @@ async function loadCollectionPage(reset: boolean) {
     setEntries.value = []
     zsetEntries.value = []
     colOrig = new Map()
+    hashFieldTTL.value = new Map()
     col.value.cursor = 0
     col.value.done = false
     col.value.pattern = normalizeRedisPattern(colSearch.value)
@@ -782,11 +792,70 @@ async function loadCollectionPage(reset: boolean) {
       const [id, value] = snapshotOf(kind, r)
       colOrig.set(id, value)
     }
+    if (kind === 'hash') await loadFieldTTLs(hashEntries.value.map(e => e.field).filter(Boolean))
     colRev.value++
   } catch (e: any) {
     msg.error(`Load failed: ${e?.message || e}`)
   } finally {
     col.value.loading = false
+  }
+}
+
+// ── Hash field TTL (Redis 7.4+): remaining seconds per loaded field ─────
+// -1 = no expiry, -2 = the field no longer exists. Servers without HTTL
+// (pre 7.4) simply hide the column.
+const hashFieldTTL = ref(new Map<string, number>())
+const hashTTLSupported = ref(true)
+
+async function loadFieldTTLs(fields: string[]) {
+  if (!hashTTLSupported.value || fields.length === 0 || selectedKey.value === null) return
+  try {
+    const ttls = await RedisHashFieldTTL(props.sessionId, selectedKey.value, fields)
+    const next = new Map(hashFieldTTL.value)
+    ;(ttls || []).forEach((v: number, i: number) => {
+      if (fields[i] !== undefined) next.set(fields[i], Number(v))
+    })
+    hashFieldTTL.value = next
+  } catch (e: any) {
+    if (/unknown command|wrong number of arguments|no such/i.test(String(e?.message))) hashTTLSupported.value = false
+  }
+}
+
+function fieldTTLText(field: string): string {
+  if (!field) return '—'
+  const ttl = hashFieldTTL.value.get(field)
+  if (ttl === undefined) return '…'
+  if (ttl === -1) return t('redis.hashFieldTtlNone')
+  if (ttl === -2) return t('redis.hashFieldTtlMissing')
+  return `${ttl}s`
+}
+
+async function onEditFieldTTL(index: number) {
+  const field = hashEntries.value[index]?.field
+  const key = selectedKey.value
+  if (!field || key === null) return
+  const current = hashFieldTTL.value.get(field) ?? -1
+  let seconds: number
+  try {
+    const { value } = await ElMessageBox.prompt(t('redis.hashFieldTtlPrompt', { field }), t('redis.hashFieldTtl'), {
+      confirmButtonText: t('common.confirm'),
+      cancelButtonText: t('common.cancel'),
+      inputValue: current > 0 ? String(current) : '',
+      inputPattern: /^-?\d+$/,
+      inputErrorMessage: t('redis.hashFieldTtlInvalid'),
+    })
+    seconds = Number(value)
+  } catch { return }
+  if (!Number.isInteger(seconds) || seconds < -1) {
+    msg.warning(t('redis.hashFieldTtlInvalid'))
+    return
+  }
+  try {
+    await RedisHashFieldExpire(props.sessionId, key, [field], seconds)
+    await loadFieldTTLs([field])
+    msg.success(t('redis.hashFieldTtlUpdated'))
+  } catch (e: any) {
+    msg.error(`${e?.message || e}`)
   }
 }
 
@@ -1164,6 +1233,7 @@ async function onSelectKey(info: RedisKeyInfo) {
       default: {
         // hash / list / set / zset: the first page only (loadCollectionPage).
         colSearch.value = ''
+        hashTTLSupported.value = true
         await loadCollectionPage(true)
         break
       }
@@ -1652,6 +1722,23 @@ watch(() => props.sessionId, async (newId) => {
 .nav-cursor {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
+}
+/* Hash field TTL cell: looks like text, acts as a button. */
+.hash-ttl {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.hash-ttl:hover:not(:disabled) {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.hash-ttl:disabled {
+  cursor: default;
 }
 /* Multi-select: the checkbox in front of each row and the selection bar. */
 .row-check {

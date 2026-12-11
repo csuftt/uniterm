@@ -353,3 +353,36 @@ func (s *RedisSession) HashSetMany(key string, pairs [][]string) error {
 	_, err := s.do(30*time.Second, "HSET", args...)
 	return err
 }
+
+// ── Hash field TTL (Redis 7.4+) ──────────────────────────────────────────
+
+// HashFieldTTL returns the remaining time to live, in seconds, of each hash
+// field (HTTL): -1 no expiry, -2 the field does not exist, -3 the hash does
+// not exist.
+func (s *RedisSession) HashFieldTTL(key string, fields []string) ([]int64, error) {
+	if len(fields) == 0 {
+		return []int64{}, nil
+	}
+	args := []interface{}{key, "FIELDS", len(fields)}
+	args = append(args, toArgs(fields)...)
+	return redis.Int64s(s.do(10*time.Second, "HTTL", args...))
+}
+
+// HashFieldExpire sets the TTL of hash fields in seconds (HEXPIRE); a
+// negative value clears it instead (HPERSIST). The result holds the
+// per-field status code of the command.
+func (s *RedisSession) HashFieldExpire(key string, fields []string, seconds int64) ([]int64, error) {
+	if len(fields) == 0 {
+		return []int64{}, nil
+	}
+	cmd := "HEXPIRE"
+	args := []interface{}{key}
+	if seconds >= 0 {
+		args = append(args, seconds)
+	} else {
+		cmd = "HPERSIST"
+	}
+	args = append(args, "FIELDS", len(fields))
+	args = append(args, toArgs(fields)...)
+	return redis.Int64s(s.do(10*time.Second, cmd, args...))
+}

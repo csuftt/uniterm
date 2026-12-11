@@ -193,3 +193,31 @@ func TestHashSetMany(t *testing.T) {
 		t.Fatalf("no-op: %v", err)
 	}
 }
+
+func TestHashFieldTTL(t *testing.T) {
+	mr := newTestRedis(t, "")
+	s := newTestSession(t, mr, "")
+	mr.HSet("h", "a", "1", "b", "2")
+
+	// -1 = no expiry, -2 = the field does not exist.
+	ttls, err := s.HashFieldTTL("h", []string{"a", "b", "zz"})
+	if err != nil || fmt.Sprint(ttls) != "[-1 -1 -2]" {
+		t.Fatalf("httl: %v %v", ttls, err)
+	}
+	if _, err = s.HashFieldExpire("h", []string{"a"}, 100); err != nil {
+		t.Fatalf("hexpire: %v", err)
+	}
+	if ttls, err = s.HashFieldTTL("h", []string{"a", "b"}); err != nil || ttls[0] <= 0 || ttls[0] > 100 || ttls[1] != -1 {
+		t.Fatalf("httl after hexpire: %v %v", ttls, err)
+	}
+	// A negative value clears the expiry (HPERSIST).
+	if _, err = s.HashFieldExpire("h", []string{"a"}, -1); err != nil {
+		t.Fatalf("hpersist: %v", err)
+	}
+	if ttls, err = s.HashFieldTTL("h", []string{"a"}); err != nil || ttls[0] != -1 {
+		t.Fatalf("httl after hpersist: %v %v", ttls, err)
+	}
+	if ttls, err = s.HashFieldTTL("h", nil); err != nil || len(ttls) != 0 {
+		t.Fatalf("no fields: %v %v", ttls, err)
+	}
+}
