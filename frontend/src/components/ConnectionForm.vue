@@ -142,6 +142,24 @@
             <el-form-item v-if="form.type === 'redis' && form.redisMode === 'cluster'" :label="' '">
               <div class="field-hint">{{ t('conn.redisClusterHint') }}</div>
             </el-form-item>
+            <el-form-item v-if="form.type === 'redis'" :label="t('conn.redisUseSsl')">
+              <el-switch v-model="form.redisUseSsl" />
+            </el-form-item>
+            <el-form-item v-if="form.type === 'redis' && form.redisUseSsl" :label="t('conn.redisSkipVerify')">
+              <div class="nla-row">
+                <el-switch v-model="form.redisSkipVerify" />
+                <span class="field-hint hint-after-switch">{{ t('conn.redisSkipVerifyHint') }}</span>
+              </div>
+            </el-form-item>
+            <el-form-item v-if="form.type === 'redis'" :label="t('conn.redisUseSsl')">
+              <el-switch v-model="form.redisUseSsl" />
+            </el-form-item>
+            <el-form-item v-if="form.type === 'redis' && form.redisUseSsl" :label="t('conn.redisSkipVerify')">
+              <div class="nla-row">
+                <el-switch v-model="form.redisSkipVerify" />
+                <span class="field-hint hint-after-switch">{{ t('conn.redisSkipVerifyHint') }}</span>
+              </div>
+            </el-form-item>
             <el-form-item :label="form.type === 's3' ? 'Endpoint' : form.type === 'webdav' || form.type === 'web' ? 'URL' : t('conn.host')" :required="form.type !== 'web'" v-if="!isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'k8s' && form.type !== 'container' && !isRedisSentinel">
               <div class="host-port-row">
                 <el-input ref="hostInputRef" v-model="form.host" class="host-input" :class="{ 'host-input-full': form.type === 's3' || form.type === 'webdav' || form.type === 'web' }" :placeholder="form.type === 's3' ? 'e.g. https://s3.amazonaws.com' : form.type === 'webdav' ? 'https://dav.example.com/dav/' : form.type === 'web' ? t('conn.webUrlPlaceholder') : t('conn.hostPlaceholder')" />
@@ -1409,6 +1427,10 @@ const form = reactive<ConnectionConfig>({
   redisMasterName: '',
   redisSentinels: '',
   redisKeySeparator: ':',
+  redisUseSsl: false,
+  redisSkipVerify: false,
+  redisUseSsl: false,
+  redisSkipVerify: false,
   sentinelUser: '',
   sentinelPassword: '',
   postLoginScript: '',
@@ -1899,6 +1921,10 @@ function resetForm() {
   form.redisMasterName = ''
   form.redisSentinels = ''
   form.redisKeySeparator = ':'
+  form.redisUseSsl = false
+  form.redisSkipVerify = false
+  form.redisUseSsl = false
+  form.redisSkipVerify = false
   form.sentinelUser = ''
   form.sentinelPassword = ''
   form.postLoginScript = ''

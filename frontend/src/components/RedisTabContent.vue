@@ -14,7 +14,7 @@
           <el-select v-model="currentDb" size="small" style="width: 8rem; flex-shrink: 0" @change="onSwitchDB">
             <el-option v-for="n in dbCount" :key="n-1" :label="`${n-1} (${dbSizes[n-1] ?? '?'})`" :value="n-1" />
           </el-select>
-          <el-input v-model="scanPattern" size="small" :placeholder="t('redis.searchPlaceholder')" style="flex: 1; min-width: 5.0rem" @keyup.enter="onScan" />
+          <el-input ref="searchInputRef" v-model="scanPattern" size="small" :placeholder="t('redis.searchPlaceholder')" style="flex: 1; min-width: 5.0rem" @keyup.enter="onScan" />
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="onScan" style="flex-shrink: 0"><RefreshCw :size="'0.875rem'" /></button>
           <button class="btn btn-ghost btn-icon btn-sm" :title="treeMode ? t('redis.flatView') : t('redis.treeView')" @click="treeMode = !treeMode" style="flex-shrink: 0">
             <FolderTree :size="'0.875rem'" v-if="!treeMode" />
@@ -23,21 +23,26 @@
           <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'info' }" :title="t('redis.infoPanel')" @click="rightView = rightView === 'info' ? 'value' : 'info'" style="flex-shrink: 0">
             <Info :size="'0.875rem'" />
           </button>
+          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'slowlog' }" :title="t('redis.slowLog')" @click="rightView = rightView === 'slowlog' ? 'value' : 'slowlog'" style="flex-shrink: 0">
+            <History :size="'0.875rem'" />
+          </button>
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('redis.newKey')" @click="onShowNewKeyDialog" style="flex-shrink: 0"><Plus :size="'0.875rem'" /></button>
         </div>
 
         <!-- Key tree / flat list -->
-        <div class="redis-key-list">
+        <div ref="keyListEl" class="redis-key-list" tabindex="0" @keydown="onKeyListKeydown">
           <div v-if="keys.length === 0 && !scanning && !loading" class="redis-placeholder">{{ t('redis.noKeys') }}</div>
           <template v-else-if="treeMode">
             <!-- Rows render directly in the template (the DB tree's mode) so
                  the scoped .db-header/.table-item styles actually reach them.
                  visibleTreeRows is the tree flattened depth-first to the
                  folders currently expanded; indentation is a per-depth pad. -->
-            <template v-for="row in visibleTreeRows" :key="row.node.id">
+            <template v-for="(row, navIdx) in visibleTreeRows" :key="row.node.id">
               <div
                 v-if="row.node.children.length > 0"
                 class="db-header"
+                :class="{ 'nav-cursor': navIndex === navIdx }"
+                :data-nav="navIdx"
                 :style="{ paddingLeft: (8 + row.depth * 18) + 'px' }"
                 @click="onToggleFolder(row.node.id)"
                 @contextmenu.prevent="openFolderCtx(row.node, $event)"
@@ -52,7 +57,8 @@
               <div
                 v-else
                 class="table-item"
-                :class="{ selected: selectedKey === row.node.keyName }"
+                :class="{ selected: selectedKey === row.node.keyName, 'nav-cursor': navIndex === navIdx }"
+                :data-nav="navIdx"
                 :style="{ paddingLeft: (8 + row.depth * 18) + 'px' }"
                 @click="onSelectTreeKey(row.node)"
                 @contextmenu.prevent="openKeyCtx(row.node, $event)"
@@ -65,10 +71,11 @@
           </template>
           <template v-else>
             <div
-              v-for="keyInfo in keys"
+              v-for="(keyInfo, navIdx) in keys"
               :key="keyInfo.name"
               class="table-item"
-              :class="{ selected: selectedKey === keyInfo.name }"
+              :class="{ selected: selectedKey === keyInfo.name, 'nav-cursor': navIndex === navIdx }"
+              :data-nav="navIdx"
               @click="onSelectKey(keyInfo)"
               @contextmenu.prevent="openKeyCtx({ id: keyInfo.name, label: keyInfo.name, count: 1, children: [], keyName: keyInfo.name, keyType: keyInfo.type } as KeyNode, $event)"
             >
@@ -80,7 +87,7 @@
         </div>
 
         <!-- Result summary (full-keyspace search; no cursor pagination) -->
-        <div class="redis-pagination">
+        <div class="redis-pagination" :title="t('redis.hotkeysHint')">
           <span class="result-count">{{ t('redis.scanCount', { n: keys.length }) }}</span>
           <span v-if="scanning" class="scan-truncated">{{ t('redis.toolsScanning') }}</span>
           <span v-if="scanTruncated" class="scan-truncated">{{ t('redis.scanTruncated', { n: SCAN_MAX }) }}</span>
@@ -94,6 +101,7 @@
       <div class="redis-right">
         <!-- Server info dashboard / folder tools (delete list, memory scan) -->
         <RedisInfoPanel v-if="rightView === 'info'" :session-id="props.sessionId" />
+        <RedisSlowLogPanel v-else-if="rightView === 'slowlog'" :session-id="props.sessionId" />
         <RedisFolderTools
           v-else-if="rightView === 'tools'"
           :session-id="props.sessionId"
@@ -377,11 +385,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, onUnmounted } from 'vue'
+import { ref, watch, computed, nextTick, onUnmounted } from 'vue'
 import { Events } from '@wailsio/runtime'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
-import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy } from '@lucide/vue'
+import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy, History } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
 import { highlightJSON } from '../utils/jsonHighlight'
@@ -389,6 +397,7 @@ import { bufToHex, bytesToBase64, formatByteSize, isJsonText, prettyJson, utf8By
 import { SaveFileDialog, WriteFileBase64 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import RedisInfoPanel from './RedisInfoPanel.vue'
 import RedisFolderTools from './RedisFolderTools.vue'
+import RedisSlowLogPanel from './RedisSlowLogPanel.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
@@ -533,6 +542,96 @@ const visibleTreeRows = computed<VisibleRow[]>(() => {
   return rows
 })
 
+// ── Keyboard navigation (ARDM-style hot keys) ──────────────────────────
+// The key list is focusable (click or Tab); up/down move a cursor,
+// Right/Enter expand a folder or open a key, Left collapses, Delete removes
+// the key under the cursor, Ctrl/Cmd+F focuses the search box, F5 / Ctrl+R
+// re-scans.
+const keyListEl = ref<HTMLElement | null>(null)
+const searchInputRef = ref<{ focus: () => void } | null>(null)
+const navIndex = ref(-1)
+
+interface NavRow { id: string; folder: boolean; node?: KeyNode; info?: RedisKeyInfo }
+const navRows = computed<NavRow[]>(() => treeMode.value
+  ? visibleTreeRows.value.map(r => ({ id: r.node.id, folder: r.node.children.length > 0, node: r.node }))
+  : keys.value.map(k => ({ id: k.name, folder: false, info: k })))
+const rowKeyName = (r: NavRow) => (r.folder ? undefined : r.node?.keyName ?? r.info?.name)
+
+// Keep the cursor on the row the pointer opened, so keyboard and mouse do
+// not diverge.
+watch([selectedKey, treeMode], () => {
+  if (selectedKey.value === null) return
+  const i = navRows.value.findIndex(r => rowKeyName(r) === selectedKey.value)
+  if (i >= 0) navIndex.value = i
+})
+
+function scrollToNavRow() {
+  nextTick(() => {
+    const i = Math.min(navIndex.value, navRows.value.length - 1)
+    keyListEl.value?.querySelector(`[data-nav="${i}"]`)?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function onKeyListKeydown(e: KeyboardEvent) {
+  const mod = e.ctrlKey || e.metaKey
+  if (mod && (e.key === 'f' || e.key === 'F')) {
+    e.preventDefault()
+    searchInputRef.value?.focus()
+    return
+  }
+  if (e.key === 'F5' || (mod && (e.key === 'r' || e.key === 'R'))) {
+    e.preventDefault()
+    void onScan()
+    return
+  }
+  const rows = navRows.value
+  if (rows.length === 0) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (navIndex.value < 0 && e.key === 'ArrowDown') {
+      // First press lands on the opened key when there is one.
+      const sel = rows.findIndex(r => rowKeyName(r) === selectedKey.value)
+      navIndex.value = sel >= 0 ? sel : 0
+    } else {
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      navIndex.value = Math.min(rows.length - 1, Math.max(0, navIndex.value + step))
+    }
+    scrollToNavRow()
+    return
+  }
+  const cur = rows[navIndex.value]
+  if (!cur) return
+  if (e.key === 'Enter' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    if (cur.folder) {
+      if (expandedFolders.value.has(cur.id)) {
+        // Already open: step onto its first child.
+        navIndex.value = Math.min(rows.length - 1, navIndex.value + 1)
+      } else {
+        onToggleFolder(cur.id)
+      }
+    } else if (cur.node) {
+      onSelectTreeKey(cur.node)
+    } else if (cur.info) {
+      onSelectKey(cur.info)
+    }
+    scrollToNavRow()
+    return
+  }
+  if (e.key === 'ArrowLeft' && cur.folder && expandedFolders.value.has(cur.id)) {
+    e.preventDefault()
+    onToggleFolder(cur.id)
+    return
+  }
+  if (e.key === 'Delete') {
+    const name = rowKeyName(cur)
+    if (name !== undefined) {
+      e.preventDefault()
+      void deleteKeyByName(name)
+    }
+  }
+}
+
 // Redis key type → icon, mirroring how the DB tree distinguishes tables/views
 // by icon. Shares the .table-icon slot so tree and flat rows stay identical.
 function typeIcon(type?: RedisKeyInfo['type']) {
@@ -607,7 +706,7 @@ const loading = ref(false)
 const scanPattern = ref('')
 // Right panel view: the value editor for a selected key, the server info
 // dashboard (toolbar toggle), or folder tools (delete list / memory scan).
-const rightView = ref<'value' | 'info' | 'tools'>('value')
+const rightView = ref<'value' | 'info' | 'tools' | 'slowlog'>('value')
 const toolsMode = ref<'delete' | 'memory'>('delete')
 const toolsPattern = ref('')
 const currentDb = ref(0)
@@ -762,6 +861,7 @@ async function doScanAll() {
   scanTruncated.value = false
   scanning.value = true
   loading.value = false
+  navIndex.value = -1
   const requestId = `${props.sessionId}#${++scanSeq}`
   const pattern = normalizeRedisPattern(scanPattern.value)
 
@@ -1297,6 +1397,12 @@ watch(() => props.sessionId, async (newId) => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Keyboard cursor row (the list itself keeps no focus ring). */
+.redis-key-list:focus { outline: none; }
+.nav-cursor {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 /* Tree context menu (ARDM-style). */
 .redis-ctx-menu {

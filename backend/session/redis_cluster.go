@@ -112,7 +112,7 @@ func clusterInfoEnabled(reply interface{}, err error) bool {
 // tolerance Another Redis Desktop shows, instead of failing the connect.
 func (s *RedisSession) connectCluster(config ConnectionConfig) error {
 	seed := fmt.Sprintf("%s:%d", config.Host, config.Port)
-	opts := redigoDialOptions(config.User, config.Password, config.Proxy)
+	opts := redigoDialOptions(config.User, config.Password, config.Proxy, config.RedisUseSSL, config.RedisSkipVerify)
 	conn, err := redis.Dial("tcp", seed, opts...)
 	if err != nil {
 		return fmt.Errorf("redis cluster seed %s: %w", seed, err)
@@ -149,7 +149,7 @@ func (s *RedisSession) connectCluster(config ConnectionConfig) error {
 // per-master pools (new masters get pools; retired masters get closed).
 func (s *RedisSession) refreshClusterSlots() error {
 	seed := s.seedAddr()
-	opts := redigoDialOptions(s.clusterCfg.User, s.clusterCfg.Password, s.clusterCfg.Proxy)
+	opts := redigoDialOptions(s.clusterCfg.User, s.clusterCfg.Password, s.clusterCfg.Proxy, s.clusterCfg.RedisUseSSL, s.clusterCfg.RedisSkipVerify)
 	conn, err := redis.Dial("tcp", seed, opts...)
 	if err != nil {
 		return fmt.Errorf("redis cluster slots: %w", err)
@@ -215,7 +215,7 @@ func (s *RedisSession) clusterPool(addr string) *redis.Pool {
 	cfg := s.clusterCfg
 	return &redis.Pool{
 		Dial: func() (redis.Conn, error) {
-			opts := redigoDialOptions(cfg.User, cfg.Password, cfg.Proxy)
+			opts := redigoDialOptions(cfg.User, cfg.Password, cfg.Proxy, cfg.RedisUseSSL, cfg.RedisSkipVerify)
 			return redis.Dial("tcp", addr, opts...)
 		},
 		TestOnBorrow: testOnBorrow,

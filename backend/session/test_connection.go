@@ -307,12 +307,12 @@ func probeRedis(config ConnectionConfig) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("redis sentinel: resolve master: %w", err)
 		}
-		conn, err = redis.Dial("tcp", masterAddr, redigoDialOptions(config.User, config.Password, config.Proxy)...)
+		conn, err = redis.Dial("tcp", masterAddr, redigoDialOptions(config.User, config.Password, config.Proxy, config.RedisUseSSL, config.RedisSkipVerify)...)
 	} else {
 		addr := fmt.Sprintf("%s:%d", config.Host, config.Port)
 		// Standalone dials honor the proxy; sentinel dial options are wired
 		// into the sentinel Dial above.
-		conn, err = redis.Dial("tcp", addr, redigoDialOptions(config.User, config.Password, config.Proxy)...)
+		conn, err = redis.Dial("tcp", addr, redigoDialOptions(config.User, config.Password, config.Proxy, config.RedisUseSSL, config.RedisSkipVerify)...)
 	}
 	if err != nil {
 		return "", fmt.Errorf("redis dial: %w", err)

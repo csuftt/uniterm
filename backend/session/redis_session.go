@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -51,7 +52,7 @@ type FieldEntry struct {
 // ScoredMember represents a sorted-set member with its score.
 type ScoredMember struct {
 	Score  float64 `json:"score"`
-	Member  string  `json:"member"`
+	Member string  `json:"member"`
 }
 
 // RedisSession implements the Session interface for Redis connections using
@@ -88,8 +89,12 @@ func NewRedisSession(id string) *RedisSession {
 	}
 }
 
-// redigoDialOptions builds the dial options shared by every connection mode.
-func redigoDialOptions(user, password string, upstream *SocksProxy) []redis.DialOption {
+// redigoDialOptions builds the dial options shared by every connection mode
+// (standalone, sentinel master, cluster nodes, the connection probe). With
+// useSSL the TCP stream — or the proxy's stream when a proxy is configured —
+// is wrapped in TLS before RESP starts; the certificate is verified against
+// the system roots unless skipVerify is set for self-signed servers.
+func redigoDialOptions(user, password string, upstream *SocksProxy, useSSL, skipVerify bool) []redis.DialOption {
 	opts := []redis.DialOption{
 		redis.DialConnectTimeout(10 * time.Second),
 		redis.DialReadTimeout(30 * time.Second),
@@ -101,19 +106,51 @@ func redigoDialOptions(user, password string, upstream *SocksProxy) []redis.Dial
 	if password != "" {
 		opts = append(opts, redis.DialPassword(password))
 	}
-	if upstream != nil {
+	if upstream != nil || useSSL {
 		proxyDial := ProxyDialFunc(upstream)
 		opts = append(opts, redis.DialNetDial(func(network, addr string) (net.Conn, error) {
-			return proxyDial(context.Background(), network, addr)
+			if upstream != nil {
+				conn, err := proxyDial(context.Background(), network, addr)
+				if err != nil || !useSSL {
+					return conn, err
+				}
+				return wrapTLS(conn, addr, skipVerify)
+			}
+			dialer := &net.Dialer{Timeout: 10 * time.Second}
+			conn, err := dialer.DialContext(context.Background(), network, addr)
+			if err != nil || !useSSL {
+				return conn, err
+			}
+			return wrapTLS(conn, addr, skipVerify)
 		}))
 	}
 	return opts
 }
 
+// wrapTLS performs the TLS handshake on an established stream. The address
+// host becomes the verification name (IP SANs / hostname on the certificate).
+func wrapTLS(conn net.Conn, addr string, skipVerify bool) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	tlsConn := tls.Client(conn, &tls.Config{
+		ServerName:         host,
+		InsecureSkipVerify: skipVerify, //nolint:gosec // explicit user opt-in for self-signed servers
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("redis tls handshake with %s: %w (turn SSL off if this server does not use TLS)", addr, err)
+	}
+	return tlsConn, nil
+}
+
 // dialWithDB dials a Redis connection and re-selects the session's database
 // index, so pooled connections land on the same db as the live ones.
-func dialWithDB(s *RedisSession, network, addr string, upstream *SocksProxy, user, password string) (redis.Conn, error) {
-	opts := redigoDialOptions(user, password, upstream)
+func dialWithDB(s *RedisSession, network, addr string, upstream *SocksProxy, user, password string, useSSL, skipVerify bool) (redis.Conn, error) {
+	opts := redigoDialOptions(user, password, upstream, useSSL, skipVerify)
 	conn, err := redis.Dial(network, addr, opts...)
 	if err != nil {
 		return nil, err
@@ -202,7 +239,7 @@ func (s *RedisSession) standalonePool(config ConnectionConfig) *redis.Pool {
 	addr := fmt.Sprintf("%s:%d", config.Host, config.Port)
 	return &redis.Pool{
 		Dial: func() (redis.Conn, error) {
-			return dialWithDB(s, "tcp", addr, config.Proxy, config.User, config.Password)
+			return dialWithDB(s, "tcp", addr, config.Proxy, config.User, config.Password, config.RedisUseSSL, config.RedisSkipVerify)
 		},
 		TestOnBorrow: testOnBorrow,
 	}
@@ -241,7 +278,7 @@ func (s *RedisSession) sentinelPool(config ConnectionConfig, addrs []string) *re
 			if err != nil {
 				return nil, fmt.Errorf("redis sentinel: resolve master: %w", err)
 			}
-			return dialWithDB(s, "tcp", masterAddr, config.Proxy, config.User, config.Password)
+			return dialWithDB(s, "tcp", masterAddr, config.Proxy, config.User, config.Password, config.RedisUseSSL, config.RedisSkipVerify)
 		},
 		TestOnBorrow: testOnBorrow,
 	}

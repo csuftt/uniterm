@@ -83,10 +83,10 @@ type ConnectionConfig struct {
 	// connections to different environments can be told apart at a glance.
 	// Empty means no tint.
 	Color string `json:"color,omitempty"`
-	Type   string `json:"type"`
-	Host   string `json:"host"`
-	Port   int    `json:"port"`
-	User   string `json:"user"`
+	Type  string `json:"type"`
+	Host  string `json:"host"`
+	Port  int    `json:"port"`
+	User  string `json:"user"`
 	// SSHAlgorithms customizes the negotiated algorithms for SSH-based
 	// sessions. nil keeps the compatible default.
 	SSHAlgorithms *SSHAlgoConfig `json:"sshAlgorithms,omitempty"`
@@ -194,6 +194,11 @@ type ConnectionConfig struct {
 	RedisSentinels   string `json:"redisSentinels,omitempty"`   // comma-separated sentinel host:port list
 	SentinelUser     string `json:"sentinelUser,omitempty"`     // Sentinel ACL user (optional)
 	SentinelPassword string `json:"sentinelPassword,omitempty"` // Sentinel requirepass (optional)
+	// Redis TLS: wrap the connection in TLS (standalone, sentinel master and
+	// every cluster node). RedisSkipVerify skips certificate verification for
+	// self-signed servers.
+	RedisUseSSL     bool `json:"redisUseSsl,omitempty"`
+	RedisSkipVerify bool `json:"redisSkipVerify,omitempty"`
 	// RedisKeySeparator splits keys into a folder tree in the Redis browser.
 	// Defaults to ":" when empty; set to a character that never appears in
 	// keys to disable grouping (flat list).
@@ -683,8 +688,8 @@ const (
 	emitStopWait = 2 * time.Second
 )
 
-func (s *baseSession) ID() string            { return s.id }
-func (s *baseSession) Type() string          { return s.sessionType }
+func (s *baseSession) ID() string   { return s.id }
+func (s *baseSession) Type() string { return s.sessionType }
 
 // Readonly reports whether the session was opened with the dbReadonly
 // connection option (client-side write gate).

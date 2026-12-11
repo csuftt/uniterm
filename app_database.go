@@ -597,6 +597,16 @@ func (a *App) RedisServerInfo(sessionID string) ([]session.RedisNodeInfo, error)
 	return rs.ServerInfo()
 }
 
+// RedisSlowLogGet returns the server's slow query log (every master in
+// cluster mode, entries tagged with their node).
+func (a *App) RedisSlowLogGet(sessionID string, count int64) ([]session.SlowLogEntry, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.SlowLogGet(count)
+}
+
 // RedisDeleteByPattern scans keys matching pattern (up to 50000) and deletes
 // them in per-node batches — the "scan and delete the whole folder" action.
 // Returns the number of keys deleted.

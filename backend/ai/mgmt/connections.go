@@ -147,6 +147,8 @@ var connectionTypes = map[string]typeSpec{
 		{"redisMasterName", optString, nil, "sentinel primary group name (sentinel mode)"},
 		{"redisSentinels", optString, nil, "comma-separated sentinel host:port list (sentinel mode)"},
 		{"sentinelUser", optString, nil, "sentinel ACL user (sentinel mode)"},
+		{"redisUseSsl", optBool, nil, "connect over TLS"},
+		{"redisSkipVerify", optBool, nil, "skip TLS certificate verification (self-signed servers)"},
 		{"redisKeySeparator", optString, nil, "separator used to group keys in the browser, default :"},
 	}},
 	"mongodb": {port: 27017, requireHost: true, auth: passwordAuth, options: []optionSpec{
