@@ -131,10 +131,19 @@
                   <el-option v-for="f in valueFormats" :key="f" :label="f" :value="f" />
                 </el-select>
                 <span class="value-size">{{ valueSizeText }}</span>
-                <span v-if="valueFormat === 'json' && !valueIsJson" class="format-warn">{{ t('redis.notJson') }}</span>
+                <span v-if="valueFormat === 'Json' && !valueIsJson" class="format-warn">{{ t('redis.notJson') }}</span>
+                <span style="flex: 1" />
+                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.copy')" @click="copyValue">
+                  <Copy :size="'0.875rem'" />
+                </button>
               </div>
               <el-input v-if="valueFormat === 'Text'" v-model="stringValue" type="textarea" rows="10" />
-              <pre v-else-if="valueFormat === 'Json'" class="value-preview redis-value-preview"><code v-html="jsonPreviewHtml" /></pre>
+              <!-- Json view: editable code editor — transparent textarea over a
+                   live-highlighted mirror (ARDM-style), saved as pretty JSON. -->
+              <div v-else-if="valueFormat === 'Json'" class="code-editor-stack redis-value-preview">
+                <pre ref="highlightLayer" class="code-highlight-layer" aria-hidden="true"><code v-html="jsonPreviewHtml + '\n'" /></pre>
+                <textarea v-model="stringValue" class="code-input-layer" spellcheck="false" wrap="off" @scroll="syncEditorScroll" />
+              </div>
               <pre v-else class="value-preview">{{ formattedValue }}</pre>
             </template>
 
@@ -228,7 +237,7 @@
             <!-- Action buttons -->
             <div class="value-actions">
               <el-button type="primary" size="small" @click="onSave" :loading="saving">{{ t('common.save') }}</el-button>
-              <el-button size="small" @click="onRevert">{{ t('redis.revert') }}</el-button>
+              <el-button v-if="valueDirty" size="small" @click="onRevert">{{ t('redis.revert') }}</el-button>
               <el-button type="danger" size="small" @click="onDeleteKey" :loading="deleting">{{ t('common.delete') }}</el-button>
             </div>
           </div>
@@ -371,7 +380,7 @@ import { ref, watch, computed, onUnmounted } from 'vue'
 import { Events } from '@wailsio/runtime'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
-import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info } from '@lucide/vue'
+import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
 import { highlightJSON } from '../utils/jsonHighlight'
@@ -629,7 +638,36 @@ const formattedValue = computed(() => {
 })
 const valueSizeText = computed(() => formatByteSize(utf8Bytes(stringValue.value).length))
 // Json view renders ARDM-colored syntax highlighting (styles in style.css).
-const jsonPreviewHtml = computed(() => highlightJSON(formattedValue.value))
+const jsonPreviewHtml = computed(() => highlightJSON(stringValue.value))
+
+// Dirty tracking: 撤销 (and its button) only exist once the value differs
+// from what was loaded/saved.
+const loadedValue = ref('')
+const valueDirty = computed(() => stringValue.value !== loadedValue.value)
+
+// Entering the Json view pretty-prints the value in place when valid, so the
+// editable highlighted layer and the raw value stay the same text.
+watch(valueFormat, (f) => {
+  if (f === 'Json' && isJsonText(stringValue.value)) {
+    stringValue.value = prettyJson(stringValue.value) ?? stringValue.value
+  }
+})
+
+const highlightLayer = ref<HTMLElement | null>(null)
+function syncEditorScroll(e: Event) {
+  const src = e.target as HTMLTextAreaElement
+  if (highlightLayer.value) {
+    highlightLayer.value.scrollTop = src.scrollTop
+    highlightLayer.value.scrollLeft = src.scrollLeft
+  }
+}
+
+async function copyValue() {
+  try {
+    await navigator.clipboard.writeText(stringValue.value)
+    msg.success(t('common.copied'))
+  } catch { /* clipboard unavailable */ }
+}
 const hashEntries = ref<FieldEntry[]>([])
 const listEntries = ref<string[]>([])
 const setEntries = ref<string[]>([])
@@ -822,6 +860,7 @@ async function onSelectKey(info: RedisKeyInfo) {
       case 'string': {
         const val = await RedisGetString(props.sessionId, info.name)
         stringValue.value = val || ''
+        loadedValue.value = stringValue.value
         // Auto-suggest the Json view for JSON payloads (ARDM behaviour).
         valueFormat.value = isJsonText(stringValue.value) ? 'Json' : 'Text'
         break
@@ -873,6 +912,7 @@ async function onSave() {
       }
     }
     msg.success(t('redis.saved'))
+    if (keyType === 'string') loadedValue.value = stringValue.value
     const info = await RedisGetKeyInfo(props.sessionId, key)
     if (info) { selectedKeyInfo.value = info; editTTL.value = info.ttl }
   } catch (e: any) { msg.error(`Save failed: ${e?.message || e}`) }
@@ -1355,6 +1395,47 @@ watch(() => props.sessionId, async (newId) => {
   overflow: auto;
   user-select: text;
   cursor: text;
+}
+/* Json editable code editor: transparent textarea stacked over a live
+   highlighted mirror. Both layers share font/padding/whitespace EXACTLY so
+   glyphs align; the textarea carries the caret, the pre carries the colors. */
+.code-editor-stack {
+  position: relative;
+  height: 26rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  overflow: hidden;
+}
+.code-highlight-layer,
+.code-input-layer {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  border: none;
+}
+.code-highlight-layer {
+  color: var(--text-primary);
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+}
+.code-input-layer {
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  color: transparent;
+  caret-color: var(--text-primary);
+  background: transparent;
+  resize: none;
+  outline: none;
 }
 .value-actions {
   display: flex;
