@@ -199,7 +199,7 @@ func TestRedirectTarget(t *testing.T) {
 func TestCommandCatalog(t *testing.T) {
 	kinds := map[string]CommandKind{}
 	for _, c := range CommandCatalog() {
-		kinds[c.Name] = c.Kind
+		kinds[strings.SplitN(c.Name, " ", 2)[0]] = c.Kind
 	}
 	for name, want := range map[string]CommandKind{
 		"GET": CommandRead, "SET": CommandWrite, "CONFIG": CommandAdmin,

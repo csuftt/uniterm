@@ -7,14 +7,14 @@ import { ElMessageBox } from 'element-plus'
 import { OpenFileDialog, ReadFileBase64, RedisCommandCatalog, RedisCommandLog, RedisExecute } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
-import { parseCommandLines, splitRedisCommand } from '../utils/redisCommand'
+import { parseCommandLines, splitRedisCommand, usageTips, type CommandUsage } from '../utils/redisCommand'
 import { isJsonText, prettyJson } from '../utils/redisValue'
 import { highlightJSON } from '../utils/jsonHighlight'
 import RedisLivePanel from './RedisLivePanel.vue'
 
 interface Reply { type: string; value?: string; items?: Reply[]; truncated?: boolean; total?: number }
 interface Entry { cmd: string; pending: boolean; ms: number; reply?: Reply; error?: string }
-interface CatalogItem { name: string; kind: string; hint?: string }
+interface Completion { key: string; usage?: CommandUsage; text?: string }
 interface LogRow {
   time: string; node: string; command: string; ms: string
   repeat: number; error: string; console: boolean
@@ -43,31 +43,53 @@ const input = ref('')
 const running = ref(false)
 const outputEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLInputElement | null>(null)
-const catalog = ref<CatalogItem[]>([])
+const catalog = ref<CommandUsage[]>([])
 
-// ── completion ───────────────────────────────────────────────────────────
+// ── completion (ARDM-style) ───────────────────────────────────────────────
+// The popup opens ABOVE the input — below it is the bottom edge of the panel
+// — and lists the usage lines whose command words start with what was typed
+// (GET key, CONFIG GET parameter), followed by the history entries that
+// contain it.
+const HISTORY_MATCHES = 5
 const dismissedFor = ref('')
-const typedWord = computed(() => input.value.trimStart().toUpperCase())
-const completions = computed(() => {
-  const typed = typedWord.value
-  if (!typed || /\s/.test(input.value) || dismissedFor.value === input.value) return []
-  return catalog.value.filter(c => c.name.startsWith(typed) && c.name !== typed).slice(0, 12)
+const completionEl = ref<HTMLElement | null>(null)
+const completions = computed<Completion[]>(() => {
+  const typed = input.value
+  if (!typed.trim() || dismissedFor.value === typed) return []
+  const out: Completion[] = usageTips(catalog.value, typed).slice(0, 60).map(u => ({ key: u.cmd, usage: u }))
+  const needle = typed.trim().toLowerCase()
+  const seen = new Set<string>()
+  for (let i = state.history.length - 1; i >= 0 && seen.size < HISTORY_MATCHES; i--) {
+    const line = state.history[i]
+    if (line === typed || seen.has(line) || !line.toLowerCase().includes(needle)) continue
+    seen.add(line)
+    out.push({ key: '>' + line, text: line })
+  }
+  return out
 })
 const completionIndex = ref(0)
 watch(completions, () => { completionIndex.value = 0 })
 
-// Once the command word is followed by a space, show how its arguments look.
-const hint = computed(() => {
-  const text = input.value.trimStart()
-  if (!text.endsWith(' ')) return ''
-  const words = text.trim().split(/\s+/)
-  const byName = (n: string) => catalog.value.find(c => c.name === n)?.hint
-  if (words.length === 1) return byName(words[0].toUpperCase()) ?? ''
-  return byName(words.slice(0, 2).join(' ').toUpperCase()) ?? ''
-})
+// typedLength is how much of the usage's command words the input covers;
+// that prefix is emphasised in the list.
+function typedLength(cmd: string): number {
+  return Math.min(input.value.trim().length, cmd.length)
+}
 
-function acceptCompletion(name: string) {
-  input.value = name + ' '
+function keepActiveVisible() {
+  const box = completionEl.value
+  const item = box?.children[completionIndex.value] as HTMLElement | undefined
+  if (!box || !item) return
+  if (item.offsetTop < box.scrollTop) box.scrollTop = item.offsetTop
+  else if (item.offsetTop + item.offsetHeight > box.scrollTop + box.clientHeight) {
+    box.scrollTop = item.offsetTop + item.offsetHeight - box.clientHeight
+  }
+}
+
+// Tab accepts: a usage line fills in its command words, a history entry the
+// whole line.
+function acceptCompletion(c: Completion) {
+  input.value = c.usage ? c.usage.cmd + ' ' : c.text ?? ''
   dismissedFor.value = ''
   inputEl.value?.focus()
 }
@@ -201,13 +223,15 @@ function onKeydown(e: KeyboardEvent) {
       e.preventDefault()
       const n = completions.value.length
       completionIndex.value = (completionIndex.value + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+      keepActiveVisible()
       return
     }
     // Only Tab accepts a completion: Enter always runs what was typed, so a
     // finished "GET" is not rewritten to "GETEX".
     if (e.key === 'Tab') {
       e.preventDefault()
-      acceptCompletion(completions.value[completionIndex.value].name)
+      const c = completions.value[completionIndex.value]
+      if (c) acceptCompletion(c)
       return
     }
     if (e.key === 'Escape') {
@@ -295,7 +319,8 @@ onUnmounted(stopTimer)
 onMounted(async () => {
   inputEl.value?.focus()
   try {
-    catalog.value = (await RedisCommandCatalog()) || []
+    // The binding is untyped: { name: command with subcommand, args, kind }.
+    catalog.value = ((await RedisCommandCatalog()) || []).map((c: any) => ({ cmd: String(c?.name ?? ''), args: String(c?.args ?? '') }))
   } catch { /* completion is optional */ }
 })
 </script>
@@ -356,19 +381,26 @@ onMounted(async () => {
             :placeholder="t('redis.cliPlaceholder')"
             @keydown="onKeydown"
           />
-          <div v-if="completions.length" class="cli-completions">
+          <!-- Opens upward: the input sits on the panel's bottom edge. -->
+          <div v-if="completions.length" ref="completionEl" class="cli-completions">
             <div
               v-for="(c, ci) in completions"
-              :key="c.name"
+              :key="c.key"
               class="cli-completion"
-              :class="{ active: ci === completionIndex }"
-              @mousedown.prevent="acceptCompletion(c.name)"
+              :class="{ active: ci === completionIndex, history: !c.usage }"
+              @mousedown.prevent="acceptCompletion(c)"
+              @mouseenter="completionIndex = ci"
             >
-              <span>{{ c.name }}</span>
-              <span v-if="c.hint" class="cli-completion-hint">{{ c.hint }}</span>
+              <template v-if="c.usage">
+                <!-- The separating space is part of the expression: a bare
+                     " " text node before an interpolation is dropped. -->
+                <span class="cli-completion-cmd"><span class="typed">{{ c.usage.cmd.slice(0, typedLength(c.usage.cmd)) }}</span>{{ c.usage.cmd.slice(typedLength(c.usage.cmd)) }}</span><span v-if="c.usage.args" class="cli-completion-args">{{ ' ' + c.usage.args }}</span>
+              </template>
+              <template v-else>
+                <span class="cli-prompt">›</span>{{ ' ' + c.text }}
+              </template>
             </div>
           </div>
-          <div v-else-if="hint" class="cli-hint">{{ hint }}</div>
         </div>
         <button class="btn btn-primary btn-sm" :disabled="!input.trim() || running" @click="run">{{ t('redis.cliRun') }}</button>
       </div>
@@ -557,48 +589,46 @@ onMounted(async () => {
 .cli-input:focus {
   border-color: var(--accent);
 }
-.cli-hint {
-  position: absolute;
-  right: 0.5rem;
-  top: 0.3rem;
-  color: var(--text-muted);
-  font-family: var(--font-mono, monospace);
-  font-size: 0.7rem;
-  pointer-events: none;
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* Above the input (bottom edge of the panel below it): one usage line per
+   row — command words, then the arguments in muted text. */
 .cli-completions {
   position: absolute;
   left: 0;
   right: 0;
-  top: 1.85rem;
-  z-index: 5;
+  bottom: calc(100% + 0.2rem);
+  z-index: 20;
   background: var(--bg-overlay);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  box-shadow: 0 0.35rem 1rem rgba(0, 0, 0, 0.35);
-  max-height: 18rem;
+  box-shadow: 0 -0.35rem 1rem rgba(0, 0, 0, 0.35);
+  max-height: min(16rem, 40vh);
   overflow: auto;
 }
 .cli-completion {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.15rem 0.6rem;
+  padding: 0.16rem 0.6rem;
   font-family: var(--font-mono, monospace);
   font-size: 0.75rem;
+  line-height: 1.4;
   color: var(--text-primary);
+  white-space: pre-wrap;
   cursor: pointer;
 }
 .cli-completion.active,
 .cli-completion:hover {
   background: var(--bg-hover);
 }
-.cli-completion-hint {
+.cli-completion-cmd {
+  font-weight: 600;
+}
+.cli-completion-cmd .typed {
+  color: var(--accent);
+}
+.cli-completion-args {
   color: var(--text-muted);
+}
+/* A matching history entry: the console prompt in front of the line. */
+.cli-completion.history {
+  color: var(--text-secondary);
 }
 .cli-log {
   flex: 1;

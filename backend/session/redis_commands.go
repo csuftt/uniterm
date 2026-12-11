@@ -7,7 +7,10 @@ package session
 // because they would let a read-only session write: BITOP (writes destkey)
 // and XREADGROUP (advances the group's last-delivered id) are writes.
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // CommandKind classifies a command for the console.
 type CommandKind string
@@ -18,11 +21,13 @@ const (
 	CommandAdmin CommandKind = "admin"
 )
 
-// CommandInfo is one entry of the console's command catalog.
+// CommandInfo is one entry of the console's command catalog: a usage line.
+// Name is the command with its subcommand ("GET", "CONFIG SET"), Args the
+// argument part of the syntax ("key", "parameter value").
 type CommandInfo struct {
 	Name string      `json:"name"`
+	Args string      `json:"args,omitempty"`
 	Kind CommandKind `json:"kind"`
-	Hint string      `json:"hint,omitempty"`
 }
 
 func newCommandSet(names string) map[string]bool {
@@ -34,8 +39,9 @@ func newCommandSet(names string) map[string]bool {
 }
 
 var redisReadCommands = newCommandSet(`
-AUTH COMMAND DBSIZE DUMP ECHO EXISTS GET GETBIT GETRANGE HEXISTS HGET HGETALL
+AUTH COMMAND DBSIZE DUMP ECHO EXISTS GET GETBIT GETRANGE BITCOUNT BITPOS HEXISTS HGET HGETALL
 HKEYS HLEN HMGET HSCAN HVALS INFO KEYS LASTSAVE LINDEX LLEN LRANGE MGET MULTI
+ARCOUNT ARGET ARGETRANGE ARGREP ARINFO ARLASTITEMS ARLEN ARNEXT ARSCAN
 OBJECT PING PUBSUB PTTL RANDOMKEY ROLE SCAN SCARD SDIFF SELECT SINTER SISMEMBER
 SMEMBERS SRANDMEMBER SSCAN STRLEN SUNION TIME TTL TYPE UNWATCH WATCH
 ZCARD ZCOUNT ZLEXCOUNT ZRANGE ZRANGEBYLEX ZRANGEBYSCORE ZRANK ZREVRANGE
@@ -64,7 +70,7 @@ ZREMRANGEBYLEX ZREMRANGEBYRANK ZREMRANGEBYSCORE ZUNIONSTORE
 VADD VREM VSETATTR
 GETEX BITFIELD LMPOP ZMPOP XACK XCLAIM XAUTOCLAIM XSETID SPUBLISH WAIT BITOP XREADGROUP
 HEXPIRE HPEXPIRE HEXPIREAT HPEXPIREAT HPERSIST HSETEX HGETDEL HGETEX
-GEORADIUS GEORADIUS_RO GEOSEARCHSTORE
+GEORADIUS GEOSEARCHSTORE
 `)
 
 var redisAdminCommands = newCommandSet(`
@@ -136,53 +142,26 @@ func readonlyConsoleViolation(args []string) string {
 	return name + " is not a read command"
 }
 
-// commandHints documents the argument shape of the commands people type
-// most; shown by the console's completion popup.
-var commandHints = map[string]string{
-	"APPEND": "key value", "BLPOP": "key [key ...] timeout", "CLIENT KILL": "addr/ip/id/...",
-	"CLUSTER INFO": "", "CLUSTER NODES": "", "CLUSTER SLOTS": "", "CONFIG GET": "parameter",
-	"CONFIG SET": "parameter value", "DBSIZE": "", "DECR": "key", "DEL": "key [key ...]",
-	"ECHO": "message", "EVAL": "script numkeys [key ...] [arg ...]", "EXISTS": "key [key ...]",
-	"EXPIRE": "key seconds", "FLUSHALL": "[ASYNC|SYNC]", "FLUSHDB": "[ASYNC|SYNC]",
-	"GEORADIUS": "key longitude latitude radius unit", "GET": "key", "GETRANGE": "key start end",
-	"HDEL": "key field [field ...]", "HEXISTS": "key field", "HGETALL": "key", "HGET": "key field",
-	"HKEYS": "key", "HLEN": "key", "HRANDFIELD": "key [count]", "HSCAN": "key cursor [MATCH pattern] [COUNT count]",
-	"HSET": "key field value", "HVALS": "key", "INCR": "key", "INFO": "[section]",
-	"KEYS": "pattern", "LINDEX": "key index", "LLEN": "key", "LMPOP": "numkeys key [key ...] LEFT|RIGHT",
-	"LPOP": "key", "LPUSH": "key value [value ...]", "LRANGE": "key start stop", "LREM": "key count value",
-	"MEMORY USAGE": "key", "MGET": "key [key ...]", "OBJECT ENCODING": "key", "PERSIST": "key",
-	"PING": "[message]", "PTTL": "key", "PUBLISH": "channel message", "PUBSUB CHANNELS": "[pattern]",
-	"RANDOMKEY": "", "RENAME": "key newkey", "RPUSH": "key value [value ...]", "RPOP": "key",
-	"SADD": "key member [member ...]", "SCAN": "cursor [MATCH pattern] [COUNT count] [TYPE type]",
-	"SCARD": "key", "SET": "key value [EX s|PX ms] [NX|XX] [GET]", "SETEX": "key seconds value",
-	"SINTERCARD": "numkeys key [key ...]", "SMEMBERS": "key", "SISMEMBER": "key member",
-	"SLOWLOG GET": "[count]", "SLOWLOG LEN": "", "SMISMEMBER": "key member [member ...]",
-	"SREM": "key member [member ...]", "SSCAN": "key cursor [MATCH pattern] [COUNT count]",
-	"STRLEN": "key", "TIME": "", "TTL": "key", "TYPE": "key", "XADD": "key * field value [field value ...]",
-	"XLEN": "key", "XRANGE": "key start end", "XINFO STREAM": "key", "ZADD": "key score member",
-	"ZCARD": "key", "ZCOUNT": "key min max", "ZRANGE": "key start stop [WITHSCORES]",
-	"ZRANGEBYSCORE": "key min max [WITHSCORES] [LIMIT offset count]", "ZREM": "key member [member ...]",
-	"ZSCORE": "key member", "ZSCAN": "key cursor [MATCH pattern] [COUNT count]",
-}
-
-// CommandCatalog lists every known command for the console, sorted by kind
-// (read, write, admin) then name.
+// CommandCatalog lists the usage line of every known command, sorted by
+// command then subcommand. A command with subcommands has one entry each
+// (CONFIG GET, CONFIG SET, CONFIG RESETSTAT).
 func CommandCatalog() []CommandInfo {
-	out := make([]CommandInfo, 0, len(redisReadCommands)+len(redisWriteCommands)+len(redisAdminCommands)+len(commandHints))
-	for kind, set := range map[CommandKind]map[string]bool{
-		CommandRead: redisReadCommands, CommandWrite: redisWriteCommands, CommandAdmin: redisAdminCommands,
-	} {
-		for name := range set {
-			out = append(out, CommandInfo{Name: name, Kind: kind, Hint: commandHints[name]})
+	out := make([]CommandInfo, 0, 420)
+	for _, table := range commandUsageTables {
+		for _, line := range table.lines {
+			out = append(out, CommandInfo{
+				Name: line.command,
+				Args: line.args,
+				Kind: CommandKindOf(strings.SplitN(line.command, " ", 2)[0]),
+			})
 		}
 	}
-	// Multi-word hints (subcommands) are offered as their own entries.
-	for hint := range commandHints {
-		if !strings.Contains(hint, " ") {
-			continue
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
 		}
-		out = append(out, CommandInfo{Name: hint, Kind: CommandKindOf(hint)})
-	}
+		return out[i].Args < out[j].Args
+	})
 	return out
 }
 

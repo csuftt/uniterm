@@ -34,6 +34,25 @@
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('redis.newKey')" @click="onShowNewKeyDialog" style="flex-shrink: 0"><Plus :size="'0.875rem'" /></button>
         </div>
 
+        <!-- Multi-select mode (entered from the context menu): the batch
+             actions sit above the list, a checkbox in front of every row. -->
+        <div v-if="multiSelectMode" class="multi-bar">
+          <input
+            type="checkbox"
+            class="row-check"
+            :checked="allSelectedState === 'all'"
+            :indeterminate="allSelectedState === 'some'"
+            :disabled="keys.length === 0"
+            :title="t('redis.selectAll')"
+            @change="toggleSelectAll"
+          />
+          <el-button size="small" :disabled="selectionCount === 0" @click="copySelectedNames">{{ t('common.copy') }}</el-button>
+          <el-button size="small" type="primary" :disabled="selectionCount === 0" @click="exportSelectedKeys">{{ t('redis.ctxExportKey') }}</el-button>
+          <el-button size="small" type="danger" :disabled="selectionCount === 0 || deleting" @click="deleteSelectedKeys">{{ t('common.delete') }}</el-button>
+          <el-button size="small" plain @click="exitMultiSelect">{{ t('common.cancel') }}</el-button>
+          <span class="sel-count">{{ t('redis.selectedCount', { n: selectionCount }) }}</span>
+        </div>
+
         <!-- Key tree / flat list -->
         <div ref="keyListEl" class="redis-key-list" tabindex="0" @keydown="onKeyListKeydown">
           <div v-if="keys.length === 0 && !scanning && !loading" class="redis-placeholder">{{ t('redis.noKeys') }}</div>
@@ -49,14 +68,15 @@
                 :class="{ 'nav-cursor': navIndex === navIdx }"
                 :data-nav="navIdx"
                 :style="{ paddingLeft: (8 + row.depth * 18) + 'px' }"
-                @click="onToggleFolder(row.node.id)"
+                @click="onFolderRowClick(row.node)"
                 @contextmenu.prevent="openFolderCtx(row.node, $event)"
               >
                 <input
+                  v-if="multiSelectMode"
                   type="checkbox"
                   class="row-check"
                   :checked="folderSelectionState(row.node) === 'all'"
-                  :title="t('redis.ctxMultiSelect')"
+                  :indeterminate="folderSelectionState(row.node) === 'some'"
                   @click.stop="toggleFolderSelect(row.node)"
                 />
                 <span class="db-arrow" @click.stop="onToggleFolder(row.node.id)">
@@ -72,14 +92,14 @@
                 :class="{ selected: selectedKey === row.node.keyName, 'nav-cursor': navIndex === navIdx }"
                 :data-nav="navIdx"
                 :style="{ paddingLeft: (8 + row.depth * 18) + 'px' }"
-                @click="onSelectTreeKey(row.node)"
+                @click="onKeyRowClick(row.node.keyName ?? '', () => onSelectTreeKey(row.node))"
                 @contextmenu.prevent="openKeyCtx(row.node, $event)"
               >
                 <input
+                  v-if="multiSelectMode"
                   type="checkbox"
                   class="row-check"
-                  :checked="selectedKeys.has(row.node.keyName ?? '')"
-                  :title="t('redis.ctxMultiSelect')"
+                  :checked="row.node.keyName != null && selectedKeys.has(row.node.keyName)"
                   @click.stop="toggleKeySelect(row.node.keyName ?? '')"
                 />
                 <span class="table-icon-spacer" />
@@ -95,14 +115,14 @@
               class="table-item"
               :class="{ selected: selectedKey === keyInfo.name, 'nav-cursor': navIndex === navIdx }"
               :data-nav="navIdx"
-              @click="onSelectKey(keyInfo)"
+              @click="onKeyRowClick(keyInfo.name, () => onSelectKey(keyInfo))"
               @contextmenu.prevent="openKeyCtx({ id: keyInfo.name, label: keyInfo.name, count: 1, children: [], keyName: keyInfo.name, keyType: keyInfo.type } as KeyNode, $event)"
             >
               <input
+                v-if="multiSelectMode"
                 type="checkbox"
                 class="row-check"
                 :checked="selectedKeys.has(keyInfo.name)"
-                :title="t('redis.ctxMultiSelect')"
                 @click.stop="toggleKeySelect(keyInfo.name)"
               />
               <span class="table-icon-spacer" />
@@ -115,13 +135,6 @@
         <!-- Result summary (full-keyspace search; no cursor pagination) -->
         <div class="redis-pagination" :title="t('redis.hotkeysHint')">
           <span class="result-count">{{ t('redis.scanCount', { n: keys.length }) }}</span>
-          <span v-if="selectionCount > 0" class="sel-bar">
-            <span class="sel-count">{{ t('redis.selectedCount', { n: selectionCount }) }}</span>
-            <button class="btn btn-ghost btn-sm" @click="copySelectedNames">{{ t('common.copy') }}</button>
-            <button class="btn btn-ghost btn-sm" @click="exportSelectedKeys">{{ t('redis.ctxExportKey') }}</button>
-            <button class="btn btn-ghost btn-sm danger" :disabled="deleting" @click="deleteSelectedKeys">{{ t('common.delete') }}</button>
-            <button class="btn btn-ghost btn-sm" @click="setSelection(new Set())">{{ t('redis.clearSelection') }}</button>
-          </span>
           <span v-if="scanning" class="scan-truncated">{{ t('redis.toolsScanning') }}</span>
           <span v-if="scanTruncated" class="scan-truncated">{{ t('redis.scanTruncated', { n: SCAN_MAX }) }}</span>
         </div>
@@ -317,8 +330,8 @@
       </div>
     </div>
 
-    <!-- Tree context menu (ARDM-style: copy/delete/export for keys, load /
-         scan-delete for folders) -->
+    <!-- Tree context menu (ARDM-style: copy/delete/multi-select/export for
+         keys, multi-select/load/memory/scan-delete for folders) -->
     <div
       v-if="ctxMenu.visible"
       class="redis-ctx-menu"
@@ -327,9 +340,11 @@
       <template v-if="ctxMenu.kind === 'key'">
         <div class="redis-ctx-item" @click="ctxCopyKey">{{ t('common.copy') }}</div>
         <div class="redis-ctx-item danger" @click="ctxDeleteKey">{{ t('common.delete') }}</div>
+        <div v-if="!multiSelectMode" class="redis-ctx-item" @click="ctxMultiSelect">{{ t('redis.ctxMultiSelect') }}</div>
         <div class="redis-ctx-item" @click="ctxExportKey">{{ t('redis.ctxExportKey') }}</div>
       </template>
       <template v-else>
+        <div v-if="!multiSelectMode" class="redis-ctx-item" @click="ctxMultiSelect">{{ t('redis.ctxMultiSelect') }}</div>
         <div class="redis-ctx-item" @click="ctxLoadFolder">{{ t('redis.ctxLoadFolder') }}</div>
         <div class="redis-ctx-item" @click="ctxMemoryScan">{{ t('redis.ctxMemoryScan') }}</div>
         <div class="redis-ctx-item danger" @click="ctxDeleteFolder">{{ t('redis.ctxDeleteFolder') }}</div>
@@ -577,6 +592,18 @@ function onSelectTreeKey(node: KeyNode) {
   if (node.keyName) {
     onSelectKey({ name: node.keyName, type: node.keyType || 'string', ttl: -1 } as RedisKeyInfo)
   }
+}
+
+// In multi-select mode a click on a row ticks it instead of opening the key
+// or folding the folder (ARDM's check-on-click-node); the arrow still folds.
+function onFolderRowClick(node: KeyNode) {
+  if (multiSelectMode.value) toggleFolderSelect(node)
+  else onToggleFolder(node.id)
+}
+
+function onKeyRowClick(name: string, open: () => void) {
+  if (multiSelectMode.value) toggleKeySelect(name)
+  else open()
 }
 
 // DB-style rendering: flatten the nested keyTree to the rows now on screen
@@ -966,6 +993,7 @@ function onKeyListKeydown(e: KeyboardEvent) {
   }
   if (mod && (e.key === 'a' || e.key === 'A')) {
     e.preventDefault()
+    enterMultiSelect()
     selectAllLoaded()
     return
   }
@@ -1010,6 +1038,7 @@ function onKeyListKeydown(e: KeyboardEvent) {
   }
   if (e.key === ' ') {
     e.preventDefault()
+    enterMultiSelect()
     const name = rowKeyName(cur)
     if (name !== undefined) toggleKeySelect(name)
     else if (cur.node) toggleFolderSelect(cur.node)
@@ -1025,12 +1054,25 @@ function onKeyListKeydown(e: KeyboardEvent) {
 }
 
 
-// ── Multi-select: tick keys in the list, then act on all of them ─────────
+// ── Multi-select ──────────────────────────────────────────────────────────
+// A mode entered from the context menu (多项选择) or by Space / Ctrl+A on the
+// list — ARDM's logic: the checkboxes stay hidden until then, and in the mode
+// the bar above the list carries the batch actions. 取消 leaves the mode.
+const multiSelectMode = ref(false)
 const selectedKeys = ref(new Set<string>())
 const selectionCount = computed(() => selectedKeys.value.size)
 
 function setSelection(next: Set<string>) {
   selectedKeys.value = next
+}
+
+function enterMultiSelect() {
+  multiSelectMode.value = true
+}
+
+function exitMultiSelect() {
+  multiSelectMode.value = false
+  setSelection(new Set())
 }
 
 function toggleKeySelect(name: string) {
@@ -1051,21 +1093,34 @@ function folderKeyNames(node: KeyNode): string[] {
   return out
 }
 
-function folderSelectionState(node: KeyNode): 'all' | 'none' {
+// A folder's box shows 'some' while part of its keys are ticked.
+function folderSelectionState(node: KeyNode): 'all' | 'some' | 'none' {
   const names = folderKeyNames(node)
-  return names.length > 0 && names.every(n => selectedKeys.value.has(n)) ? 'all' : 'none'
+  const hit = names.filter(n => selectedKeys.value.has(n)).length
+  if (hit === 0 || names.length === 0) return 'none'
+  return hit === names.length ? 'all' : 'some'
 }
 
 function toggleFolderSelect(node: KeyNode) {
   const names = folderKeyNames(node)
   const next = new Set(selectedKeys.value)
-  if (names.every(n => next.has(n))) names.forEach(n => next.delete(n))
+  if (names.length > 0 && names.every(n => next.has(n))) names.forEach(n => next.delete(n))
   else names.forEach(n => next.add(n))
   setSelection(next)
 }
 
+// The select-all box covers every loaded key, folders folded or not.
+const allSelectedState = computed<'all' | 'some' | 'none'>(() => {
+  if (selectedKeys.value.size === 0) return 'none'
+  return keys.value.every(k => selectedKeys.value.has(k.name)) ? 'all' : 'some'
+})
+
 function selectAllLoaded() {
   setSelection(new Set(keys.value.map(k => k.name)))
+}
+
+function toggleSelectAll() {
+  setSelection(allSelectedState.value === 'all' ? new Set() : new Set(keys.value.map(k => k.name)))
 }
 
 // --- Key scanning ---
@@ -1349,15 +1404,24 @@ function ctxCopyKey() {
   navigator.clipboard.writeText(name).then(() => msg.success(t('common.copied'))).catch(() => {})
 }
 
+function ctxMultiSelect() {
+  closeCtxMenu()
+  enterMultiSelect()
+}
+
+// In multi-select mode 删除 / 导出Key act on the whole selection (ARDM);
+// outside it they act on the one key that was right-clicked.
 async function ctxDeleteKey() {
   const key = ctxMenu.value.id
   closeCtxMenu()
+  if (multiSelectMode.value && selectionCount.value > 0) return deleteSelectedKeys()
   await deleteKeyByName(key)
 }
 
 async function ctxExportKey() {
   const key = ctxMenu.value.id
   closeCtxMenu()
+  if (multiSelectMode.value && selectionCount.value > 0) return exportSelectedKeys()
   await exportKeyByName(key)
 }
 
@@ -1432,6 +1496,7 @@ async function exportSelectedKeys() {
     const items = []
     for (const name of names) items.push(await readKeySnapshot(name))
     await saveJsonFile(`${names.length}-keys.json`, JSON.stringify(items, null, 2))
+    exitMultiSelect()
   } catch (e: any) { msg.error(`Export failed: ${e?.message || e}`) }
 }
 
@@ -1447,7 +1512,7 @@ async function deleteSelectedKeys() {
   try {
     const deleted = await RedisDeleteKeys(props.sessionId, names)
     msg.success(t('redis.ctxDeleteFolderDone', { n: Number(deleted) }))
-    setSelection(new Set())
+    exitMultiSelect()
     if (selectedKey.value !== null && names.includes(selectedKey.value)) {
       selectedKey.value = null
       selectedKeyInfo.value = null
@@ -1740,24 +1805,39 @@ watch(() => props.sessionId, async (newId) => {
 .hash-ttl:disabled {
   cursor: default;
 }
-/* Multi-select: the checkbox in front of each row and the selection bar. */
+/* Multi-select mode (entered from the context menu): a checkbox in front of
+   each row, the batch bar above the list. */
 .row-check {
   margin: 0 0.3rem 0 0;
   flex-shrink: 0;
   cursor: pointer;
   accent-color: var(--accent);
 }
-.sel-bar {
-  display: inline-flex;
+.multi-bar {
+  display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.3rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.multi-bar .row-check {
+  margin: 0 0.1rem 0 0.15rem;
+}
+.multi-bar .el-button {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+}
+.multi-bar .el-button + .el-button {
+  margin-left: 0;
 }
 .sel-count {
   color: var(--accent);
   font-family: var(--font-ui);
   font-size: 0.72rem;
   white-space: nowrap;
-  margin-right: 0.25rem;
+  margin-left: 0.15rem;
 }
 /* Tree context menu (ARDM-style). */
 .redis-ctx-menu {

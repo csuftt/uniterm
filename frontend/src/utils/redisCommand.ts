@@ -119,3 +119,32 @@ export function parseCommandLines(text: string): string[][] {
   }
   return out
 }
+
+// ── Console completion ─────────────────────────────────────────────────────
+
+export interface CommandUsage {
+  cmd: string // command with its subcommand, e.g. "CONFIG SET"
+  args: string // argument part of the syntax line, e.g. "parameter value"
+}
+
+// usageTip reports whether a usage line is offered for the typed text. Tips
+// show while the command words are being typed (GET, GET b, CONFIG se) and
+// as a reminder right after they are complete ("GET "); once an argument is
+// being typed ("GET mykey") the line is no longer offered.
+export function usageTip(cmd: string, typed: string): boolean {
+  const text = typed.trim().toUpperCase()
+  if (!text) return false
+  const typedWords = text.split(' ').length
+  const words = cmd.split(' ').length
+  if (typedWords > words) return false
+  if (typedWords === words && typed.endsWith(' ')) return cmd === text
+  return cmd.startsWith(text)
+}
+
+// usageTips lists the usage lines offered for the typed text, shortest
+// command first and then alphabetical (GET before GETBIT and GEOADD).
+export function usageTips(usages: CommandUsage[], typed: string): CommandUsage[] {
+  return usages
+    .filter(u => usageTip(u.cmd, typed))
+    .sort((a, b) => a.cmd.length - b.cmd.length || a.cmd.localeCompare(b.cmd))
+}
