@@ -16,6 +16,7 @@
           </el-select>
           <el-input ref="searchInputRef" v-model="scanPattern" size="small" :placeholder="t('redis.searchPlaceholder')" style="flex: 1; min-width: 5.0rem" @keyup.enter="onScan" />
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="onScan" style="flex-shrink: 0"><RefreshCw :size="'0.875rem'" /></button>
+          <span class="toolbar-break" />
           <button class="btn btn-ghost btn-icon btn-sm" :title="treeMode ? t('redis.flatView') : t('redis.treeView')" @click="treeMode = !treeMode" style="flex-shrink: 0">
             <FolderTree :size="'0.875rem'" v-if="!treeMode" />
             <List :size="'0.875rem'" v-else />
@@ -26,6 +27,10 @@
           <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'slowlog' }" :title="t('redis.slowLog')" @click="rightView = rightView === 'slowlog' ? 'value' : 'slowlog'" style="flex-shrink: 0">
             <History :size="'0.875rem'" />
           </button>
+          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'cli' }" :title="t('redis.cliConsole')" @click="rightView = rightView === 'cli' ? 'value' : 'cli'" style="flex-shrink: 0">
+            <SquareTerminal :size="'0.875rem'" />
+          </button>
+          <span style="flex: 1" />
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('redis.newKey')" @click="onShowNewKeyDialog" style="flex-shrink: 0"><Plus :size="'0.875rem'" /></button>
         </div>
 
@@ -102,6 +107,7 @@
         <!-- Server info dashboard / folder tools (delete list, memory scan) -->
         <RedisInfoPanel v-if="rightView === 'info'" :session-id="props.sessionId" />
         <RedisSlowLogPanel v-else-if="rightView === 'slowlog'" :session-id="props.sessionId" />
+        <RedisCliPanel v-else-if="rightView === 'cli'" :session-id="props.sessionId" />
         <RedisFolderTools
           v-else-if="rightView === 'tools'"
           :session-id="props.sessionId"
@@ -389,7 +395,7 @@ import { ref, watch, computed, nextTick, onUnmounted } from 'vue'
 import { Events } from '@wailsio/runtime'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
-import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy, History } from '@lucide/vue'
+import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy, History, SquareTerminal } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
 import { highlightJSON } from '../utils/jsonHighlight'
@@ -398,14 +404,12 @@ import { SaveFileDialog, WriteFileBase64 } from '../../bindings/github.com/ys-ll
 import RedisInfoPanel from './RedisInfoPanel.vue'
 import RedisFolderTools from './RedisFolderTools.vue'
 import RedisSlowLogPanel from './RedisSlowLogPanel.vue'
+import RedisCliPanel from './RedisCliPanel.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
   RedisScanAllKeysStream,
-  RedisDeleteKeys,
-  RedisMemoryScanStream,
-  RedisStopScan,
   RedisGetKeyInfo,
   RedisGetString,
   RedisSetString,
@@ -542,96 +546,6 @@ const visibleTreeRows = computed<VisibleRow[]>(() => {
   return rows
 })
 
-// ── Keyboard navigation (ARDM-style hot keys) ──────────────────────────
-// The key list is focusable (click or Tab); up/down move a cursor,
-// Right/Enter expand a folder or open a key, Left collapses, Delete removes
-// the key under the cursor, Ctrl/Cmd+F focuses the search box, F5 / Ctrl+R
-// re-scans.
-const keyListEl = ref<HTMLElement | null>(null)
-const searchInputRef = ref<{ focus: () => void } | null>(null)
-const navIndex = ref(-1)
-
-interface NavRow { id: string; folder: boolean; node?: KeyNode; info?: RedisKeyInfo }
-const navRows = computed<NavRow[]>(() => treeMode.value
-  ? visibleTreeRows.value.map(r => ({ id: r.node.id, folder: r.node.children.length > 0, node: r.node }))
-  : keys.value.map(k => ({ id: k.name, folder: false, info: k })))
-const rowKeyName = (r: NavRow) => (r.folder ? undefined : r.node?.keyName ?? r.info?.name)
-
-// Keep the cursor on the row the pointer opened, so keyboard and mouse do
-// not diverge.
-watch([selectedKey, treeMode], () => {
-  if (selectedKey.value === null) return
-  const i = navRows.value.findIndex(r => rowKeyName(r) === selectedKey.value)
-  if (i >= 0) navIndex.value = i
-})
-
-function scrollToNavRow() {
-  nextTick(() => {
-    const i = Math.min(navIndex.value, navRows.value.length - 1)
-    keyListEl.value?.querySelector(`[data-nav="${i}"]`)?.scrollIntoView({ block: 'nearest' })
-  })
-}
-
-function onKeyListKeydown(e: KeyboardEvent) {
-  const mod = e.ctrlKey || e.metaKey
-  if (mod && (e.key === 'f' || e.key === 'F')) {
-    e.preventDefault()
-    searchInputRef.value?.focus()
-    return
-  }
-  if (e.key === 'F5' || (mod && (e.key === 'r' || e.key === 'R'))) {
-    e.preventDefault()
-    void onScan()
-    return
-  }
-  const rows = navRows.value
-  if (rows.length === 0) return
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault()
-    if (navIndex.value < 0 && e.key === 'ArrowDown') {
-      // First press lands on the opened key when there is one.
-      const sel = rows.findIndex(r => rowKeyName(r) === selectedKey.value)
-      navIndex.value = sel >= 0 ? sel : 0
-    } else {
-      const step = e.key === 'ArrowDown' ? 1 : -1
-      navIndex.value = Math.min(rows.length - 1, Math.max(0, navIndex.value + step))
-    }
-    scrollToNavRow()
-    return
-  }
-  const cur = rows[navIndex.value]
-  if (!cur) return
-  if (e.key === 'Enter' || e.key === 'ArrowRight') {
-    e.preventDefault()
-    if (cur.folder) {
-      if (expandedFolders.value.has(cur.id)) {
-        // Already open: step onto its first child.
-        navIndex.value = Math.min(rows.length - 1, navIndex.value + 1)
-      } else {
-        onToggleFolder(cur.id)
-      }
-    } else if (cur.node) {
-      onSelectTreeKey(cur.node)
-    } else if (cur.info) {
-      onSelectKey(cur.info)
-    }
-    scrollToNavRow()
-    return
-  }
-  if (e.key === 'ArrowLeft' && cur.folder && expandedFolders.value.has(cur.id)) {
-    e.preventDefault()
-    onToggleFolder(cur.id)
-    return
-  }
-  if (e.key === 'Delete') {
-    const name = rowKeyName(cur)
-    if (name !== undefined) {
-      e.preventDefault()
-      void deleteKeyByName(name)
-    }
-  }
-}
-
 // Redis key type → icon, mirroring how the DB tree distinguishes tables/views
 // by icon. Shares the .table-icon slot so tree and flat rows stay identical.
 function typeIcon(type?: RedisKeyInfo['type']) {
@@ -706,7 +620,7 @@ const loading = ref(false)
 const scanPattern = ref('')
 // Right panel view: the value editor for a selected key, the server info
 // dashboard (toolbar toggle), or folder tools (delete list / memory scan).
-const rightView = ref<'value' | 'info' | 'tools' | 'slowlog'>('value')
+const rightView = ref<'value' | 'info' | 'tools' | 'slowlog' | 'cli'>('value')
 const toolsMode = ref<'delete' | 'memory'>('delete')
 const toolsPattern = ref('')
 const currentDb = ref(0)
@@ -806,6 +720,96 @@ function onNewKeyTypeChange() {
   newZSetEntries.value = [{ member: '', score: 0 }]
 }
 
+// ── Keyboard navigation (ARDM-style hot keys) ──────────────────────────
+// The key list is focusable (click or Tab); up/down move a cursor,
+// Right/Enter expand a folder or open a key, Left collapses, Delete removes
+// the key under the cursor, Ctrl/Cmd+F focuses the search box, F5 / Ctrl+R
+// re-scans.
+const keyListEl = ref<HTMLElement | null>(null)
+const searchInputRef = ref<{ focus: () => void } | null>(null)
+const navIndex = ref(-1)
+
+interface NavRow { id: string; folder: boolean; node?: KeyNode; info?: RedisKeyInfo }
+const navRows = computed<NavRow[]>(() => treeMode.value
+  ? visibleTreeRows.value.map(r => ({ id: r.node.id, folder: r.node.children.length > 0, node: r.node }))
+  : keys.value.map(k => ({ id: k.name, folder: false, info: k })))
+const rowKeyName = (r: NavRow) => (r.folder ? undefined : r.node?.keyName ?? r.info?.name)
+
+// Keep the cursor on the row the pointer opened, so keyboard and mouse do
+// not diverge.
+watch([selectedKey, treeMode], () => {
+  if (selectedKey.value === null) return
+  const i = navRows.value.findIndex(r => rowKeyName(r) === selectedKey.value)
+  if (i >= 0) navIndex.value = i
+})
+
+function scrollToNavRow() {
+  nextTick(() => {
+    const i = Math.min(navIndex.value, navRows.value.length - 1)
+    keyListEl.value?.querySelector(`[data-nav="${i}"]`)?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function onKeyListKeydown(e: KeyboardEvent) {
+  const mod = e.ctrlKey || e.metaKey
+  if (mod && (e.key === 'f' || e.key === 'F')) {
+    e.preventDefault()
+    searchInputRef.value?.focus()
+    return
+  }
+  if (e.key === 'F5' || (mod && (e.key === 'r' || e.key === 'R'))) {
+    e.preventDefault()
+    void onScan()
+    return
+  }
+  const rows = navRows.value
+  if (rows.length === 0) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (navIndex.value < 0 && e.key === 'ArrowDown') {
+      // First press lands on the opened key when there is one.
+      const sel = rows.findIndex(r => rowKeyName(r) === selectedKey.value)
+      navIndex.value = sel >= 0 ? sel : 0
+    } else {
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      navIndex.value = Math.min(rows.length - 1, Math.max(0, navIndex.value + step))
+    }
+    scrollToNavRow()
+    return
+  }
+  const cur = rows[navIndex.value]
+  if (!cur) return
+  if (e.key === 'Enter' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    if (cur.folder) {
+      if (expandedFolders.value.has(cur.id)) {
+        // Already open: step onto its first child.
+        navIndex.value = Math.min(rows.length - 1, navIndex.value + 1)
+      } else {
+        onToggleFolder(cur.id)
+      }
+    } else if (cur.node) {
+      onSelectTreeKey(cur.node)
+    } else if (cur.info) {
+      onSelectKey(cur.info)
+    }
+    scrollToNavRow()
+    return
+  }
+  if (e.key === 'ArrowLeft' && cur.folder && expandedFolders.value.has(cur.id)) {
+    e.preventDefault()
+    onToggleFolder(cur.id)
+    return
+  }
+  if (e.key === 'Delete') {
+    const name = rowKeyName(cur)
+    if (name !== undefined) {
+      e.preventDefault()
+      void deleteKeyByName(name)
+    }
+  }
+}
+
 // --- Key scanning ---
 // Streaming search: the backend walks the keyspace and pushes each page of
 // matched names as "redis:scanBatch" events; rows render throttled (250ms)
@@ -870,7 +874,7 @@ async function doScanAll() {
     if (!d || d.requestId !== requestId) return
     for (const n of d.names || []) {
       // Types hydrate at completion; rows stay clickable meanwhile.
-      pendingKeys.push({ name: n, type: '', ttl: -1 } as RedisKeyInfo)
+      pendingKeys.push({ name: n, type: '', ttl: -1 } as unknown as RedisKeyInfo)
     }
     if (pendingKeys.length > 0 && !flushTimer) flushTimer = setTimeout(flushPendingKeys, 250)
   })
@@ -881,7 +885,7 @@ async function doScanAll() {
     offDone()
     unsubScan = null
     flushPendingKeys()
-    keys.value = (d.keys || []).slice(0, SCAN_MAX).sort((a, b) => a.name.localeCompare(b.name))
+    keys.value = (d.keys || []).slice(0, SCAN_MAX).sort((a: RedisKeyInfo, b: RedisKeyInfo) => a.name.localeCompare(b.name))
     scanTruncated.value = !!d.truncated
     scanning.value = false
     if (d.err) msg.error(`Scan failed: ${d.err}`)
@@ -986,7 +990,7 @@ async function onSave() {
       case 'string': await RedisSetString(props.sessionId, key, stringValue.value); break
       case 'hash': {
         const current = await RedisGetHashAll(props.sessionId, key)
-        const toDelete = current.filter(e => !hashEntries.value.find(h => h.field === e.field))
+        const toDelete = current.filter((e: FieldEntry) => !hashEntries.value.find(h => h.field === e.field))
         if (toDelete.length > 0) await RedisHashDel(props.sessionId, key, toDelete.map(e => e.field))
         for (const e of hashEntries.value) { if (e.field) await RedisHashSet(props.sessionId, key, e.field, e.value) }
         break
@@ -1283,11 +1287,17 @@ watch(() => props.sessionId, async (newId) => {
 }
 .redis-toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   align-items: center;
   padding: 0.5rem;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
+}
+/* Forces the toolbar's second row (see the markup). */
+.toolbar-break {
+  flex-basis: 100%;
+  height: 0;
 }
 .redis-key-list {
   flex: 1;

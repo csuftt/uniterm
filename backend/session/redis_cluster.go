@@ -10,6 +10,7 @@ package session
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -69,18 +70,28 @@ func keySlot(key string) int {
 	return int(redisCrc16([]byte(tag)) % clusterSlotsCount)
 }
 
-// firstKeyCommands lists the session's commands whose FIRST argument is a key
-// (all of them key-position 1). Everything else the session issues (PING,
-// INFO, DBSIZE, CONFIG, CLUSTER, SELECT, SCAN) is node-local or overridden.
-var firstKeyCommands = map[string]bool{
-	"get": true, "set": true, "del": true, "exists": true,
-	"type": true, "ttl": true, "expire": true, "persist": true,
-	"hgetall": true, "hset": true, "hdel": true,
-	"lrange": true, "lpush": true, "rpush": true, "lpop": true, "rpop": true,
-	"lset": true, "lrem": true,
-	"smembers": true, "sadd": true, "srem": true,
-	"zadd": true, "zrem": true,
-}
+// firstKeyCommands lists commands whose FIRST argument is a key: the
+// session's own commands plus the common key-first commands, so console
+// commands go straight to the owning master. Other key commands still work —
+// they start on the seed node and follow the MOVED redirect.
+var firstKeyCommands = newCommandSet(`
+get set del exists unlink type ttl pttl expire pexpire expireat pexpireat persist
+setex psetex setnx getset getdel getex mget mset msetnx incr decr incrby decrby
+incrbyfloat append strlen getrange setrange getbit setbit bitcount bitpos
+bitfield dump restore touch
+hgetall hget hmget hlen hkeys hvals hexists hincrby hincrbyfloat hset hsetnx hdel
+hscan hrandfield hstrlen
+lrange lpush rpush lpop rpop lpushx rpushx lmove blmove rpoplpush brpoplpush lset
+lrem ltrim lindex llen linsert lpos
+smembers sismember smismember sadd srem scard srandmember spop smove sscan sinter
+sunion sdiff sintercard
+zadd zrem zscore zmscore zrank zrevrank zcard zcount zlexcount zrange zrevrange
+zrangebyscore zrevrangebyscore zrangebylex zrevrangebylex zrangebyscore
+zremrangebyrank zremrangebyscore zremrangebylex zincrby zpopmin zpopmax
+zrandmember bzpopmin bzpopmax zscan zintercard zinter zunion zdiff
+georadius georadius_ro geosearch geohash geopos geodist
+xadd xrange xrevrange xlen xdel xtrim xsetid xpending
+`)
 
 // clusterInfoEnabled decides whether a CLUSTER INFO reply says the node is a
 // cluster member. Modern Redis (7.x) only answers CLUSTER INFO when cluster
@@ -249,36 +260,51 @@ func (s *RedisSession) seedAddr() string {
 	return fmt.Sprintf("%s:%d", s.clusterCfg.Host, s.clusterCfg.Port)
 }
 
-// doOnPool runs one command on a pooled connection.
-func (s *RedisSession) doOnPool(pool *redis.Pool, timeout time.Duration, cmd string, args ...interface{}) (interface{}, error) {
+// doOnPool runs one command on a pooled connection of the given node
+// ("" for single-node sessions) and records it in the command log.
+func (s *RedisSession) doOnPool(node string, pool *redis.Pool, timeout time.Duration, cmd string, args ...interface{}) (interface{}, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("not connected")
 	}
 	conn := pool.Get()
 	defer conn.Close()
-	return redis.DoWithTimeout(conn, timeout, cmd, args...)
+	return s.runOnConn(conn, timeout, node, cmd, args...)
 }
 
-// doCluster routes a command and retries once after a MOVED reply (the first
-// retry runs on the refreshed slot table, so resharded keys land right).
+// doCluster routes a command to the master owning its key and follows
+// MOVED / ASK redirects once: known key commands go straight to the right
+// node; anything else runs on the seed node first, and when the server
+// redirects (an unknown-to-us key command, or a stale slot table after a
+// failover / resharding) the command is retried on the node it names.
 func (s *RedisSession) doCluster(timeout time.Duration, cmd string, args ...interface{}) (interface{}, error) {
 	lower := strings.ToLower(cmd)
 	addr := s.seedAddr()
 	if firstKeyCommands[lower] && len(args) > 0 {
 		addr = s.routeAddr(cmd, args)
 	}
-	reply, err := s.doOnPool(s.clusterPoolFor(addr), timeout, cmd, args...)
-	if err == nil || !isMovedError(err) {
+	reply, err := s.doOnPool(addr, s.clusterPoolFor(addr), timeout, cmd, args...)
+	if err == nil {
+		return reply, nil
+	}
+	target, ask, redirected := redirectTarget(err)
+	if !redirected {
 		return reply, err
 	}
-	// Topology moved under us: refresh and retry once.
-	if refreshErr := s.refreshClusterSlots(); refreshErr != nil {
-		return reply, err
+	if firstKeyCommands[lower] {
+		// The slot table is stale: reload it so later commands route directly.
+		_ = s.refreshClusterSlots()
 	}
-	if firstKeyCommands[lower] && len(args) > 0 {
-		addr = s.routeAddr(cmd, args)
+	if strings.HasPrefix(target, ":") {
+		// "MOVED <slot> :port" — the server announced no host.
+		if host, _, splitErr := net.SplitHostPort(addr); splitErr == nil {
+			target = host + target
+		}
 	}
-	return s.doOnPool(s.clusterPoolFor(addr), timeout, cmd, args...)
+	pool := s.ensureClusterPool(target)
+	if ask {
+		return s.doAsking(pool, timeout, target, cmd, args...)
+	}
+	return s.doOnPool(target, pool, timeout, cmd, args...)
 }
 
 // clusterPoolFor returns the pool for addr (nil → not connected).
@@ -286,14 +312,6 @@ func (s *RedisSession) clusterPoolFor(addr string) *redis.Pool {
 	s.clusterMu.Lock()
 	defer s.clusterMu.Unlock()
 	return s.clusterPools[addr]
-}
-
-// isMovedError reports whether err is a MOVED redirection reply.
-func isMovedError(err error) bool {
-	if e, ok := err.(redis.Error); ok {
-		return strings.HasPrefix(string(e), "MOVED ") || strings.HasPrefix(string(e), "ASK ")
-	}
-	return false
 }
 
 // clusterMasterAddrs lists every known master address (deduplicated).
@@ -322,18 +340,25 @@ type KeyMemory struct {
 	Size int64  `json:"size"`
 }
 
-// pipelinePool runs fn against ONE pooled connection (single-node path of
-// clusterPipeline).
-func (s *RedisSession) pipelinePool(pool *redis.Pool, timeout time.Duration, fn func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error) error {
+// pipelinePool runs fn against ONE pooled connection of the given node
+// (single-node path of clusterPipeline).
+func (s *RedisSession) pipelinePool(node string, pool *redis.Pool, timeout time.Duration, fn func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error) error {
 	if pool == nil {
 		return fmt.Errorf("not connected")
 	}
 	conn := pool.Get()
 	defer conn.Close()
-	send := func(cmd string, args ...interface{}) error { return conn.Send(cmd, args...) }
+	var sent []string
+	send := func(cmd string, args ...interface{}) error {
+		sent = append(sent, strings.ToUpper(cmd))
+		return conn.Send(cmd, args...)
+	}
 	flush := func() error { return conn.Flush() }
 	receive := func() (interface{}, error) { return redis.ReceiveWithTimeout(conn, timeout) }
-	return fn(send, flush, receive)
+	start := time.Now()
+	err := fn(send, flush, receive)
+	s.logPipeline(start, node, sent, err)
+	return err
 }
 
 // MemoryScanStream walks pattern like ScanAllKeysStream, sampling MEMORY
@@ -362,7 +387,7 @@ func (s *RedisSession) MemoryScanStream(pattern string, maxKeys int64, onRow fun
 			if pool == nil {
 				continue
 			}
-			err := s.pipelinePool(pool, 10*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
+			err := s.pipelinePool(addr, pool, 10*time.Second, func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error {
 				for _, i := range idxs {
 					if err := send("MEMORY", "USAGE", names[i]); err != nil {
 						return err
@@ -397,6 +422,7 @@ func (s *RedisSession) DeleteKeys(names []string) (int64, error) {
 		return 0, nil
 	}
 	type group struct {
+		addr string
 		pool *redis.Pool
 		keys []interface{}
 	}
@@ -418,7 +444,7 @@ func (s *RedisSession) DeleteKeys(names []string) (int64, error) {
 		}
 		g := groups[addr]
 		if g == nil {
-			g = &group{pool: pool}
+			g = &group{addr: addr, pool: pool}
 			groups[addr] = g
 		}
 		g.keys = append(g.keys, key)
@@ -432,7 +458,7 @@ func (s *RedisSession) DeleteKeys(names []string) (int64, error) {
 			if end > len(g.keys) {
 				end = len(g.keys)
 			}
-			reply, err := s.doOnPool(g.pool, 30*time.Second, "DEL", g.keys[start:end]...)
+			reply, err := s.doOnPool(g.addr, g.pool, 30*time.Second, "DEL", g.keys[start:end]...)
 			if err != nil {
 				return deleted, fmt.Errorf("del: %w", err)
 			}
@@ -459,6 +485,9 @@ func (s *RedisSession) DeleteByPattern(pattern string, maxKeys int64) (int64, er
 	}
 	return s.DeleteKeys(names)
 }
+
+// clusterPipeline runs fn against ONE node's pooled connection — the cluster
+// variants of TYPE/TTL grouping call it per node.
 func (s *RedisSession) clusterPipeline(addr string, timeout time.Duration, fn func(send func(cmd string, args ...interface{}) error, flush func() error, receive func() (interface{}, error)) error) error {
 	pool := s.clusterPoolFor(addr)
 	if pool == nil {
@@ -466,8 +495,15 @@ func (s *RedisSession) clusterPipeline(addr string, timeout time.Duration, fn fu
 	}
 	conn := pool.Get()
 	defer conn.Close()
-	send := func(cmd string, args ...interface{}) error { return conn.Send(cmd, args...) }
+	var sent []string
+	send := func(cmd string, args ...interface{}) error {
+		sent = append(sent, strings.ToUpper(cmd))
+		return conn.Send(cmd, args...)
+	}
 	flush := func() error { return conn.Flush() }
 	receive := func() (interface{}, error) { return redis.ReceiveWithTimeout(conn, timeout) }
-	return fn(send, flush, receive)
+	start := time.Now()
+	err := fn(send, flush, receive)
+	s.logPipeline(start, addr, sent, err)
+	return err
 }

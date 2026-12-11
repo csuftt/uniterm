@@ -68,7 +68,7 @@ func (s *RedisSession) SlowLogGet(count int64) ([]SlowLogEntry, error) {
 			if pool == nil {
 				continue
 			}
-			reply, err := s.doOnPool(pool, 5*time.Second, "SLOWLOG", "GET", count)
+			reply, err := s.doOnPool(addr, pool, 5*time.Second, "SLOWLOG", "GET", count)
 			if err != nil {
 				// One node refusing the command must not sink the others.
 				continue

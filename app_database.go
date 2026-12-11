@@ -434,7 +434,12 @@ func (a *App) DBBrowseTable(sessionID, dbName, tableName string, options databas
 	res, err := database.BrowseTable(p, ds.DBFor(dbName), dbName, tableName, options)
 	log.Writef("[DBBrowseTable] EXIT db=%s table=%s rows=%d took=%v err=%v",
 		dbName, tableName,
-		func() int { if res != nil { return len(res.Rows) }; return -1 }(), time.Since(start), err)
+		func() int {
+			if res != nil {
+				return len(res.Rows)
+			}
+			return -1
+		}(), time.Since(start), err)
 	return res, err
 }
 
@@ -605,6 +610,37 @@ func (a *App) RedisSlowLogGet(sessionID string, count int64) ([]session.SlowLogE
 		return nil, err
 	}
 	return rs.SlowLogGet(count)
+}
+
+// RedisExecute runs one console command on the session and returns its
+// rendered reply. Connection-state commands are refused; on a read-only
+// session only known read commands run.
+func (a *App) RedisExecute(sessionID string, args []string) (*session.RedisReply, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := rs.Execute(args)
+	if err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
+// RedisCommandLog returns the session's recent command log — what the GUI
+// and the console issued — oldest first.
+func (a *App) RedisCommandLog(sessionID string) ([]session.LoggedCommand, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.CommandLog(), nil
+}
+
+// RedisCommandCatalog lists every known Redis command with its kind and the
+// argument hint where one exists; the console's completion uses it.
+func (a *App) RedisCommandCatalog() []session.CommandInfo {
+	return session.CommandCatalog()
 }
 
 // RedisDeleteByPattern scans keys matching pattern (up to 50000) and deletes

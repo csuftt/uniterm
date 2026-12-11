@@ -68,6 +68,12 @@ type RedisSession struct {
 	// scanStop aborts a running streaming scan (folder tools' pause button).
 	// Reset at every scan start, so stale stops never poison later scans.
 	scanStop atomic.Bool
+	// consoleRun marks a command driven by the console (Execute logs it
+	// itself, so nested recording stays quiet).
+	consoleRun atomic.Bool
+	// cmdLog is the ring of the most recent commands this session issued.
+	cmdLogMu sync.Mutex
+	cmdLog   []LoggedCommand
 
 	// Cluster mode (RedisMode == "cluster"): pool stays nil; instead one
 	// pool per master node plus a slot→address table, guarded by clusterMu.
@@ -356,7 +362,7 @@ func (s *RedisSession) do(timeout time.Duration, cmd string, args ...interface{}
 	}
 	conn := pool.Get()
 	defer conn.Close()
-	return redis.DoWithTimeout(conn, timeout, cmd, args...)
+	return s.runOnConn(conn, timeout, "", cmd, args...)
 }
 
 // pipeline runs Send/Flush/Receive batches on one pooled connection. The
@@ -371,7 +377,9 @@ func (s *RedisSession) pipeline(timeout time.Duration, fn func(send func(cmd str
 	conn := pool.Get()
 	defer conn.Close()
 
+	var sent []string
 	send := func(cmd string, args ...interface{}) error {
+		sent = append(sent, strings.ToUpper(cmd))
 		return conn.Send(cmd, args...)
 	}
 	flush := func() error {
@@ -380,7 +388,10 @@ func (s *RedisSession) pipeline(timeout time.Duration, fn func(send func(cmd str
 	receive := func() (interface{}, error) {
 		return redis.ReceiveWithTimeout(conn, timeout)
 	}
-	return fn(send, flush, receive)
+	start := time.Now()
+	err := fn(send, flush, receive)
+	s.logPipeline(start, "", sent, err)
+	return err
 }
 
 // RedisDBStat is one parsed dbN line of a node's INFO keyspace section.
@@ -438,8 +449,8 @@ func parseRedisInfo(text string) (map[string]string, []RedisDBStat) {
 }
 
 // infoOnPool runs INFO on one pooled connection and parses the reply.
-func (s *RedisSession) infoOnPool(pool *redis.Pool) (map[string]string, []RedisDBStat, error) {
-	reply, err := s.doOnPool(pool, 10*time.Second, "INFO")
+func (s *RedisSession) infoOnPool(node string, pool *redis.Pool) (map[string]string, []RedisDBStat, error) {
+	reply, err := s.doOnPool(node, pool, 10*time.Second, "INFO")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -461,7 +472,7 @@ func (s *RedisSession) ServerInfo() ([]RedisNodeInfo, error) {
 			if pool == nil {
 				continue
 			}
-			info, dbs, err := s.infoOnPool(pool)
+			info, dbs, err := s.infoOnPool(addr, pool)
 			if err != nil {
 				continue
 			}
@@ -476,7 +487,7 @@ func (s *RedisSession) ServerInfo() ([]RedisNodeInfo, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("not connected")
 	}
-	info, dbs, err := s.infoOnPool(pool)
+	info, dbs, err := s.infoOnPool("", pool)
 	if err != nil {
 		return nil, err
 	}
@@ -711,7 +722,7 @@ func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames 
 
 	// scanOne walks a single node (pooled via getPooled) until its cursor
 	// wraps or the global cap signals stop.
-	scanOne := func(getPooled func() (*redis.Pool, error)) {
+	scanOne := func(node string, getPooled func() (*redis.Pool, error)) {
 		var cursor uint64
 		for {
 			if truncated || scanErr != nil || s.scanStop.Load() {
@@ -722,7 +733,7 @@ func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames 
 				setErr(err)
 				return
 			}
-			reply, err := s.doOnPool(pool, 30*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(scanBatch))
+			reply, err := s.doOnPool(node, pool, 30*time.Second, "SCAN", strconv.FormatUint(cursor, 10), "MATCH", pattern, "COUNT", int64(scanBatch))
 			if err != nil {
 				setErr(fmt.Errorf("scan: %w", err))
 				return
@@ -752,7 +763,7 @@ func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames 
 			wg.Add(1)
 			go func(addr string) {
 				defer wg.Done()
-				scanOne(func() (*redis.Pool, error) {
+				scanOne(addr, func() (*redis.Pool, error) {
 					pool := s.clusterPoolFor(addr)
 					if pool == nil {
 						return nil, fmt.Errorf("not connected")
@@ -763,7 +774,7 @@ func (s *RedisSession) ScanAllKeysStream(pattern string, maxKeys int64, onNames 
 		}
 		wg.Wait()
 	} else {
-		scanOne(func() (*redis.Pool, error) {
+		scanOne("", func() (*redis.Pool, error) {
 			pool := s.Client()
 			if pool == nil {
 				return nil, fmt.Errorf("not connected")
@@ -980,7 +991,7 @@ func (s *RedisSession) DBSize() (int64, error) {
 	if s.isCluster() {
 		var total int64
 		for _, addr := range s.clusterMasterAddrs() {
-			reply, err := s.doOnPool(s.clusterPoolFor(addr), 5*time.Second, "DBSIZE")
+			reply, err := s.doOnPool(addr, s.clusterPoolFor(addr), 5*time.Second, "DBSIZE")
 			if err != nil {
 				continue
 			}
