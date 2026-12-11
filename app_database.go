@@ -643,6 +643,43 @@ func (a *App) RedisCommandCatalog() []session.CommandInfo {
 	return session.CommandCatalog()
 }
 
+// RedisScanCollection loads one page of a hash / list / set / zset value,
+// with an optional glob pattern for the in-collection search — the value
+// editor never loads a whole collection.
+func (a *App) RedisScanCollection(sessionID, kind, key, pattern string, cursor int64, count int64) (*session.CollectionPage, error) {
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return rs.ScanCollection(kind, key, pattern, cursor, count)
+}
+
+// RedisHashSetMany writes several hash fields in one HSET.
+func (a *App) RedisHashSetMany(sessionID, key string, pairs [][]string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return rs.HashSetMany(key, pairs)
+}
+
+// RedisApplyListEdits saves the list editor's changes by index — LSET for
+// edits, tombstone + LREM for removals, RPUSH for additions — so only the
+// part the editor loaded is touched.
+func (a *App) RedisApplyListEdits(sessionID, key string, sets []session.ListEdit, removed []int64, appends []string) error {
+	if err := a.requireWritableSession(sessionID); err != nil {
+		return err
+	}
+	rs, err := a.redisSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return rs.ApplyListEdits(key, sets, removed, appends)
+}
+
 // RedisDeleteByPattern scans keys matching pattern (up to 50000) and deletes
 // them in per-node batches — the "scan and delete the whole folder" action.
 // Returns the number of keys deleted.

@@ -164,6 +164,7 @@
 
             <!-- Hash Editor -->
             <template v-else-if="selectedKeyInfo?.type === 'hash'">
+              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="hashEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
               <el-table :data="hashEntries" border size="small">
                 <el-table-column type="index" label="#" :width="uiPx(40)" />
                 <el-table-column prop="field" :label="t('redis.field')">
@@ -187,16 +188,19 @@
 
             <!-- List Editor -->
             <template v-else-if="selectedKeyInfo?.type === 'list'">
+              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="listEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
               <el-table :data="listEntries" border size="small">
                 <el-table-column :width="uiPx(26)" class-name="drag-col">
                   <template #default="{ $index }">
                     <span class="drag-handle" draggable="true" @dragstart="onListDragStart($index)" @dragover.prevent="onListDragOver($index)" @drop="onListDrop($index)"><GripVertical :size="'0.875rem'" /></span>
                   </template>
                 </el-table-column>
-                <el-table-column type="index" label="#" :width="uiPx(40)" />
+                <el-table-column label="#" :width="uiPx(60)">
+                  <template #default="{ $index }">{{ listEntries[$index].idx >= 0 ? listEntries[$index].idx : '+' }}</template>
+                </el-table-column>
                 <el-table-column :label="t('redis.value')">
                   <template #default="{ $index }">
-                    <el-input v-model="listEntries[$index]" size="small" type="textarea" :rows="1" autosize />
+                    <el-input v-model="listEntries[$index].value" size="small" type="textarea" :rows="1" autosize />
                   </template>
                 </el-table-column>
                 <el-table-column :width="uiPx(50)">
@@ -210,6 +214,7 @@
 
             <!-- Set Editor -->
             <template v-else-if="selectedKeyInfo?.type === 'set'">
+              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="setEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
               <el-table :data="setEntries" border size="small">
                 <el-table-column type="index" label="#" :width="uiPx(40)" />
                 <el-table-column :label="t('redis.member')">
@@ -228,6 +233,7 @@
 
             <!-- ZSet Editor -->
             <template v-else-if="selectedKeyInfo?.type === 'zset'">
+              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="zsetEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
               <el-table :data="zsetEntries" border size="small">
                 <el-table-column type="index" label="#" :width="uiPx(40)" />
                 <el-table-column :label="t('redis.member')">
@@ -398,18 +404,23 @@ import { msg } from '../services/message'
 import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy, History, SquareTerminal } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
+import { diffCollection, hasCollectionChanges, isCollectionKind, snapshotOf, type ListRow } from '../utils/redisCollection'
 import { highlightJSON } from '../utils/jsonHighlight'
 import { bufToHex, bytesToBase64, formatByteSize, isJsonText, prettyJson, utf8Bytes } from '../utils/redisValue'
 import { SaveFileDialog, WriteFileBase64 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import RedisInfoPanel from './RedisInfoPanel.vue'
 import RedisFolderTools from './RedisFolderTools.vue'
 import RedisSlowLogPanel from './RedisSlowLogPanel.vue'
+import RedisCollectionBar from './RedisCollectionBar.vue'
 import RedisCliPanel from './RedisCliPanel.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
   RedisScanAllKeysStream,
+  RedisScanCollection,
+  RedisHashSetMany,
+  RedisApplyListEdits,
   RedisGetKeyInfo,
   RedisGetString,
   RedisSetString,
@@ -418,7 +429,6 @@ import {
   RedisHashDel,
   RedisGetListRange,
   RedisListPush,
-  RedisListPop,
   RedisGetSetAll,
   RedisSetAdd,
   RedisSetRemove,
@@ -657,7 +667,11 @@ const jsonPreviewHtml = computed(() => highlightJSON(stringValue.value))
 // Dirty tracking: 撤销 (and its button) only exist once the value differs
 // from what was loaded/saved.
 const loadedValue = ref('')
-const valueDirty = computed(() => stringValue.value !== loadedValue.value)
+// Strings: the text differs from what was loaded/saved. Collections: the
+// loaded rows differ from their snapshot (collectionDiff).
+const valueDirty = computed(() => selectedKeyInfo.value?.type === 'string'
+  ? stringValue.value !== loadedValue.value
+  : collectionDirty.value)
 
 // Entering the Json view pretty-prints the value in place when valid, so the
 // editable highlighted layer and the raw value stay the same text.
@@ -683,9 +697,90 @@ async function copyValue() {
   } catch { /* clipboard unavailable */ }
 }
 const hashEntries = ref<FieldEntry[]>([])
-const listEntries = ref<string[]>([])
+const listEntries = ref<ListRow[]>([])
 const setEntries = ref<string[]>([])
 const zsetEntries = ref<ScoredMember[]>([])
+
+// ── Collections: paged loading, in-collection search, diff-based save ────
+// A collection is never loaded whole: the editor shows pages of COL_PAGE
+// rows (hash / set / zset through their SCAN, list through LRANGE windows)
+// and col.pattern narrows them server-side. Only the loaded part is
+// editable; saving sends just its differences against the loaded snapshot
+// (utils/redisCollection), so a million-element hash costs like a small one.
+const COL_PAGE = 200
+const col = ref({ total: 0, cursor: 0, done: false, pattern: '*', loading: false })
+const colSearch = ref('') // text in the search box (applied on Enter)
+let colOrig = new Map<string, string>() // loaded rows as they were: identity → value
+const colRev = ref(0) // bumped whenever colOrig changes, so the dirty check re-evaluates
+
+async function loadCollectionPage(reset: boolean) {
+  const kind = selectedKeyInfo.value?.type
+  const key = selectedKey.value
+  if (key === null || !isCollectionKind(kind)) return
+  if (reset) {
+    hashEntries.value = []
+    listEntries.value = []
+    setEntries.value = []
+    zsetEntries.value = []
+    colOrig = new Map()
+    col.value.cursor = 0
+    col.value.done = false
+    col.value.pattern = normalizeRedisPattern(colSearch.value)
+  }
+  col.value.loading = true
+  try {
+    const page = await RedisScanCollection(props.sessionId, kind, key, col.value.pattern, col.value.cursor, COL_PAGE)
+    if (selectedKey.value !== key) return // the user moved to another key meanwhile
+    col.value.total = Number(page.total || 0)
+    col.value.cursor = Number(page.nextCursor || 0)
+    col.value.done = !!page.done
+    for (const r of page.rows || []) {
+      switch (kind) {
+        case 'hash': hashEntries.value.push({ field: r.member, value: r.value }); break
+        case 'list': listEntries.value.push({ idx: Number(r.index), value: r.value }); break
+        case 'set': setEntries.value.push(r.member); break
+        case 'zset': zsetEntries.value.push({ member: r.member, score: Number(r.score) }); break
+      }
+      const [id, value] = snapshotOf(kind, r)
+      colOrig.set(id, value)
+    }
+    colRev.value++
+  } catch (e: any) {
+    msg.error(`Load failed: ${e?.message || e}`)
+  } finally {
+    col.value.loading = false
+  }
+}
+
+function onColLoadMore() {
+  if (!col.value.done && !col.value.loading) void loadCollectionPage(false)
+}
+
+function collectionDiff() {
+  return diffCollection(selectedKeyInfo.value?.type, {
+    hash: hashEntries.value,
+    list: listEntries.value,
+    set: setEntries.value,
+    zset: zsetEntries.value,
+  }, colOrig, col.value.pattern === '*')
+}
+
+const collectionDirty = computed(() => {
+  void colRev.value
+  return hasCollectionChanges(collectionDiff())
+})
+
+// A new search reloads from the first page, which drops unsaved edits.
+async function onColSearch() {
+  if (collectionDirty.value) {
+    try {
+      await ElMessageBox.confirm(t('redis.colDiscardChanges'), t('redis.revert'), {
+        confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning',
+      })
+    } catch { return }
+  }
+  void loadCollectionPage(true)
+}
 const keyLoading = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
@@ -971,10 +1066,12 @@ async function onSelectKey(info: RedisKeyInfo) {
         valueFormat.value = isJsonText(stringValue.value) ? 'Json' : 'Text'
         break
       }
-      case 'hash': { const entries = await RedisGetHashAll(props.sessionId, info.name); hashEntries.value = entries || []; break }
-      case 'list': { const items = await RedisGetListRange(props.sessionId, info.name, 0, -1); listEntries.value = items || []; break }
-      case 'set': { const members = await RedisGetSetAll(props.sessionId, info.name); setEntries.value = members || []; break }
-      case 'zset': { const members = await RedisGetSortedSetRange(props.sessionId, info.name, '-inf', '+inf'); zsetEntries.value = members || []; break }
+      default: {
+        // hash / list / set / zset: the first page only (loadCollectionPage).
+        colSearch.value = ''
+        await loadCollectionPage(true)
+        break
+      }
     }
   } catch (e: any) { msg.error(`Load key failed: ${e?.message || e}`) }
   finally { keyLoading.value = false }
@@ -989,36 +1086,32 @@ async function onSave() {
     switch (keyType) {
       case 'string': await RedisSetString(props.sessionId, key, stringValue.value); break
       case 'hash': {
-        const current = await RedisGetHashAll(props.sessionId, key)
-        const toDelete = current.filter((e: FieldEntry) => !hashEntries.value.find(h => h.field === e.field))
-        if (toDelete.length > 0) await RedisHashDel(props.sessionId, key, toDelete.map(e => e.field))
-        for (const e of hashEntries.value) { if (e.field) await RedisHashSet(props.sessionId, key, e.field, e.value) }
+        const { hashUpsert, hashDel } = collectionDiff()
+        if (hashDel.length > 0) await RedisHashDel(props.sessionId, key, hashDel)
+        if (hashUpsert.length > 0) await RedisHashSetMany(props.sessionId, key, hashUpsert)
         break
       }
       case 'list': {
-        const existing = await RedisGetListRange(props.sessionId, key, 0, -1)
-        for (let i = 0; i < existing.length; i++) { await RedisListPop(props.sessionId, key, 'right') }
-        if (listEntries.value.length > 0) await RedisListPush(props.sessionId, key, 'right', listEntries.value)
+        const { listSets, listRemoved, listAppend } = collectionDiff()
+        await RedisApplyListEdits(props.sessionId, key, listSets, listRemoved, listAppend)
         break
       }
       case 'set': {
-        const current = await RedisGetSetAll(props.sessionId, key)
-        const r = current.filter(m => !setEntries.value.includes(m))
-        const a = setEntries.value.filter(m => !current.includes(m))
-        if (r.length > 0) await RedisSetRemove(props.sessionId, key, r)
-        if (a.length > 0) await RedisSetAdd(props.sessionId, key, a)
+        const { setAdd, setDel } = collectionDiff()
+        if (setDel.length > 0) await RedisSetRemove(props.sessionId, key, setDel)
+        if (setAdd.length > 0) await RedisSetAdd(props.sessionId, key, setAdd)
         break
       }
       case 'zset': {
-        const current = await RedisGetSortedSetRange(props.sessionId, key, '-inf', '+inf')
-        const r = current.filter(m => !zsetEntries.value.find(z => z.member === m.member))
-        if (r.length > 0) await RedisZSetRemove(props.sessionId, key, r.map(m => m.member))
-        if (zsetEntries.value.length > 0) await RedisZSetAdd(props.sessionId, key, zsetEntries.value)
+        const { zsetUpsert, zsetDel } = collectionDiff()
+        if (zsetDel.length > 0) await RedisZSetRemove(props.sessionId, key, zsetDel)
+        if (zsetUpsert.length > 0) await RedisZSetAdd(props.sessionId, key, zsetUpsert)
         break
       }
     }
     msg.success(t('redis.saved'))
     if (keyType === 'string') loadedValue.value = stringValue.value
+    else await loadCollectionPage(true) // a fresh snapshot of what was saved
     const info = await RedisGetKeyInfo(props.sessionId, key)
     if (info) { selectedKeyInfo.value = info; editTTL.value = info.ttl }
   } catch (e: any) { msg.error(`Save failed: ${e?.message || e}`) }
@@ -1198,7 +1291,7 @@ function onListDragOver(idx: number) {
   dragIdx = idx
 }
 function onListDrop(_idx: number) { dragIdx = -1 }
-function addListItem() { dragIdx = -1; listEntries.value.push('') }
+function addListItem() { dragIdx = -1; listEntries.value.push({ idx: -1, value: '' }) }
 
 let newDragIdx = -1
 function onNewListDragStart(idx: number) { newDragIdx = idx }
