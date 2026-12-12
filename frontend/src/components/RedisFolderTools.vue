@@ -23,7 +23,7 @@ const props = defineProps<{
   pattern: string
   maxKeys: number
 }>()
-const emit = defineEmits<{ close: []; deleted: [n: number] }>()
+const emit = defineEmits<{ close: []; deleted: [n: number, names: string[]] }>()
 const { t } = useI18n()
 
 const rows = ref<Row[]>([])
@@ -111,7 +111,8 @@ async function deleteAll() {
     msg.success(t('redis.ctxDeleteFolderDone', { n: Number(deleted) }))
     rows.value = rows.value.filter(r => !names.includes(r.name))
     totalSize.value = rows.value.reduce((a, r) => a + (r.size > 0 ? r.size : 0), 0)
-    emit('deleted', Number(deleted))
+    // The names go with the event so the tabs showing them can be closed.
+    emit('deleted', Number(deleted), names)
   } catch (e: any) {
     msg.error(`Delete failed: ${e?.message || e}`)
   } finally {

@@ -37,3 +37,14 @@ export interface ScoredMember {
     score: number
     member: string
 }
+
+// One tab of the Redis tab's right pane (ARDM-style). A value tab is
+// identified by its key — opening the same key again only activates it;
+// info and slowlog are single fixed tabs; console and folder-tool tabs get
+// a fresh id on every click, so each click opens another one.
+export type RedisRightTab =
+    | { id: string; kind: 'value'; keyName: string; keyType?: RedisKeyInfo['type'] }
+    | { id: string; kind: 'cli' }
+    | { id: string; kind: 'info' }
+    | { id: string; kind: 'slowlog' }
+    | { id: string; kind: 'tools'; mode: 'delete' | 'memory'; pattern: string }

@@ -21,11 +21,19 @@ interface LogRow {
 }
 interface Grid { columns: number; rows: { cells: string[]; full: string[] }[]; truncated: boolean; total: number }
 
-const props = defineProps<{ sessionId: string }>()
+const props = defineProps<{
+  sessionId: string
+  // Several consoles can be open at once, one per tab: each keeps its own
+  // scrollback and history. Defaults to the session (single console).
+  instanceId?: string
+  // The input takes focus when the tab becomes the active one (ARDM's
+  // tabClick).
+  active?: boolean
+}>()
 const { t } = useI18n()
 
-// Console history outlives the panel: switching to a key view unmounts this
-// component, coming back must not wipe what was run.
+// Console history outlives the panel: remounting the component must not wipe
+// what was run.
 const consoles = new Map<string, { entries: Entry[]; history: string[] }>()
 function consoleState(id: string) {
   let st = consoles.get(id)
@@ -35,7 +43,7 @@ function consoleState(id: string) {
   }
   return st
 }
-const state = consoleState(props.sessionId)
+const state = consoleState(props.instanceId || props.sessionId)
 const entries = computed(() => state.entries)
 
 const tab = ref<'console' | 'log' | 'pubsub' | 'monitor'>('console')
@@ -44,6 +52,12 @@ const running = ref(false)
 const outputEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLInputElement | null>(null)
 const catalog = ref<CommandUsage[]>([])
+
+// The input takes focus when this tab becomes the active one (ARDM's
+// tabClick); onMounted already focuses a console that opens as active.
+watch(() => props.active, (v) => {
+  if (v) nextTick(() => inputEl.value?.focus())
+})
 
 // ── completion (ARDM-style) ───────────────────────────────────────────────
 // The popup opens ABOVE the input — below it is the bottom edge of the panel

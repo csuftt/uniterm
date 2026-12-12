@@ -1728,6 +1728,7 @@
   "redis.streamNoGroups": "None",
   "redis.ctxMultiSelect": "Multi-select",
   "redis.selectAll": "Select / unselect all loaded keys",
+  "redis.ctxOpenNewTab": "Open in new tab",
   "redis.deleteSelectedConfirm": "Delete the {n} selected keys? This cannot be undone.",
   "redis.selectedCount": "{n} selected",
   "redis.streamBadJson": "Fields must be a JSON object, e.g. {\"field\":\"value\"}",

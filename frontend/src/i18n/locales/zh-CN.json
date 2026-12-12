@@ -1728,6 +1728,7 @@
   "redis.streamNoGroups": "暂无记录",
   "redis.ctxMultiSelect": "多项选择",
   "redis.selectAll": "全选 / 取消全选已加载的 key",
+  "redis.ctxOpenNewTab": "新标签页打开",
   "redis.deleteSelectedConfirm": "确定删除选中的 {n} 个 key？操作不可恢复。",
   "redis.selectedCount": "已选 {n} 项",
   "redis.streamBadJson": "字段必须是 JSON 对象，例如 {\"field\":\"value\"}",

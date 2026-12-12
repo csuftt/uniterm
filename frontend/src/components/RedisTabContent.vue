@@ -21,13 +21,13 @@
             <FolderTree :size="'0.875rem'" v-if="!treeMode" />
             <List :size="'0.875rem'" v-else />
           </button>
-          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'info' }" :title="t('redis.infoPanel')" @click="rightView = rightView === 'info' ? 'value' : 'info'" style="flex-shrink: 0">
+          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: activeRightTab?.kind === 'info' }" :title="t('redis.infoPanel')" @click="openInfoTab" style="flex-shrink: 0">
             <Info :size="'0.875rem'" />
           </button>
-          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'slowlog' }" :title="t('redis.slowLog')" @click="rightView = rightView === 'slowlog' ? 'value' : 'slowlog'" style="flex-shrink: 0">
+          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: activeRightTab?.kind === 'slowlog' }" :title="t('redis.slowLog')" @click="openSlowLogTab" style="flex-shrink: 0">
             <History :size="'0.875rem'" />
           </button>
-          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: rightView === 'cli' }" :title="t('redis.cliConsole')" @click="rightView = rightView === 'cli' ? 'value' : 'cli'" style="flex-shrink: 0">
+          <button class="btn btn-ghost btn-icon btn-sm" :class="{ active: activeRightTab?.kind === 'cli' }" :title="t('redis.cliConsole')" @click="openCliTab" style="flex-shrink: 0">
             <SquareTerminal :size="'0.875rem'" />
           </button>
           <span style="flex: 1" />
@@ -89,10 +89,10 @@
               <div
                 v-else
                 class="table-item"
-                :class="{ selected: selectedKey === row.node.keyName, 'nav-cursor': navIndex === navIdx }"
+                :class="{ selected: activeValueKey === row.node.keyName, 'nav-cursor': navIndex === navIdx }"
                 :data-nav="navIdx"
                 :style="{ paddingLeft: (8 + row.depth * 18) + 'px' }"
-                @click="onKeyRowClick(row.node.keyName ?? '', () => onSelectTreeKey(row.node))"
+                @click="onKeyRowClick(row.node.keyName ?? '', () => onSelectTreeKey(row.node, $event.ctrlKey || $event.metaKey))"
                 @contextmenu.prevent="openKeyCtx(row.node, $event)"
               >
                 <input
@@ -113,9 +113,9 @@
               v-for="(keyInfo, navIdx) in keys"
               :key="keyInfo.name"
               class="table-item"
-              :class="{ selected: selectedKey === keyInfo.name, 'nav-cursor': navIndex === navIdx }"
+              :class="{ selected: activeValueKey === keyInfo.name, 'nav-cursor': navIndex === navIdx }"
               :data-nav="navIdx"
-              @click="onKeyRowClick(keyInfo.name, () => onSelectKey(keyInfo))"
+              @click="onKeyRowClick(keyInfo.name, () => onSelectKey(keyInfo, $event.ctrlKey || $event.metaKey))"
               @contextmenu.prevent="openKeyCtx({ id: keyInfo.name, label: keyInfo.name, count: 1, children: [], keyName: keyInfo.name, keyType: keyInfo.type } as KeyNode, $event)"
             >
               <input
@@ -143,181 +143,12 @@
       <!-- Resizer -->
       <div v-if="!isNarrowScreen && treeOpen" class="redis-resizer" @mousedown="onResizeStart" />
 
-      <!-- Right Panel: Value Editor -->
+      <!-- Right Panel: tabbed views (one tab per open key, console, ...) -->
       <div class="redis-right">
-        <!-- Server info dashboard / folder tools (delete list, memory scan) -->
-        <RedisInfoPanel v-if="rightView === 'info'" :session-id="props.sessionId" />
-        <RedisSlowLogPanel v-else-if="rightView === 'slowlog'" :session-id="props.sessionId" />
-        <RedisCliPanel v-else-if="rightView === 'cli'" :session-id="props.sessionId" />
-        <RedisFolderTools
-          v-else-if="rightView === 'tools'"
-          :session-id="props.sessionId"
-          :mode="toolsMode"
-          :pattern="toolsPattern"
-          :max-keys="50000"
-          @close="rightView = 'value'"
-          @deleted="doScanAll()"
-        />
-        <template v-else-if="selectedKey !== null">
-          <div class="key-meta">
-            <button
-              class="btn btn-ghost btn-icon btn-sm m-tree-toggle"
-              :title="treeOpen ? t('common.collapse') : t('common.expand')"
-              @click="treeOpen = !treeOpen"
-            >
-              <PanelLeft :size="'0.875rem'" />
-            </button>
-            <div class="meta-row"><span class="meta-label">{{ t('redis.keyName') }}</span><span class="meta-value">{{ selectedKey === '' ? t('redis.blankKey') : selectedKey }}</span></div>
-            <div class="meta-row"><span class="meta-label">{{ t('redis.type') }}</span><span class="meta-value">{{ selectedKeyInfo?.type || '-' }}</span></div>
-            <div class="meta-row">
-              <span class="meta-label">{{ t('redis.ttl') }}</span>
-              <span class="meta-value ttl-row">
-                <el-input-number v-model="editTTL" size="small" style="width: 6.25rem" :min="-1" controls-position="right" />
-                <el-button size="small" @click="onSetTTL">{{ t('redis.setTTL') }}</el-button>
-                <span style="font-size:0.6875rem;color:var(--text-muted)">{{ t('redis.ttlHint') }}</span>
-              </span>
-            </div>
-          </div>
-
-          <div class="redis-right-content" v-loading="keyLoading">
-            <!-- String Editor -->
-            <template v-if="selectedKeyInfo?.type === 'string'">
-              <div class="value-format-bar">
-                <el-select v-model="valueFormat" size="small" style="width: 7rem">
-                  <el-option v-for="f in valueFormats" :key="f" :label="f" :value="f" />
-                </el-select>
-                <span class="value-size">{{ valueSizeText }}</span>
-                <span v-if="valueFormat === 'Json' && !valueIsJson" class="format-warn">{{ t('redis.notJson') }}</span>
-                <span style="flex: 1" />
-                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.copy')" @click="copyValue">
-                  <Copy :size="'0.875rem'" />
-                </button>
-              </div>
-              <el-input v-if="valueFormat === 'Text'" v-model="stringValue" type="textarea" rows="10" />
-              <!-- Json view: editable code editor — transparent textarea over a
-                   live-highlighted mirror (ARDM-style), saved as pretty JSON. -->
-              <div v-else-if="valueFormat === 'Json'" class="code-editor-stack redis-value-preview">
-                <pre ref="highlightLayer" class="code-highlight-layer" aria-hidden="true"><code v-html="jsonPreviewHtml + '\n'" /></pre>
-                <textarea v-model="stringValue" class="code-input-layer" spellcheck="false" wrap="off" @scroll="syncEditorScroll" />
-              </div>
-              <pre v-else class="value-preview">{{ formattedValue }}</pre>
-            </template>
-
-            <!-- Hash Editor -->
-            <template v-else-if="selectedKeyInfo?.type === 'hash'">
-              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="hashEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
-              <el-table :data="hashEntries" border size="small">
-                <el-table-column type="index" label="#" :width="uiPx(40)" />
-                <el-table-column prop="field" :label="t('redis.field')">
-                  <template #default="{ $index }">
-                    <el-input v-model="hashEntries[$index].field" size="small" type="textarea" :rows="1" autosize />
-                  </template>
-                </el-table-column>
-                <el-table-column prop="value" :label="t('redis.value')">
-                  <template #default="{ $index }">
-                    <el-input v-model="hashEntries[$index].value" size="small" type="textarea" :rows="1" autosize />
-                  </template>
-                </el-table-column>
-                <el-table-column v-if="hashTTLSupported" :label="t('redis.hashFieldTtl')" :width="uiPx(110)">
-                  <template #default="{ $index }">
-                    <button class="hash-ttl" :title="t('redis.hashFieldTtlSet')" :disabled="!hashEntries[$index].field" @click="onEditFieldTTL($index)">
-                      {{ fieldTTLText(hashEntries[$index].field) }}
-                    </button>
-                  </template>
-                </el-table-column>
-                <el-table-column :width="uiPx(50)">
-                  <template #default="{ $index }">
-                    <button class="btn btn-ghost btn-icon btn-sm danger" title="Delete" @click="hashEntries.splice($index, 1)"><Trash2 :size="'0.875rem'" /></button>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <el-button size="small" style="margin-top: 0.25rem" @click="hashEntries.push({ field: '', value: '' })"><Plus :size="'0.875rem'" /></el-button>
-            </template>
-
-            <!-- List Editor -->
-            <template v-else-if="selectedKeyInfo?.type === 'list'">
-              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="listEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
-              <el-table :data="listEntries" border size="small">
-                <el-table-column :width="uiPx(26)" class-name="drag-col">
-                  <template #default="{ $index }">
-                    <span class="drag-handle" draggable="true" @dragstart="onListDragStart($index)" @dragover.prevent="onListDragOver($index)" @drop="onListDrop($index)"><GripVertical :size="'0.875rem'" /></span>
-                  </template>
-                </el-table-column>
-                <el-table-column label="#" :width="uiPx(60)">
-                  <template #default="{ $index }">{{ listEntries[$index].idx >= 0 ? listEntries[$index].idx : '+' }}</template>
-                </el-table-column>
-                <el-table-column :label="t('redis.value')">
-                  <template #default="{ $index }">
-                    <el-input v-model="listEntries[$index].value" size="small" type="textarea" :rows="1" autosize />
-                  </template>
-                </el-table-column>
-                <el-table-column :width="uiPx(50)">
-                  <template #default="{ $index }">
-                    <button class="btn btn-ghost btn-icon btn-sm danger" title="Delete" @click="listEntries.splice($index, 1)"><Trash2 :size="'0.875rem'" /></button>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <el-button size="small" style="margin-top: 0.25rem" @click="addListItem"><Plus :size="'0.875rem'" /></el-button>
-            </template>
-
-            <!-- Set Editor -->
-            <template v-else-if="selectedKeyInfo?.type === 'set'">
-              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="setEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
-              <el-table :data="setEntries" border size="small">
-                <el-table-column type="index" label="#" :width="uiPx(40)" />
-                <el-table-column :label="t('redis.member')">
-                  <template #default="{ $index }">
-                    <el-input v-model="setEntries[$index]" size="small" type="textarea" :rows="1" autosize />
-                  </template>
-                </el-table-column>
-                <el-table-column :width="uiPx(50)">
-                  <template #default="{ $index }">
-                    <button class="btn btn-ghost btn-icon btn-sm danger" title="Delete" @click="setEntries.splice($index, 1)"><Trash2 :size="'0.875rem'" /></button>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <el-button size="small" style="margin-top: 0.25rem" @click="setEntries.push('')"><Plus :size="'0.875rem'" /></el-button>
-            </template>
-
-            <!-- ZSet Editor -->
-            <template v-else-if="selectedKeyInfo?.type === 'zset'">
-              <RedisCollectionBar v-model:pattern="colSearch" :total="col.total" :loaded="zsetEntries.length" :done="col.done" :loading="col.loading" @search="onColSearch" @load-more="onColLoadMore" />
-              <el-table :data="zsetEntries" border size="small">
-                <el-table-column type="index" label="#" :width="uiPx(40)" />
-                <el-table-column :label="t('redis.member')">
-                  <template #default="{ $index }">
-                    <el-input v-model="zsetEntries[$index].member" size="small" type="textarea" :rows="1" autosize />
-                  </template>
-                </el-table-column>
-                <el-table-column :label="t('redis.score')" :width="uiPx(100)">
-                  <template #default="{ $index }">
-                    <el-input-number v-model="zsetEntries[$index].score" size="small" controls-position="right" style="width: 100%" />
-                  </template>
-                </el-table-column>
-                <el-table-column :width="uiPx(50)">
-                  <template #default="{ $index }">
-                    <button class="btn btn-ghost btn-icon btn-sm danger" title="Delete" @click="zsetEntries.splice($index, 1)"><Trash2 :size="'0.875rem'" /></button>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <el-button size="small" style="margin-top: 0.25rem" @click="zsetEntries.push({ member: '', score: 0 })"><Plus :size="'0.875rem'" /></el-button>
-            </template>
-
-            <!-- Stream Editor: entries and consumer groups; changes apply
-                 immediately, so there is no save / revert for streams. -->
-            <template v-else-if="selectedKeyInfo?.type === 'stream'">
-              <RedisStreamEditor :session-id="props.sessionId" :key-name="selectedKey" />
-            </template>
-
-            <!-- Action buttons -->
-            <div class="value-actions">
-              <el-button v-if="selectedKeyInfo?.type !== 'stream'" type="primary" size="small" @click="onSave" :loading="saving">{{ t('common.save') }}</el-button>
-              <el-button type="danger" size="small" @click="onDeleteKey" :loading="deleting">{{ t('common.delete') }}</el-button>
-              <el-button v-if="valueDirty && selectedKeyInfo?.type !== 'stream'" size="small" @click="onRevert">{{ t('redis.revert') }}</el-button>
-            </div>
-          </div>
-        </template>
-        <div v-else class="redis-placeholder full">
+        <!-- Right pane tabs (ARDM's Tabs.vue): every open view is a tab — a
+             key's value, a console, server info, slow log, folder tools. The
+             tree toggle sits at the left end of the strip. -->
+        <div class="redis-right-tabs" @wheel.prevent="onTabsWheel">
           <button
             class="btn btn-ghost btn-icon btn-sm m-tree-toggle"
             :title="treeOpen ? t('common.collapse') : t('common.expand')"
@@ -325,8 +156,56 @@
           >
             <PanelLeft :size="'0.875rem'" />
           </button>
-          {{ t('redis.selectKey') }}
+          <div ref="tabListEl" class="right-tab-list">
+            <div
+              v-for="tab in rightTabs"
+              :key="tab.id"
+              class="right-tab"
+              :class="{ active: tab.id === activeRightId }"
+              :title="tabTitle(tab)"
+              @click="activateRightTab(tab.id)"
+              @mousedown.middle.prevent.stop="closeRightTab(tab.id)"
+              @contextmenu.prevent.stop="openTabCtx(tab.id, $event)"
+            >
+              <component :is="tabIcon(tab)" class="right-tab-icon" :size="'0.875rem'" />
+              <span class="right-tab-label">{{ tabLabel(tab) }}</span>
+              <X class="right-tab-close" :size="'0.75rem'" @click.stop="closeRightTab(tab.id)" />
+            </div>
+          </div>
         </div>
+
+        <!-- Tab bodies. Every open tab stays mounted and only the active one
+             is shown, so each keeps its own edits, scrollback and paging. -->
+        <template v-for="tab in rightTabs" :key="tab.id">
+          <div v-show="tab.id === activeRightId" class="redis-right-body">
+            <RedisKeyDetail
+              v-if="tab.kind === 'value'"
+              :session-id="props.sessionId"
+              :key-name="tab.keyName"
+              :fallback-type="tab.keyType"
+              :deleting="deleting"
+              @delete="deleteKeyByName(tab.keyName)"
+            />
+            <RedisInfoPanel v-else-if="tab.kind === 'info'" :session-id="props.sessionId" />
+            <RedisSlowLogPanel v-else-if="tab.kind === 'slowlog'" :session-id="props.sessionId" />
+            <RedisCliPanel
+              v-else-if="tab.kind === 'cli'"
+              :session-id="props.sessionId"
+              :instance-id="tab.id"
+              :active="tab.id === activeRightId"
+            />
+            <RedisFolderTools
+              v-else-if="tab.kind === 'tools'"
+              :session-id="props.sessionId"
+              :mode="tab.mode"
+              :pattern="tab.pattern"
+              :max-keys="50000"
+              @close="closeRightTab(tab.id)"
+              @deleted="onFolderKeysDeleted"
+            />
+          </div>
+        </template>
+        <div v-if="rightTabs.length === 0" class="redis-placeholder full">{{ t('redis.selectKey') }}</div>
       </div>
     </div>
 
@@ -341,6 +220,7 @@
         <div class="redis-ctx-item" @click="ctxCopyKey">{{ t('common.copy') }}</div>
         <div class="redis-ctx-item danger" @click="ctxDeleteKey">{{ t('common.delete') }}</div>
         <div v-if="!multiSelectMode" class="redis-ctx-item" @click="ctxMultiSelect">{{ t('redis.ctxMultiSelect') }}</div>
+        <div class="redis-ctx-item" @click="ctxOpenInNewTab">{{ t('redis.ctxOpenNewTab') }}</div>
         <div class="redis-ctx-item" @click="ctxExportKey">{{ t('redis.ctxExportKey') }}</div>
       </template>
       <template v-else>
@@ -349,6 +229,18 @@
         <div class="redis-ctx-item" @click="ctxMemoryScan">{{ t('redis.ctxMemoryScan') }}</div>
         <div class="redis-ctx-item danger" @click="ctxDeleteFolder">{{ t('redis.ctxDeleteFolder') }}</div>
       </template>
+    </div>
+
+    <!-- Tab context menu (ARDM): close this / other / left / right tabs. -->
+    <div
+      v-if="tabCtx.visible"
+      class="redis-ctx-menu"
+      :style="{ left: tabCtx.x + 'px', top: tabCtx.y + 'px' }"
+    >
+      <div class="redis-ctx-item" @click="ctxTabClose">{{ t('common.close') }}</div>
+      <div class="redis-ctx-item" @click="ctxTabCloseMany('others')">{{ t('tab.closeOther') }}</div>
+      <div class="redis-ctx-item" @click="ctxTabCloseMany('left')">{{ t('tab.closeLeft') }}</div>
+      <div class="redis-ctx-item" @click="ctxTabCloseMany('right')">{{ t('tab.closeRight') }}</div>
     </div>
 
     <!-- New Key Dialog -->
@@ -457,52 +349,41 @@ import { ref, watch, computed, nextTick, onUnmounted } from 'vue'
 import { Events } from '@wailsio/runtime'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
-import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, Copy, History, SquareTerminal, Waves } from '@lucide/vue'
+import { Trash2, Plus, GripVertical, RefreshCw, ChevronRight, ChevronDown, Folder, FolderTree, List, Type, TableProperties, ListMinus, ListOrdered, PanelLeft, Info, History, SquareTerminal, Waves, X, KeyRound } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { normalizeRedisPattern } from '../utils/redisPattern'
-import { diffCollection, hasCollectionChanges, isCollectionKind, snapshotOf, type ListRow } from '../utils/redisCollection'
-import { highlightJSON } from '../utils/jsonHighlight'
-import { bufToHex, bytesToBase64, formatByteSize, isJsonText, prettyJson, utf8Bytes } from '../utils/redisValue'
+import { bytesToBase64, utf8Bytes } from '../utils/redisValue'
 import { SaveFileDialog, WriteFileBase64 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import RedisInfoPanel from './RedisInfoPanel.vue'
 import RedisFolderTools from './RedisFolderTools.vue'
 import RedisSlowLogPanel from './RedisSlowLogPanel.vue'
-import RedisCollectionBar from './RedisCollectionBar.vue'
-import RedisStreamEditor from './RedisStreamEditor.vue'
 import RedisCliPanel from './RedisCliPanel.vue'
+import RedisKeyDetail from './RedisKeyDetail.vue'
 import { useI18n } from '../i18n'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { uiPx } from '../utils/uiScale'
 import {
   RedisScanAllKeysStream,
   RedisDeleteKeys,
-  RedisScanCollection,
   RedisStreamRange,
-  RedisHashSetMany,
-  RedisHashFieldTTL,
-  RedisHashFieldExpire,
-  RedisApplyListEdits,
   RedisGetKeyInfo,
   RedisGetString,
   RedisSetString,
   RedisGetHashAll,
   RedisHashSet,
-  RedisHashDel,
   RedisGetListRange,
   RedisListPush,
   RedisGetSetAll,
   RedisSetAdd,
-  RedisSetRemove,
   RedisGetSortedSetRange,
   RedisZSetAdd,
-  RedisZSetRemove,
   RedisDeleteKey,
   RedisSetKeyTTL,
   RedisSwitchDB,
   RedisKeyspaceInfo,
   RedisDBCount,
 } from '../../bindings/github.com/ys-ll/uniterm/app'
-import type { RedisKeyInfo, FieldEntry, ScoredMember, KeyNode } from '../types/redis'
+import type { RedisKeyInfo, FieldEntry, ScoredMember, KeyNode, RedisRightTab } from '../types/redis'
 
 const props = defineProps<{ sessionId: string; keySeparator?: string }>()
 const { t } = useI18n()
@@ -586,12 +467,10 @@ function onToggleFolder(id: string) {
   expandedFolders.value = next
 }
 
-function onSelectTreeKey(node: KeyNode) {
+function onSelectTreeKey(node: KeyNode, newTab = false) {
   closeTree()
-  rightView.value = 'value'
-  if (node.keyName) {
-    onSelectKey({ name: node.keyName, type: node.keyType || 'string', ttl: -1 } as RedisKeyInfo)
-  }
+  // != null: the empty-string key is a legal key.
+  if (node.keyName != null) openValueTab(node.keyName, newTab, node.keyType)
 }
 
 // In multi-select mode a click on a row ticks it instead of opening the key
@@ -697,16 +576,168 @@ onUnmounted(() => {
 
 // --- Key list state ---
 const keys = ref<RedisKeyInfo[]>([])
-// null = nothing selected; '' is a LEGAL selection (the empty-string key).
-const selectedKey = ref<string | null>(null)
-const selectedKeyInfo = ref<RedisKeyInfo | null>(null)
 const loading = ref(false)
 const scanPattern = ref('')
-// Right panel view: the value editor for a selected key, the server info
-// dashboard (toolbar toggle), or folder tools (delete list / memory scan).
-const rightView = ref<'value' | 'info' | 'tools' | 'slowlog' | 'cli'>('value')
-const toolsMode = ref<'delete' | 'memory'>('delete')
-const toolsPattern = ref('')
+
+// ── Right-pane tabs (ARDM's Tabs.vue) ────────────────────────────────────
+// Every view on the right is a tab. What a click does depends on the kind:
+//   value     keyed by the key name. Already open → it is only activated.
+//             Otherwise it replaces the active tab when that is a value tab,
+//             and is appended when it is not; Ctrl/Cmd+click always appends.
+//   info      one fixed tab: a click activates it, or opens it once.
+//   slowlog   one fixed tab, like info.
+//   cli       another tab on every click.
+//   tools     (a folder's memory analysis / scan-delete) another tab per
+//             click, each bound to its own folder.
+const rightTabs = ref<RedisRightTab[]>([])
+const activeRightId = ref('') // '' = no tab open
+const activeRightTab = computed(() => rightTabs.value.find(t => t.id === activeRightId.value) ?? null)
+// The key of the active value tab: the row that shows as selected.
+const activeValueKey = computed<string | null>(() => {
+  const tab = activeRightTab.value
+  return tab?.kind === 'value' ? tab.keyName : null
+})
+const tabListEl = ref<HTMLElement | null>(null)
+let tabSeq = 0
+
+const valueTabId = (key: string) => 'key:' + key
+
+function activateRightTab(id: string) {
+  activeRightId.value = id
+}
+
+// ARDM's addTab: an already open tab is only activated; otherwise 'replace'
+// swaps the active value tab in place, and anything else is appended.
+function addRightTab(tab: RedisRightTab, mode: 'new' | 'replace' = 'new') {
+  if (rightTabs.value.some(t => t.id === tab.id)) {
+    activateRightTab(tab.id)
+    return
+  }
+  const i = rightTabs.value.findIndex(t => t.id === activeRightId.value)
+  if (mode === 'replace' && i >= 0 && rightTabs.value[i].kind === 'value') rightTabs.value.splice(i, 1, tab)
+  else rightTabs.value.push(tab)
+  activateRightTab(tab.id)
+}
+
+function openValueTab(keyName: string, newTab = false, keyType?: RedisKeyInfo['type']) {
+  addRightTab({ id: valueTabId(keyName), kind: 'value', keyName, keyType }, newTab ? 'new' : 'replace')
+}
+function openInfoTab() { addRightTab({ id: 'info', kind: 'info' }) }
+function openSlowLogTab() { addRightTab({ id: 'slowlog', kind: 'slowlog' }) }
+function openCliTab() { addRightTab({ id: `cli-${++tabSeq}`, kind: 'cli' }) }
+// A folder's pattern covers everything below the folder.
+function folderPattern(folder: string): string {
+  return folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
+}
+function openToolsTab(mode: 'delete' | 'memory', folder: string) {
+  addRightTab({ id: `tools-${++tabSeq}`, kind: 'tools', mode, pattern: folderPattern(folder) })
+}
+
+// Closing the active tab picks its right neighbour, else its left one
+// (ARDM's removeTab); with nothing left the pane shows its placeholder.
+function closeRightTab(id: string) {
+  const i = rightTabs.value.findIndex(t => t.id === id)
+  if (i < 0) return
+  rightTabs.value.splice(i, 1)
+  if (activeRightId.value === id) activeRightId.value = rightTabs.value[i]?.id ?? rightTabs.value[i - 1]?.id ?? ''
+}
+
+// Keep only the tabs `keep` accepts; when the active one goes, the first
+// tab left takes over.
+function keepRightTabs(keep: (tab: RedisRightTab) => boolean) {
+  rightTabs.value = rightTabs.value.filter(keep)
+  if (!rightTabs.value.some(t => t.id === activeRightId.value)) activeRightId.value = rightTabs.value[0]?.id ?? ''
+}
+
+// Value tabs and folder tools belong to the keys of one database.
+function closeDbBoundTabs() {
+  keepRightTabs(t => t.kind !== 'value' && t.kind !== 'tools')
+}
+
+// A folder scan-delete removed these keys: their tabs must go too, or a
+// save in one of them would bring the key back.
+function onFolderKeysDeleted(_n: number, names: string[]) {
+  const gone = new Set(names)
+  keepRightTabs(t => !(t.kind === 'value' && gone.has(t.keyName)))
+  void doScanAll()
+}
+
+function tabLabel(tab: RedisRightTab): string {
+  switch (tab.kind) {
+    case 'value': return tab.keyName === '' ? t('redis.blankKey') : tab.keyName
+    case 'cli': return t('redis.cliConsole')
+    case 'info': return t('redis.infoPanel')
+    case 'slowlog': return t('redis.slowLog')
+    default: return tab.mode === 'delete' ? t('redis.ctxDeleteFolder') : t('redis.ctxMemoryScan')
+  }
+}
+
+// The tooltip carries what the label leaves out: the folder a tool works on.
+function tabTitle(tab: RedisRightTab): string {
+  return tab.kind === 'tools' ? `${tabLabel(tab)}: ${tab.pattern}` : tabLabel(tab)
+}
+
+function tabIcon(tab: RedisRightTab) {
+  switch (tab.kind) {
+    case 'value': return KeyRound
+    case 'cli': return SquareTerminal
+    case 'info': return Info
+    case 'tools': return tab.mode === 'delete' ? Trash2 : TableProperties
+    default: return History
+  }
+}
+
+// ── Tab strip: wheel, context menu ────────────────────────────────────────
+// The wheel steps to the previous / next tab (ARDM); middle click closes and
+// is bound right on the tab element.
+function onTabsWheel(e: WheelEvent) {
+  const n = rightTabs.value.length
+  const i = rightTabs.value.findIndex(t => t.id === activeRightId.value)
+  const next = e.deltaY < 0 ? i - 1 : i + 1
+  if (!e.deltaY || next < 0 || next >= n) return
+  activateRightTab(rightTabs.value[next].id)
+}
+
+const tabCtx = ref({ visible: false, id: '', x: 0, y: 0 })
+function openTabCtx(id: string, ev: MouseEvent) {
+  tabCtx.value = { visible: true, id, x: ev.clientX, y: ev.clientY }
+  document.addEventListener('click', closeTabCtx, { once: true })
+}
+function closeTabCtx() {
+  tabCtx.value.visible = false
+  document.removeEventListener('click', closeTabCtx)
+}
+function ctxTabClose() {
+  const id = tabCtx.value.id
+  closeTabCtx()
+  closeRightTab(id)
+}
+// 'others' keeps only the menu's tab; 'left' / 'right' drop the tabs on
+// that side of it. The menu's tab becomes the active one.
+function ctxTabCloseMany(which: 'others' | 'left' | 'right') {
+  const id = tabCtx.value.id
+  closeTabCtx()
+  const i = rightTabs.value.findIndex(t => t.id === id)
+  if (i < 0) return
+  if (which === 'others') rightTabs.value = rightTabs.value.filter(t => t.id === id)
+  else if (which === 'left') rightTabs.value = rightTabs.value.slice(i)
+  else rightTabs.value = rightTabs.value.slice(0, i + 1)
+  activateRightTab(id)
+}
+
+// Keep the active tab in view when the strip overflows.
+watch([activeRightId, () => rightTabs.value.length], () => {
+  nextTick(() => {
+    const list = tabListEl.value
+    const el = list?.children[rightTabs.value.findIndex(t => t.id === activeRightId.value)] as HTMLElement | undefined
+    if (!list || !el) return
+    if (el.offsetLeft < list.scrollLeft) list.scrollLeft = el.offsetLeft
+    else if (el.offsetLeft + el.offsetWidth > list.scrollLeft + list.clientWidth) {
+      list.scrollLeft = el.offsetLeft + el.offsetWidth - list.clientWidth
+    }
+  })
+})
+
 const currentDb = ref(0)
 const dbCount = ref(16)
 const dbSizes = ref<number[]>([])
@@ -716,207 +747,6 @@ const dbSizes = ref<number[]>([])
 const SCAN_MAX = 10000
 const scanTruncated = ref(false)
 
-// Value editing
-const editTTL = ref(-1)
-const stringValue = ref('')
-// Display formats for string values (ARDM's viewer set, minus the decoders
-// that need extra native libs — msgpack/php/java/pickle stay out).
-const valueFormats = ['Text', 'Hex', 'Json', 'Base64'] as const
-const valueFormat = ref('Text')
-
-const valueIsJson = computed(() => isJsonText(stringValue.value))
-const formattedValue = computed(() => {
-  const raw = stringValue.value
-  switch (valueFormat.value) {
-    case 'Hex': return bufToHex(utf8Bytes(raw))
-    case 'Json': return prettyJson(raw) ?? raw
-    case 'Base64': return bytesToBase64(utf8Bytes(raw))
-    default: return raw
-  }
-})
-const valueSizeText = computed(() => formatByteSize(utf8Bytes(stringValue.value).length))
-// Json view renders ARDM-colored syntax highlighting (styles in style.css).
-const jsonPreviewHtml = computed(() => highlightJSON(stringValue.value))
-
-// Dirty tracking: 撤销 (and its button) only exist once the value differs
-// from what was loaded/saved.
-const loadedValue = ref('')
-// Strings: the text differs from what was loaded/saved. Collections: the
-// loaded rows differ from their snapshot (collectionDiff).
-const valueDirty = computed(() => selectedKeyInfo.value?.type === 'string'
-  ? stringValue.value !== loadedValue.value
-  : collectionDirty.value)
-
-// Entering the Json view pretty-prints the value in place when valid, so the
-// editable highlighted layer and the raw value stay the same text.
-watch(valueFormat, (f) => {
-  if (f === 'Json' && isJsonText(stringValue.value)) {
-    stringValue.value = prettyJson(stringValue.value) ?? stringValue.value
-  }
-})
-
-const highlightLayer = ref<HTMLElement | null>(null)
-function syncEditorScroll(e: Event) {
-  const src = e.target as HTMLTextAreaElement
-  if (highlightLayer.value) {
-    highlightLayer.value.scrollTop = src.scrollTop
-    highlightLayer.value.scrollLeft = src.scrollLeft
-  }
-}
-
-async function copyValue() {
-  try {
-    await navigator.clipboard.writeText(stringValue.value)
-    msg.success(t('common.copied'))
-  } catch { /* clipboard unavailable */ }
-}
-const hashEntries = ref<FieldEntry[]>([])
-const listEntries = ref<ListRow[]>([])
-const setEntries = ref<string[]>([])
-const zsetEntries = ref<ScoredMember[]>([])
-
-// ── Collections: paged loading, in-collection search, diff-based save ────
-// A collection is never loaded whole: the editor shows pages of COL_PAGE
-// rows (hash / set / zset through their SCAN, list through LRANGE windows)
-// and col.pattern narrows them server-side. Only the loaded part is
-// editable; saving sends just its differences against the loaded snapshot
-// (utils/redisCollection), so a million-element hash costs like a small one.
-const COL_PAGE = 200
-const col = ref({ total: 0, cursor: 0, done: false, pattern: '*', loading: false })
-const colSearch = ref('') // text in the search box (applied on Enter)
-let colOrig = new Map<string, string>() // loaded rows as they were: identity → value
-const colRev = ref(0) // bumped whenever colOrig changes, so the dirty check re-evaluates
-
-async function loadCollectionPage(reset: boolean) {
-  const kind = selectedKeyInfo.value?.type
-  const key = selectedKey.value
-  if (key === null || !isCollectionKind(kind)) return
-  if (reset) {
-    hashEntries.value = []
-    listEntries.value = []
-    setEntries.value = []
-    zsetEntries.value = []
-    colOrig = new Map()
-    hashFieldTTL.value = new Map()
-    col.value.cursor = 0
-    col.value.done = false
-    col.value.pattern = normalizeRedisPattern(colSearch.value)
-  }
-  col.value.loading = true
-  try {
-    const page = await RedisScanCollection(props.sessionId, kind, key, col.value.pattern, col.value.cursor, COL_PAGE)
-    if (selectedKey.value !== key) return // the user moved to another key meanwhile
-    col.value.total = Number(page.total || 0)
-    col.value.cursor = Number(page.nextCursor || 0)
-    col.value.done = !!page.done
-    for (const r of page.rows || []) {
-      switch (kind) {
-        case 'hash': hashEntries.value.push({ field: r.member, value: r.value }); break
-        case 'list': listEntries.value.push({ idx: Number(r.index), value: r.value }); break
-        case 'set': setEntries.value.push(r.member); break
-        case 'zset': zsetEntries.value.push({ member: r.member, score: Number(r.score) }); break
-      }
-      const [id, value] = snapshotOf(kind, r)
-      colOrig.set(id, value)
-    }
-    if (kind === 'hash') await loadFieldTTLs(hashEntries.value.map(e => e.field).filter(Boolean))
-    colRev.value++
-  } catch (e: any) {
-    msg.error(`Load failed: ${e?.message || e}`)
-  } finally {
-    col.value.loading = false
-  }
-}
-
-// ── Hash field TTL (Redis 7.4+): remaining seconds per loaded field ─────
-// -1 = no expiry, -2 = the field no longer exists. Servers without HTTL
-// (pre 7.4) simply hide the column.
-const hashFieldTTL = ref(new Map<string, number>())
-const hashTTLSupported = ref(true)
-
-async function loadFieldTTLs(fields: string[]) {
-  if (!hashTTLSupported.value || fields.length === 0 || selectedKey.value === null) return
-  try {
-    const ttls = await RedisHashFieldTTL(props.sessionId, selectedKey.value, fields)
-    const next = new Map(hashFieldTTL.value)
-    ;(ttls || []).forEach((v: number, i: number) => {
-      if (fields[i] !== undefined) next.set(fields[i], Number(v))
-    })
-    hashFieldTTL.value = next
-  } catch (e: any) {
-    if (/unknown command|wrong number of arguments|no such/i.test(String(e?.message))) hashTTLSupported.value = false
-  }
-}
-
-function fieldTTLText(field: string): string {
-  if (!field) return '—'
-  const ttl = hashFieldTTL.value.get(field)
-  if (ttl === undefined) return '…'
-  if (ttl === -1) return t('redis.hashFieldTtlNone')
-  if (ttl === -2) return t('redis.hashFieldTtlMissing')
-  return `${ttl}s`
-}
-
-async function onEditFieldTTL(index: number) {
-  const field = hashEntries.value[index]?.field
-  const key = selectedKey.value
-  if (!field || key === null) return
-  const current = hashFieldTTL.value.get(field) ?? -1
-  let seconds: number
-  try {
-    const { value } = await ElMessageBox.prompt(t('redis.hashFieldTtlPrompt', { field }), t('redis.hashFieldTtl'), {
-      confirmButtonText: t('common.confirm'),
-      cancelButtonText: t('common.cancel'),
-      inputValue: current > 0 ? String(current) : '',
-      inputPattern: /^-?\d+$/,
-      inputErrorMessage: t('redis.hashFieldTtlInvalid'),
-    })
-    seconds = Number(value)
-  } catch { return }
-  if (!Number.isInteger(seconds) || seconds < -1) {
-    msg.warning(t('redis.hashFieldTtlInvalid'))
-    return
-  }
-  try {
-    await RedisHashFieldExpire(props.sessionId, key, [field], seconds)
-    await loadFieldTTLs([field])
-    msg.success(t('redis.hashFieldTtlUpdated'))
-  } catch (e: any) {
-    msg.error(`${e?.message || e}`)
-  }
-}
-
-function onColLoadMore() {
-  if (!col.value.done && !col.value.loading) void loadCollectionPage(false)
-}
-
-function collectionDiff() {
-  return diffCollection(selectedKeyInfo.value?.type, {
-    hash: hashEntries.value,
-    list: listEntries.value,
-    set: setEntries.value,
-    zset: zsetEntries.value,
-  }, colOrig, col.value.pattern === '*')
-}
-
-const collectionDirty = computed(() => {
-  void colRev.value
-  return hasCollectionChanges(collectionDiff())
-})
-
-// A new search reloads from the first page, which drops unsaved edits.
-async function onColSearch() {
-  if (collectionDirty.value) {
-    try {
-      await ElMessageBox.confirm(t('redis.colDiscardChanges'), t('redis.revert'), {
-        confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning',
-      })
-    } catch { return }
-  }
-  void loadCollectionPage(true)
-}
-const keyLoading = ref(false)
-const saving = ref(false)
 const deleting = ref(false)
 
 // New key dialog
@@ -966,9 +796,9 @@ const rowKeyName = (r: NavRow) => (r.folder ? undefined : r.node?.keyName ?? r.i
 
 // Keep the cursor on the row the pointer opened, so keyboard and mouse do
 // not diverge.
-watch([selectedKey, treeMode], () => {
-  if (selectedKey.value === null) return
-  const i = navRows.value.findIndex(r => rowKeyName(r) === selectedKey.value)
+watch([activeValueKey, treeMode], () => {
+  if (activeValueKey.value === null) return
+  const i = navRows.value.findIndex(r => rowKeyName(r) === activeValueKey.value)
   if (i >= 0) navIndex.value = i
 })
 
@@ -1003,7 +833,7 @@ function onKeyListKeydown(e: KeyboardEvent) {
     e.preventDefault()
     if (navIndex.value < 0 && e.key === 'ArrowDown') {
       // First press lands on the opened key when there is one.
-      const sel = rows.findIndex(r => rowKeyName(r) === selectedKey.value)
+      const sel = rows.findIndex(r => rowKeyName(r) === activeValueKey.value)
       navIndex.value = sel >= 0 ? sel : 0
     } else {
       const step = e.key === 'ArrowDown' ? 1 : -1
@@ -1233,6 +1063,7 @@ onUnmounted(() => {
     flushTimer = null
   }
   document.removeEventListener('click', closeCtxMenu)
+  document.removeEventListener('click', closeTabCtx)
 })
 async function fetchDBCount() {
   try {
@@ -1257,6 +1088,9 @@ async function onSwitchDB(idx: number) {
   try {
     await RedisSwitchDB(props.sessionId, idx)
     currentDb.value = idx
+    // The same key names now mean the other DB's keys: tabs bound to the
+    // previous one must not edit them.
+    closeDbBoundTabs()
     await fetchDBSize()
     await doScanAll()
   } catch (e: any) {
@@ -1264,95 +1098,10 @@ async function onSwitchDB(idx: number) {
   }
 }
 
-// --- Key selection ---
-async function onSelectKey(info: RedisKeyInfo) {
+// --- Opening a key: its value tab (see "Right-pane tabs") ---
+function onSelectKey(info: RedisKeyInfo, newTab = false) {
   closeTree()
-  rightView.value = 'value'
-  selectedKey.value = info.name
-  keyLoading.value = true
-  try {
-    const fresh = await RedisGetKeyInfo(props.sessionId, info.name)
-    if (fresh) { selectedKeyInfo.value = fresh; editTTL.value = fresh.ttl }
-    else { selectedKeyInfo.value = info; editTTL.value = info.ttl }
-  } catch (_) { selectedKeyInfo.value = info; editTTL.value = info.ttl }
-  try {
-    switch (info.type) {
-      case 'string': {
-        const val = await RedisGetString(props.sessionId, info.name)
-        stringValue.value = val || ''
-        loadedValue.value = stringValue.value
-        // Auto-suggest the Json view for JSON payloads (ARDM behaviour).
-        valueFormat.value = isJsonText(stringValue.value) ? 'Json' : 'Text'
-        break
-      }
-      default: {
-        // hash / list / set / zset: the first page only (loadCollectionPage).
-        colSearch.value = ''
-        hashTTLSupported.value = true
-        await loadCollectionPage(true)
-        break
-      }
-    }
-  } catch (e: any) { msg.error(`Load key failed: ${e?.message || e}`) }
-  finally { keyLoading.value = false }
-}
-
-// --- Save ---
-async function onSave() {
-  saving.value = true
-  try {
-    const key = selectedKey.value
-    const keyType = selectedKeyInfo.value?.type
-    switch (keyType) {
-      case 'string': await RedisSetString(props.sessionId, key, stringValue.value); break
-      case 'hash': {
-        const { hashUpsert, hashDel } = collectionDiff()
-        if (hashDel.length > 0) await RedisHashDel(props.sessionId, key, hashDel)
-        if (hashUpsert.length > 0) await RedisHashSetMany(props.sessionId, key, hashUpsert)
-        break
-      }
-      case 'list': {
-        const { listSets, listRemoved, listAppend } = collectionDiff()
-        await RedisApplyListEdits(props.sessionId, key, listSets, listRemoved, listAppend)
-        break
-      }
-      case 'set': {
-        const { setAdd, setDel } = collectionDiff()
-        if (setDel.length > 0) await RedisSetRemove(props.sessionId, key, setDel)
-        if (setAdd.length > 0) await RedisSetAdd(props.sessionId, key, setAdd)
-        break
-      }
-      case 'zset': {
-        const { zsetUpsert, zsetDel } = collectionDiff()
-        if (zsetDel.length > 0) await RedisZSetRemove(props.sessionId, key, zsetDel)
-        if (zsetUpsert.length > 0) await RedisZSetAdd(props.sessionId, key, zsetUpsert)
-        break
-      }
-    }
-    msg.success(t('redis.saved'))
-    if (keyType === 'string') loadedValue.value = stringValue.value
-    else await loadCollectionPage(true) // a fresh snapshot of what was saved
-    const info = await RedisGetKeyInfo(props.sessionId, key)
-    if (info) { selectedKeyInfo.value = info; editTTL.value = info.ttl }
-  } catch (e: any) { msg.error(`Save failed: ${e?.message || e}`) }
-  finally { saving.value = false }
-}
-
-// --- TTL ---
-async function onSetTTL() {
-  if (selectedKey.value === null) return
-  try {
-    await RedisSetKeyTTL(props.sessionId, selectedKey.value, editTTL.value)
-    msg.success(t('redis.ttlUpdated'))
-    const info = await RedisGetKeyInfo(props.sessionId, selectedKey.value)
-    if (info) selectedKeyInfo.value = info
-  } catch (e: any) { msg.error(`Set TTL failed: ${e?.message || e}`) }
-}
-
-// --- Revert ---
-async function onRevert() {
-  if (!selectedKeyInfo.value) return
-  await onSelectKey(selectedKeyInfo.value)
+  openValueTab(info.name, newTab, info.type)
 }
 
 // --- Delete key ---
@@ -1365,17 +1114,10 @@ async function deleteKeyByName(key: string) {
   try {
     await RedisDeleteKey(props.sessionId, key)
     msg.success('Key deleted')
-    if (selectedKey.value === key) {
-      selectedKey.value = null
-      selectedKeyInfo.value = null
-    }
+    closeRightTab(valueTabId(key))
     await doScanAll()
   } catch (e: any) { msg.error(`Delete failed: ${e?.message || e}`) }
   finally { deleting.value = false }
-}
-async function onDeleteKey() {
-  if (selectedKey.value === null) return
-  await deleteKeyByName(selectedKey.value)
 }
 
 // --- Tree context menu ---
@@ -1389,7 +1131,6 @@ function openCtxMenu(kind: 'key' | 'folder', node: KeyNode, ev: MouseEvent) {
 }
 function openKeyCtx(node: KeyNode, ev: MouseEvent) {
   openCtxMenu('key', node, ev)
-  selectedKey.value = node.keyName ?? null
 }
 function openFolderCtx(node: KeyNode, ev: MouseEvent) {
   openCtxMenu('folder', node, ev)
@@ -1407,6 +1148,14 @@ function ctxCopyKey() {
 function ctxMultiSelect() {
   closeCtxMenu()
   enterMultiSelect()
+}
+
+// 新标签页打开: another tab for the key — unless it is already open, then
+// that tab is activated (ARDM's addTab looks for an open tab first).
+function ctxOpenInNewTab() {
+  const key = ctxMenu.value.id
+  closeCtxMenu()
+  openValueTab(key, true)
 }
 
 // In multi-select mode 删除 / 导出Key act on the whole selection (ARDM);
@@ -1428,7 +1177,6 @@ async function ctxExportKey() {
 function ctxLoadFolder() {
   const folder = ctxMenu.value.path
   closeCtxMenu()
-  rightView.value = 'value'
   scanPattern.value = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
   void onScan()
 }
@@ -1438,18 +1186,13 @@ function ctxLoadFolder() {
 function ctxDeleteFolder() {
   const folder = ctxMenu.value.path
   closeCtxMenu()
-  toolsMode.value = 'delete'
-  toolsPattern.value = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
-  rightView.value = 'tools'
+  openToolsTab('delete', folder)
 }
 
-// Memory analysis over the folder's keys, shown in the same panel spot.
 function ctxMemoryScan() {
   const folder = ctxMenu.value.path
   closeCtxMenu()
-  toolsMode.value = 'memory'
-  toolsPattern.value = folder.endsWith(separator.value) ? folder + '*' : folder + separator.value + '*'
-  rightView.value = 'tools'
+  openToolsTab('memory', folder)
 }
 
 // readKeySnapshot reads one key's whole value — exports take everything.
@@ -1513,10 +1256,7 @@ async function deleteSelectedKeys() {
     const deleted = await RedisDeleteKeys(props.sessionId, names)
     msg.success(t('redis.ctxDeleteFolderDone', { n: Number(deleted) }))
     exitMultiSelect()
-    if (selectedKey.value !== null && names.includes(selectedKey.value)) {
-      selectedKey.value = null
-      selectedKeyInfo.value = null
-    }
+    for (const name of names) closeRightTab(valueTabId(name))
     await doScanAll()
   } catch (e: any) { msg.error(`Delete failed: ${e?.message || e}`) }
   finally { deleting.value = false }
@@ -1560,18 +1300,7 @@ async function onCreateKey() {
   } catch (e: any) { msg.error(`Create key failed: ${e?.message || e}`) }
 }
 
-// --- List drag reorder ---
-let dragIdx = -1
-function onListDragStart(idx: number) { dragIdx = idx }
-function onListDragOver(idx: number) {
-  if (dragIdx === -1 || dragIdx === idx) return
-  const item = listEntries.value.splice(dragIdx, 1)[0]
-  listEntries.value.splice(idx, 0, item)
-  dragIdx = idx
-}
-function onListDrop(_idx: number) { dragIdx = -1 }
-function addListItem() { dragIdx = -1; listEntries.value.push({ idx: -1, value: '' }) }
-
+// --- List drag reorder (new key dialog) ---
 let newDragIdx = -1
 function onNewListDragStart(idx: number) { newDragIdx = idx }
 function onNewListDragOver(idx: number) {
@@ -1656,6 +1385,62 @@ watch(() => props.sessionId, async (newId) => {
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+}
+/* Right-pane tab strip: every open view is a tab. The tree toggle sits at
+   its left end; the tabs scroll sideways when they overflow. */
+.redis-right-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  min-height: 1.9rem;
+  padding: 0 0.25rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.right-tab-list {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.right-tab-list::-webkit-scrollbar { display: none; }
+.right-tab {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+  padding: 0 0.5rem;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+.right-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
+.right-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); }
+.right-tab-icon { flex-shrink: 0; color: var(--text-muted); }
+.right-tab.active .right-tab-icon { color: var(--accent); }
+.right-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 16rem;
+}
+.right-tab-close {
+  flex-shrink: 0;
+  padding: 0.1rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+.right-tab-close:hover { color: var(--text-primary); background: var(--bg-hover); }
+/* One wrapper per tab: every tab stays mounted, only the active one shows. */
+.redis-right-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .redis-toolbar {
   display: flex;
@@ -1788,23 +1573,6 @@ watch(() => props.sessionId, async (newId) => {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
-/* Hash field TTL cell: looks like text, acts as a button. */
-.hash-ttl {
-  border: none;
-  background: transparent;
-  padding: 0;
-  font-family: var(--font-ui);
-  font-size: 0.72rem;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.hash-ttl:hover:not(:disabled) {
-  color: var(--accent);
-  text-decoration: underline;
-}
-.hash-ttl:disabled {
-  cursor: default;
-}
 /* Multi-select mode (entered from the context menu): a checkbox in front of
    each row, the batch bar above the list. */
 .row-check {
@@ -1860,135 +1628,6 @@ watch(() => props.sessionId, async (newId) => {
 }
 .redis-ctx-item:hover { background: var(--bg-hover); }
 .redis-ctx-item.danger { color: var(--error); }
-.key-meta {
-  padding: 0.5rem 0.75rem 0.75rem 2.5rem;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-  font-family: var(--font-ui);
-  font-size: 0.75rem;
-  position: relative;
-}
-/* Tree toggle lives at the far left of the key-meta block. */
-.key-meta .m-tree-toggle {
-  position: absolute;
-  top: 0.375rem;
-  left: 0.375rem;
-  margin-right: 0;
-}
-.meta-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0;
-}
-.meta-label {
-  color: var(--text-muted);
-  min-width: 2rem;
-}
-.meta-value {
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  user-select: text;
-  word-break: break-all;
-  overflow-wrap: break-word;
-}
-.ttl-row {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-.redis-right-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0.5rem;
-}
-/* String value format bar (ARDM-style viewer switcher). */
-.value-format-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 0.4rem;
-}
-.value-size {
-  font-family: var(--font-ui);
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-.format-warn {
-  font-family: var(--font-ui);
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-/* Read-only formatted preview (Hex/Json/Base64): monospace, wrapping so the
-   hex escapes flow like ARDM's viewer. */
-.value-preview {
-  margin: 0;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-base);
-  font-family: var(--font-mono, monospace);
-  font-size: 0.78rem;
-  line-height: 1.5;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  min-height: 12rem;
-  max-height: 60vh;
-  overflow: auto;
-  user-select: text;
-  cursor: text;
-}
-/* Json editable code editor: transparent textarea stacked over a live
-   highlighted mirror. Both layers share font/padding/whitespace EXACTLY so
-   glyphs align; the textarea carries the caret, the pre carries the colors. */
-.code-editor-stack {
-  position: relative;
-  height: 26rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-base);
-  overflow: hidden;
-}
-.code-highlight-layer,
-.code-input-layer {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  padding: 0.5rem 0.6rem;
-  font-family: var(--font-mono, monospace);
-  font-size: 0.78rem;
-  line-height: 1.5;
-  tab-size: 2;
-  white-space: pre;
-  overflow: auto;
-  border: none;
-}
-.code-highlight-layer {
-  color: var(--text-primary);
-  pointer-events: none;
-  user-select: none;
-  z-index: 0;
-}
-.code-input-layer {
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  color: transparent;
-  caret-color: var(--text-primary);
-  background: transparent;
-  resize: none;
-  outline: none;
-}
-.value-actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-}
-/* el-button adds its own 12px sibling margin — gap alone is enough. */
-.value-actions .el-button + .el-button {
-  margin-left: 0;
-}
 .redis-placeholder {
   color: var(--text-secondary);
   font-family: var(--font-ui);
@@ -2001,14 +1640,6 @@ watch(() => props.sessionId, async (newId) => {
   align-items: center;
   justify-content: center;
   position: relative;
-}
-/* Empty state keeps the toggle reachable at the same top-left spot the
-   key-meta block occupies once a key is selected. */
-.redis-placeholder .m-tree-toggle {
-  position: absolute;
-  top: 0.25rem;
-  left: 0.25rem;
-  margin-right: 0;
 }
 /* .btn.btn-ghost.btn-icon(.danger) now supplies the base look; keep only
    Redis-specific overrides here (font-size for icon glyphs, table-cell reset). */
