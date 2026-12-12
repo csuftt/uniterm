@@ -190,8 +190,14 @@ watch(() => props.keyName, () => {
   groupsOpen.value = false
   expandedGroup.value = ''
   void loadPage(true)
+  // The group count on the button must be right away, not only after the
+  // panel was opened once (and not the previous key's count).
+  void loadGroups()
 })
-onMounted(() => void loadPage(true))
+onMounted(() => {
+  void loadPage(true)
+  void loadGroups()
+})
 </script>
 
 <template>

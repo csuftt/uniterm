@@ -47,7 +47,7 @@
             @change="toggleSelectAll"
           />
           <el-button size="small" :disabled="selectionCount === 0" @click="copySelectedNames">{{ t('common.copy') }}</el-button>
-          <el-button size="small" type="primary" :disabled="selectionCount === 0" @click="exportSelectedKeys">{{ t('redis.ctxExportKey') }}</el-button>
+          <el-button size="small" type="primary" :disabled="selectionCount === 0" :loading="exporting" @click="exportSelectedKeys">{{ t('redis.ctxExportKey') }}</el-button>
           <el-button size="small" type="danger" :disabled="selectionCount === 0 || deleting" @click="deleteSelectedKeys">{{ t('common.delete') }}</el-button>
           <el-button size="small" plain @click="exitMultiSelect">{{ t('common.cancel') }}</el-button>
           <span class="sel-count">{{ t('redis.selectedCount', { n: selectionCount }) }}</span>
@@ -748,6 +748,9 @@ const SCAN_MAX = 10000
 const scanTruncated = ref(false)
 
 const deleting = ref(false)
+// An export walks every selected key and writes the file; while it runs the
+// batch button shows its spinner and further exports are refused.
+const exporting = ref(false)
 
 // New key dialog
 const showNewKeyDialog = ref(false)
@@ -1218,11 +1221,14 @@ async function saveJsonFile(name: string, payload: string) {
 }
 
 async function exportKeyByName(key: string) {
+  if (exporting.value) return
+  exporting.value = true
   try {
     const payload = JSON.stringify(await readKeySnapshot(key), null, 2)
     const safeName = (key.trim() || t('redis.blankKey')).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80)
     await saveJsonFile(`${safeName}.json`, payload)
   } catch (e: any) { msg.error(`Export failed: ${e?.message || e}`) }
+  finally { exporting.value = false }
 }
 
 async function copySelectedNames() {
@@ -1234,13 +1240,15 @@ async function copySelectedNames() {
 
 async function exportSelectedKeys() {
   const names = [...selectedKeys.value]
-  if (names.length === 0) return
+  if (names.length === 0 || exporting.value) return
+  exporting.value = true
   try {
     const items = []
     for (const name of names) items.push(await readKeySnapshot(name))
     await saveJsonFile(`${names.length}-keys.json`, JSON.stringify(items, null, 2))
     exitMultiSelect()
   } catch (e: any) { msg.error(`Export failed: ${e?.message || e}`) }
+  finally { exporting.value = false }
 }
 
 async function deleteSelectedKeys() {

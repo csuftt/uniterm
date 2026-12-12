@@ -514,3 +514,65 @@ describe('RedisTabContent right tabs', () => {
     expect(activeTabIndex()).toBe(1)
   })
 })
+
+describe('RedisTabContent key export', () => {
+  async function tickAndExport() {
+    await enterMultiSelect()
+    await openKeys()
+    click(keyRow('1'))
+    await nextTick()
+    const exportBtn = [...root.querySelectorAll('.multi-bar button')]
+      .find(b => text(b) === 'redis.ctxExportKey') as HTMLButtonElement
+    click(exportBtn)
+    await flush()
+    return exportBtn
+  }
+
+  it('shows a spinner on the batch button while the export runs', async () => {
+    mocks.RedisGetKeyInfo.mockResolvedValue({ name: 'app:user:1', type: 'string', ttl: -1 })
+    mocks.RedisGetString.mockResolvedValue('v')
+    let resolveSave!: (p: unknown) => void
+    mocks.SaveFileDialog.mockReturnValue(new Promise(r => { resolveSave = r }))
+
+    const exportBtn = await tickAndExport()
+    // Still writing: the button spins (and cannot be clicked again).
+    expect(exportBtn.className).toContain('is-loading')
+    expect(exportBtn.disabled).toBe(true)
+    expect(mocks.SaveFileDialog).toHaveBeenCalledTimes(1)
+    click(exportBtn)
+    await flush()
+    expect(mocks.SaveFileDialog).toHaveBeenCalledTimes(1)
+
+    resolveSave('C:/demo/keys.json')
+    await flush()
+    expect(mocks.WriteFileBase64).toHaveBeenCalledTimes(1)
+    // Done: no spinner, and leaving the mode again is part of the flow.
+    const bar = root.querySelector('.multi-bar')
+    expect(bar).toBeNull()
+  })
+
+  it('refuses a second export while one is still running (context menu too)', async () => {
+    mocks.RedisGetKeyInfo.mockResolvedValue({ name: 'app:user:1', type: 'string', ttl: -1 })
+    mocks.RedisGetString.mockResolvedValue('v')
+    let resolveSave!: (p: unknown) => void
+    mocks.SaveFileDialog.mockReturnValue(new Promise(r => { resolveSave = r }))
+
+    await tickAndExport()
+    rightClick(keyRow('1'))
+    await nextTick()
+    await clickMenuItem('redis.ctxExportKey')
+    await nextTick()
+    // The running export owns the flag; the second request is dropped.
+    expect(mocks.SaveFileDialog).toHaveBeenCalledTimes(1)
+
+    resolveSave('C:/demo/one.json')
+    await flush()
+    // The guard is released: another export goes through.
+    mocks.SaveFileDialog.mockResolvedValue('C:/demo/2.json')
+    rightClick(keyRow('1'))
+    await nextTick()
+    await clickMenuItem('redis.ctxExportKey')
+    await flush()
+    expect(mocks.SaveFileDialog).toHaveBeenCalledTimes(2)
+  })
+})
