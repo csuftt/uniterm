@@ -142,7 +142,7 @@ export interface WebTab {
 }
 
 export interface DBTab {
-  type: 'database' | 'mongodb' | 'redis' | 'elasticsearch' | 'opensearch'
+  type: 'database' | 'mongodb' | 'redis' | 'elasticsearch' | 'opensearch' | 'kafka' | 'pulsar'
   id: string
   panelId: string
   name: string

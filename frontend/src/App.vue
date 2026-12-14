@@ -115,6 +115,16 @@
                   :key="activeTab.id"
                   :session-id="getPanelSessionId(activeTab.panelId) || ''"
                 />
+                <KafkaTabContent
+                  v-else-if="activeTab.type === 'kafka'"
+                  :key="activeTab.id"
+                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
+                />
+                <PulsarTabContent
+                  v-else-if="activeTab.type === 'pulsar'"
+                  :key="activeTab.id"
+                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
+                />
                 <MonitorTabContent
                   v-else-if="activeTab.type === 'monitor'"
                   :key="activeTab.id"
@@ -270,6 +280,8 @@ import DBTabContent from './components/DBTabContent.vue'
 import RedisTabContent from './components/RedisTabContent.vue'
 import MongoDBTabContent from './components/MongoDBTabContent.vue'
 import ElasticsearchTabContent from './components/ElasticsearchTabContent.vue'
+import KafkaTabContent from './components/KafkaTabContent.vue'
+import PulsarTabContent from './components/PulsarTabContent.vue'
 import MonitorTabContent from './components/MonitorTabContent.vue'
 import K8sTabContent from './components/K8sTabContent.vue'
 import ContainerTabContent from './components/ContainerTabContent.vue'
@@ -389,7 +401,7 @@ const webBrowserTabs = computed(() => tabStore.tabs.filter(t => t.type === 'web'
 /* Tabs whose content draws its own island panels (left tree + right pane,
    or a multi-panel workspace grid): the tab-area frame would be a second
    ring around them, so it hides. */
-const FRAMELESS_TAB_TYPES = new Set(['database', 'elasticsearch', 'opensearch', 'mongodb', 'redis', 'k8s', 'container', 'sftp'])
+const FRAMELESS_TAB_TYPES = new Set(['database', 'elasticsearch', 'opensearch', 'mongodb', 'redis', 'kafka', 'pulsar', 'k8s', 'container', 'sftp'])
 const tabAreaFrameless = computed(() => {
   const tab = activeTab.value
   if (!tab) return false
@@ -1644,7 +1656,7 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
     }
   }
   // Close redis session
-  if (tab && (tab.type === 'redis' || tab.type === 'mongodb' || tab.type === 'elasticsearch' || tab.type === 'opensearch')) {
+  if (tab && (tab.type === 'redis' || tab.type === 'mongodb' || tab.type === 'elasticsearch' || tab.type === 'opensearch' || tab.type === 'kafka' || tab.type === 'pulsar')) {
     const p = panelStore.getPanel(tab.panelId)
     if (p?.sessionId) {
       try { await CloseSession(p.sessionId) } catch (_) {}
@@ -2029,7 +2041,7 @@ async function reconnectDatabasePanel(panel: { id: string; sessionId: string | n
   if (!cfg) return
   // Standalone NoSQL types carry their session type in config.type; the SQL
   // family stays on the generic 'database' session.
-  const sessionType = cfg.type === 'redis' || cfg.type === 'mongodb' || cfg.type === 'elasticsearch' || cfg.type === 'opensearch'
+  const sessionType = cfg.type === 'redis' || cfg.type === 'mongodb' || cfg.type === 'elasticsearch' || cfg.type === 'opensearch' || cfg.type === 'kafka' || cfg.type === 'pulsar'
     ? cfg.type
     : 'database'
   try {
@@ -2079,7 +2091,7 @@ async function reconnectSftpPanel(panel: { id: string; sessionId: string | null;
 
 // Panel kinds whose sessions are created in connectionLauncher's database
 // family spec (shared 'database' panel type + own session kind).
-const DB_FAMILY_PANEL_TYPES = ['database', 'redis', 'mongodb', 'elasticsearch', 'opensearch']
+const DB_FAMILY_PANEL_TYPES = ['database', 'redis', 'mongodb', 'elasticsearch', 'opensearch', 'kafka', 'pulsar']
 
 function onPanelReconnectEvent(e: Event) {
   const panelId = (e as CustomEvent)?.detail?.panelId

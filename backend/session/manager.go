@@ -98,6 +98,12 @@ func (sm *SessionManager) Create(sessionType string, config ConnectionConfig) (S
 	case "opensearch":
 		s = NewElasticsearchSession(config.ID)
 
+	case "kafka":
+		s = NewKafkaSession(config.ID)
+
+	case "pulsar":
+		s = NewPulsarSession(config.ID)
+
 	case "x11-desktop":
 		s = NewX11DesktopSession(config.ID)
 

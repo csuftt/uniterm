@@ -165,6 +165,10 @@ interface ConnectSpec {
 
 const userHost = (c: ConnectionConfig) => c.name || `${c.user}@${c.host}`
 const dbTitle = (c: ConnectionConfig) => c.name || `${c.type}:${c.user}@${c.host}`
+// MQ connections carry their endpoints in dedicated fields (bootstrap list /
+// admin URL), not in the shared host — title from those instead.
+const kafkaTitle = (c: ConnectionConfig) => c.name || `kafka:${(c.kafkaBrokers || c.host || '').split(',')[0]?.trim() || ''}`
+const pulsarTitle = (c: ConnectionConfig) => c.name || `pulsar:${(c.pulsarAdminUrl || (c.host ? `${c.host}${c.port ? ':' + c.port : ''}` : '')) || ''}`
 
 function resolveSessionType(key: string, spec: ConnectSpec, config: ConnectionConfig): string {
   const st = spec.sessionType ?? key
@@ -224,6 +228,10 @@ const SPECS: Record<string, ConnectSpec> = {
   mongodb: { panelType: 'database', initSession: true, title: dbTitle, onError: dbOnError },
   elasticsearch: { panelType: 'database', initSession: true, title: dbTitle, onError: dbOnError },
   opensearch: { panelType: 'database', initSession: true, title: dbTitle, onError: dbOnError },
+  // Message queues ride the same database panel/reconnect routing as the
+  // standalone NoSQL types (same error UX: tab stays open on failure).
+  kafka: { panelType: 'database', initSession: true, title: kafkaTitle, onError: dbOnError },
+  pulsar: { panelType: 'database', initSession: true, title: pulsarTitle, onError: dbOnError },
   k8s: {
     componentSession: true,
     needsCredentials: false,

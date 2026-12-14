@@ -64,6 +64,10 @@ func ProbeConnection(config ConnectionConfig) (string, error) {
 	case "opensearch":
 		// OpenSearch shares the Elasticsearch REST API surface.
 		return probeElasticsearch(config)
+	case "kafka":
+		return probeKafka(config)
+	case "pulsar":
+		return probePulsar(config)
 	case "database":
 		// redis/mongodb/elasticsearch are stored as type "database" with a
 		// dbType discriminator (mirroring the SQL family). Route them to their

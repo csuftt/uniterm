@@ -203,6 +203,27 @@ type ConnectionConfig struct {
 	// Defaults to ":" when empty; set to a character that never appears in
 	// keys to disable grouping (flat list).
 	RedisKeySeparator string `json:"redisKeySeparator,omitempty"`
+	// Kafka fields (type "kafka"). KafkaBrokers is the comma-separated
+	// bootstrap server list ("host:port,host:port"); when empty the session
+	// falls back to Host:Port. User/Password + KafkaMechanism cover SASL
+	// PLAIN and SCRAM auth (empty mechanism = no authentication).
+	// KafkaUseSSL wraps the broker connections in TLS (the SSL / SASL_SSL
+	// security protocols), KafkaSkipVerify accepts self-signed certificates.
+	KafkaBrokers    string `json:"kafkaBrokers,omitempty"`
+	KafkaMechanism  string `json:"kafkaMechanism,omitempty"` // ""|"PLAIN"|"SCRAM-SHA-256"|"SCRAM-SHA-512"
+	KafkaUseSSL     bool   `json:"kafkaUseSsl,omitempty"`
+	KafkaSkipVerify bool   `json:"kafkaSkipVerify,omitempty"`
+	// Pulsar fields (type "pulsar"). PulsarAdminURL is the broker's HTTP
+	// admin service URL ("http://host:8080") and carries ALL management
+	// traffic; PulsarBinaryURL ("pulsar://host:6650") is the data-plane
+	// service URL, reserved for the message produce/consume console.
+	// PulsarToken is the cluster credential (JWT bearer token) — encrypted
+	// at rest like passwords. PulsarSkipVerify accepts self-signed
+	// certificates on the admin URL.
+	PulsarAdminURL   string `json:"pulsarAdminUrl,omitempty"`
+	PulsarBinaryURL  string `json:"pulsarBinaryUrl,omitempty"`
+	PulsarToken      string `json:"pulsarToken,omitempty"`
+	PulsarSkipVerify bool   `json:"pulsarSkipVerify,omitempty"`
 	// SSH post-login script: commands to execute after successful login
 	PostLoginScript string `json:"postLoginScript,omitempty"`
 	// Post-login expect/send automation: interactive steps executed after login.

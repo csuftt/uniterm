@@ -30,7 +30,7 @@ export interface ConnectionConfig {
   remark?: string
   /** Optional preset tab colour key (red/orange/yellow/green/cyan/blue/purple). Empty = no tint. */
   color?: string
-  type: 'ssh' | 'telnet' | 'mosh' | 'rdp' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'x11-desktop' | 'web' | 'workspace'
+  type: 'ssh' | 'telnet' | 'mosh' | 'rdp' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'kafka' | 'pulsar' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'x11-desktop' | 'web' | 'workspace'
   host: string
   port: number
   user: string
@@ -114,6 +114,20 @@ export interface ConnectionConfig {
   // Defaults to ':' when empty; set to a character that never appears in
   // keys to disable grouping (flat list).
   redisKeySeparator?: string
+  // Kafka (type 'kafka'). Brokers is the comma-separated bootstrap list;
+  // user/password + mechanism cover SASL PLAIN / SCRAM auth (empty = none).
+  // kafkaUseSsl wraps broker connections in TLS (SSL / SASL_SSL).
+  kafkaBrokers?: string
+  kafkaMechanism?: '' | 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512'
+  kafkaUseSsl?: boolean
+  kafkaSkipVerify?: boolean
+  // Pulsar (type 'pulsar'). The admin service URL carries all management
+  // traffic; the binary service URL is reserved for the message console.
+  // pulsarToken is the cluster credential (JWT bearer), encrypted at rest.
+  pulsarAdminUrl?: string
+  pulsarBinaryUrl?: string
+  pulsarToken?: string
+  pulsarSkipVerify?: boolean
   postLoginScript?: string
   postLoginExpectSteps?: PostLoginExpectStep[]
   // SSH tunnel: reference to an existing SSH connection used as a jump host

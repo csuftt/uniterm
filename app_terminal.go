@@ -21,8 +21,8 @@ import (
 	"go.bug.st/serial"
 
 	"github.com/google/uuid"
-	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/ai/mcp"
+	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/recorder"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
@@ -215,11 +215,15 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 		a.emit("session:status", payload)
 	})
 
-	// Database, Redis, and MongoDB sessions connect synchronously so
-	// errors are returned to the frontend try/catch.
-	if sessionType == "database" || sessionType == "redis" || sessionType == "mongodb" {
+	// Database, Redis, MongoDB, and the message-queue sessions connect
+	// synchronously so errors are returned to the frontend try/catch.
+	if sessionType == "database" || sessionType == "redis" || sessionType == "mongodb" ||
+		sessionType == "kafka" || sessionType == "pulsar" {
 		// Set up jump-host tunnel before connecting, so database/redis/mongo
-		// sessions ride the tunnel just like other session types.
+		// (and message-queue) sessions ride the tunnel just like other session
+		// types. Synchronous connect also matters for the MQ panels: their
+		// first data bindings fire right after the tab mounts, so an async
+		// connect races them into "not connected" errors.
 		if err := a.setupJumpHostTunnel(s.ID(), sessionType, &config); err != nil {
 			_ = a.sessionManager.Close(s.ID())
 			return nil, err
@@ -1533,6 +1537,7 @@ func isTransientFileLockError(err error) bool {
 	}
 	return false
 }
+
 // app_recorder.go exposes the terminal recorder (asciinema cast v2) as Wails
 // bindings. The frontend terminalRecorder.ts service calls these to start
 // recording a session, stream session:data into the cast file, and later

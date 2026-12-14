@@ -1,0 +1,1146 @@
+<template>
+  <div class="kafka-tab-content">
+    <div class="kafka-main" :class="{ 'm-tree-host': isNarrowScreen }">
+      <!-- Left panel: topic list -->
+      <div v-if="isNarrowScreen && treeOpen" class="m-tree-overlay" @click="treeOpen = false" />
+      <div
+        v-show="isNarrowScreen || treeOpen"
+        class="kafka-left"
+        :class="{ 'm-tree': isNarrowScreen, 'm-tree-open': isNarrowScreen && treeOpen }"
+        :style="isNarrowScreen ? {} : { width: leftWidth + 'px' }"
+      >
+        <div class="kafka-toolbar">
+          <el-input
+            v-model="topicSearch"
+            size="small"
+            :placeholder="t('kafka.searchPlaceholder')"
+            style="flex: 1; min-width: 5rem"
+            @keyup.enter="onSearch"
+          />
+          <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="onSearch" style="flex-shrink: 0">
+            <RefreshCw :size="'0.875rem'" />
+          </button>
+          <button
+            class="btn btn-ghost btn-icon btn-sm"
+            :class="{ active: includeInternal }"
+            :title="t('kafka.showInternal')"
+            @click="includeInternal = !includeInternal"
+            style="flex-shrink: 0"
+          >
+            <Eye :size="'0.875rem'" />
+          </button>
+        </div>
+
+        <div class="kafka-topic-list">
+          <div v-if="topics.length === 0 && !loadingTopics" class="kafka-placeholder">{{ t('kafka.noTopics') }}</div>
+          <div
+            v-for="topic in topics"
+            :key="topic.name"
+            class="kafka-topic-row"
+            :class="{ active: activeRightTab?.kind === 'topic' && activeRightTab.topic === topic.name }"
+            :title="topic.name"
+            @click="openTopicTab(topic.name)"
+          >
+            <span class="topic-name">{{ topic.name }}</span>
+            <span class="topic-meta">
+              <span v-if="topic.internal" class="internal-badge">{{ t('kafka.internal') }}</span>
+              <span class="meta-frag">{{ topic.partitions }}p · RF{{ topic.replicationFactor }}</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right pane tabs (Redis panel's mechanism): overview + consumer
+           groups are fixed tabs, topics open their own tabs -->
+      <div class="kafka-right">
+        <div class="kafka-right-tabs" @wheel.prevent="onTabsWheel">
+          <button
+            class="btn btn-ghost btn-icon btn-sm m-tree-toggle"
+            :title="treeOpen ? t('common.collapse') : t('common.expand')"
+            @click="treeOpen = !treeOpen"
+          >
+            <PanelLeft :size="'0.875rem'" />
+          </button>
+          <div class="right-tab-list">
+            <div
+              v-for="tab in rightTabs"
+              :key="tab.id"
+              class="right-tab"
+              :class="{ active: tab.id === activeRightId }"
+              :title="tab.name"
+              @click="activateRightTab(tab.id)"
+              @mousedown.middle.prevent.stop="closeRightTab(tab.id)"
+            >
+              <component :is="tabIcon(tab)" class="right-tab-icon" :size="'0.875rem'" />
+              <span class="right-tab-label">{{ tab.name }}</span>
+              <X v-if="tab.kind === 'topic'" class="right-tab-close" :size="'0.75rem'" @click.stop="closeRightTab(tab.id)" />
+            </div>
+          </div>
+        </div>
+
+        <template v-for="tab in rightTabs" :key="tab.id">
+          <div v-show="tab.id === activeRightId" class="kafka-right-body">
+            <!-- Cluster overview -->
+            <template v-if="tab.kind === 'overview'">
+              <div class="panel-head">
+                <span class="panel-title">{{ t('kafka.clusterOverview') }}</span>
+                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadClusterInfo(tab)">
+                  <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.loading }" />
+                </button>
+              </div>
+              <div v-if="tab.cluster" class="metrics-row">
+                <div class="metric-card">
+                  <span class="metric-value">{{ tab.cluster.brokers.length }}</span>
+                  <span class="metric-label">{{ t('kafka.brokers') }}</span>
+                </div>
+                <div class="metric-card">
+                  <span class="metric-value">{{ tab.cluster.controllerId }}</span>
+                  <span class="metric-label">{{ t('kafka.controller') }}</span>
+                </div>
+                <div class="metric-card">
+                  <span class="metric-value">{{ tab.cluster.topicCount }}</span>
+                  <span class="metric-label">{{ t('kafka.topicCount') }}</span>
+                </div>
+                <div class="metric-card wide">
+                  <span class="metric-value mono">{{ tab.cluster.clusterId || '—' }}</span>
+                  <span class="metric-label">Cluster ID</span>
+                </div>
+              </div>
+              <el-table :data="tab.cluster?.brokers ?? []" size="small" class="panel-table" height="100%">
+                <el-table-column prop="nodeId" :label="t('kafka.brokerId')" width="90" />
+                <el-table-column prop="host" label="Host" min-width="160" show-overflow-tooltip />
+                <el-table-column prop="port" label="Port" width="80" />
+                <el-table-column prop="rack" :label="t('kafka.rack')" min-width="80" show-overflow-tooltip />
+              </el-table>
+            </template>
+
+            <!-- Consumer groups -->
+            <template v-else-if="tab.kind === 'groups'">
+              <div class="panel-head">
+                <span class="panel-title">{{ t('kafka.consumerGroups') }}</span>
+                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadGroups(tab)">
+                  <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.loading }" />
+                </button>
+              </div>
+              <el-table :data="tab.groups ?? []" size="small" class="panel-table" height="100%">
+                <el-table-column type="expand">
+                  <template #default="{ row }">
+                    <div v-if="row.lagByTopic && Object.keys(row.lagByTopic).length" class="lag-detail">
+                      <div v-for="(lag, topic) in row.lagByTopic" :key="topic" class="lag-row">
+                        <span class="mono">{{ topic }}</span>
+                        <span>{{ Number(lag).toLocaleString() }}</span>
+                      </div>
+                    </div>
+                    <div v-else class="lag-detail empty">{{ t('kafka.noLagDetail') }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="group" label="Group" min-width="180" show-overflow-tooltip />
+                <el-table-column prop="state" :label="t('kafka.state')" width="110" />
+                <el-table-column prop="members" :label="t('kafka.members')" width="90" />
+                <el-table-column :label="t('kafka.totalLag')" width="120">
+                  <template #default="{ row }">{{ Number(row.totalLag).toLocaleString() }}</template>
+                </el-table-column>
+              </el-table>
+            </template>
+
+            <!-- Topic detail: sub-tabs for overview vs message browse -->
+            <template v-else-if="tab.kind === 'topic'">
+              <div class="panel-head">
+                <span class="panel-title mono">{{ tab.topic }}</span>
+                <span v-if="tab.topicInfo" class="head-meta">{{ t('kafka.messagesCount', { n: Number(tab.topicInfo.totalMessages).toLocaleString() }) }}</span>
+                <el-radio-group v-model="tab.subTab" size="small" class="sub-tab-radio">
+                  <el-radio-button value="overview">{{ t('kafka.tabOverview') }}</el-radio-button>
+                  <el-radio-button value="messages">{{ t('kafka.tabMessages') }}</el-radio-button>
+                </el-radio-group>
+                <span style="flex: 1" />
+                <button
+                  v-if="tab.subTab === 'overview'"
+                  class="btn btn-ghost btn-icon btn-sm"
+                  :title="t('common.refresh')"
+                  @click="loadTopicDetail(tab)"
+                >
+                  <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.loading }" />
+                </button>
+              </div>
+
+              <div v-if="tab.subTab !== 'messages'" class="topic-sections">
+                <div class="topic-section">
+                  <div class="section-title">{{ t('kafka.partitions') }}</div>
+                  <el-table :data="tab.topicInfo?.partitionsDetail ?? []" size="small" class="panel-table" height="100%">
+                    <el-table-column prop="partition" :label="t('kafka.partition')" width="80" />
+                    <el-table-column prop="leader" :label="t('kafka.leader')" width="80" />
+                    <el-table-column :label="t('kafka.replicas')" min-width="100">
+                      <template #default="{ row }"><span class="mono">{{ (row.replicas ?? []).join(',') }}</span></template>
+                    </el-table-column>
+                    <el-table-column :label="t('kafka.isr')" min-width="100">
+                      <template #default="{ row }"><span class="mono">{{ (row.isr ?? []).join(',') }}</span></template>
+                    </el-table-column>
+                    <el-table-column :label="t('kafka.startOffset')" width="110" align="right">
+                      <template #default="{ row }">{{ Number(row.startOffset).toLocaleString() }}</template>
+                    </el-table-column>
+                    <el-table-column :label="t('kafka.endOffset')" width="110" align="right">
+                      <template #default="{ row }">{{ Number(row.endOffset).toLocaleString() }}</template>
+                    </el-table-column>
+                    <el-table-column :label="t('kafka.messages')" width="110" align="right">
+                      <template #default="{ row }">{{ Number(row.messageCount).toLocaleString() }}</template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+                <div class="topic-section">
+                  <div class="section-title">{{ t('kafka.settings') }}</div>
+                  <el-table :data="tab.configs ?? []" size="small" class="panel-table" height="100%">
+                    <el-table-column prop="name" :label="t('kafka.configName')" min-width="180" show-overflow-tooltip />
+                    <el-table-column :label="t('kafka.configValue')" min-width="140" show-overflow-tooltip>
+                      <template #default="{ row }">
+                        <span v-if="row.sensitive" class="config-masked">••••</span>
+                        <span v-else class="mono">{{ row.value }}</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="t('kafka.configSource')" width="110">
+                      <template #default="{ row }">
+                        <span v-if="!row.isDefault" class="override-badge">{{ t('kafka.overridden') }}</span>
+                        <span v-else class="default-badge">{{ t('kafka.default') }}</span>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </div>
+
+              <!-- Messages browse + send -->
+              <div v-else class="messages-wrap">
+                <div class="msg-toolbar">
+                  <el-select v-model="tab.msgPartition" size="small" class="msg-partition-select">
+                    <el-option :label="t('kafka.allPartitions')" :value="-1" />
+                    <el-option v-for="p in (tab.topicInfo?.partitionsDetail ?? []).map(d => d.partition)" :key="p" :label="t('kafka.partition') + ' ' + p" :value="p" />
+                  </el-select>
+                  <el-select v-model="tab.msgMode" size="small" class="msg-mode-select" @change="onModeChange(tab)">
+                    <el-option :label="t('kafka.modeLatest')" value="latest" />
+                    <el-option :label="t('kafka.modeEarliest')" value="earliest" />
+                    <el-option :label="t('kafka.modeOffset')" value="offset" />
+                    <el-option :label="t('kafka.modeTimestamp')" value="timestamp" />
+                  </el-select>
+                  <el-input-number v-if="tab.msgMode === 'offset'" v-model="tab.msgOffset" size="small" :min="0" controls-position="right" class="msg-num-input" />
+                  <el-date-picker
+                    v-if="tab.msgMode === 'timestamp'"
+                    v-model="tab.msgTimestamp"
+                    size="small"
+                    type="datetime"
+                    class="msg-ts-input"
+                    :placeholder="t('kafka.timestampPlaceholder')"
+                  />
+                  <el-input-number v-model="tab.msgLimit" size="small" :min="1" :max="5000" controls-position="right" class="msg-limit-input" />
+                  <el-input
+                    v-model="tab.msgFilter"
+                    size="small"
+                    clearable
+                    class="msg-filter-input"
+                    :placeholder="t('kafka.filterPlaceholder')"
+                  />
+                  <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="fetchMessages(tab)">
+                    <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.msgLoading }" />
+                  </button>
+                  <span style="flex: 1" />
+                  <el-button size="small" type="primary" @click="tab.sendOpen = true">
+                    <Plus :size="'0.875rem'" style="margin-right: 4px" />{{ t('kafka.sendMessage') }}
+                  </el-button>
+                </div>
+                <div v-if="tab.msgError" class="msg-error">{{ tab.msgError }}</div>
+                <el-table :data="tab.messages ?? []" size="small" class="panel-table msg-table" height="100%">
+                  <el-table-column type="expand">
+                    <template #default="{ row }">
+                      <div class="msg-detail">
+                        <div class="msg-detail-row">
+                          <span class="msg-detail-label">Key</span>
+                          <pre class="msg-payload">{{ renderBytes(row.key, row.view) }}</pre>
+                        </div>
+                        <div class="msg-detail-row">
+                          <span class="msg-detail-label">Value</span>
+                          <pre class="msg-payload">{{ renderBytes(row.value, row.view) }}</pre>
+                        </div>
+                        <div v-if="row.headers?.length" class="msg-detail-row">
+                          <span class="msg-detail-label">{{ t('kafka.headers') }}</span>
+                          <div class="msg-headers">
+                            <div v-for="(h, hi) in row.headers" :key="hi" class="msg-header-row">
+                              <span class="mono">{{ h.key }}</span>
+                              <span class="mono">{{ renderBytes(h.value, row.view) }}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="partition" :label="t('kafka.partition')" width="80" />
+                  <el-table-column prop="offset" :label="t('kafka.offset')" width="130">
+                    <template #default="{ row }"><span class="mono">{{ row.offset }}</span></template>
+                  </el-table-column>
+                  <el-table-column :label="t('kafka.timestampCol')" width="170">
+                    <template #default="{ row }">{{ fmtTime(row.timestamp) }}</template>
+                  </el-table-column>
+                  <el-table-column :label="t('kafka.keyCol')" min-width="160" show-overflow-tooltip>
+                    <template #default="{ row }">
+                      <span class="mono">{{ previewBytes(row.key) }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column :label="t('kafka.valueCol')" min-width="280" show-overflow-tooltip>
+                    <template #default="{ row }">
+                      <span class="mono">{{ previewBytes(row.value) }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column :label="t('kafka.valueView')" width="110">
+                    <template #default="{ row }">
+                      <el-select :model-value="row.view" size="small" @update:model-value="(v: string) => { row.view = v }">
+                        <el-option label="Text" value="text" />
+                        <el-option label="Base64" value="base64" />
+                        <el-option label="Hex" value="hex" />
+                      </el-select>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+          </div>
+        </template>
+        <div v-if="rightTabs.length === 0" class="kafka-placeholder full">{{ t('kafka.selectTopic') }}</div>
+      </div>
+    </div>
+
+    <!-- Send message drawer (one per topic tab) -->
+    <el-drawer
+      v-for="tab in rightTabs.filter(tb => tb.kind === 'topic')"
+      :key="'send-' + tab.id"
+      v-model="tab.sendOpen"
+      :title="t('kafka.sendMessage') + ' — ' + tab.topic"
+      size="420px"
+      class="kafka-send-drawer"
+    >
+      <div class="send-form">
+        <el-form label-position="top" size="small">
+          <el-form-item :label="t('kafka.partition')">
+            <el-select v-model="tab.sendPartition">
+              <el-option :label="t('kafka.autoPartition')" :value="-1" />
+              <el-option v-for="p in (tab.topicInfo?.partitionsDetail ?? []).map(d => d.partition)" :key="p" :label="t('kafka.partition') + ' ' + p" :value="p" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="Key">
+            <el-input v-model="tab.sendKey" type="textarea" :rows="2" :placeholder="t('kafka.keyPlaceholder')" />
+          </el-form-item>
+          <el-form-item label="Value" required>
+            <el-input v-model="tab.sendValue" type="textarea" :rows="10" :placeholder="t('kafka.valuePlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('kafka.headers')">
+            <el-input v-model="tab.sendHeaders" type="textarea" :rows="3" :placeholder="t('kafka.headersPlaceholder')" />
+          </el-form-item>
+        </el-form>
+        <div class="send-actions">
+          <el-button size="small" :loading="tab.sending" type="primary" @click="sendMessage(tab)">{{ t('kafka.sendNow') }}</el-button>
+          <span v-if="tab.sendResult" class="send-result">{{ t('kafka.sentTo', { p: tab.sendResult.partition, o: tab.sendResult.offset }) }}</span>
+        </div>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+// Kafka management panel (phase 1): cluster overview, topic list, topic
+// detail (partition layout + effective config) and consumer groups with lag.
+// The right-tab mechanics mirror RedisTabContent (all tabs stay mounted,
+// v-show switches, middle-click closes, wheel scrolls the strip).
+import { computed, ref, watch } from 'vue'
+import { Eye, PanelLeft, Plus, RefreshCw, Server, Users, X } from '@lucide/vue'
+import { msg } from '../services/message'
+import { useI18n } from '../i18n'
+import { isNarrowScreen } from '../utils/platform'
+import { base64ToBytes, bytesToBase64, utf8Bytes } from '../utils/redisValue'
+import {
+  KafkaFetchMessages,
+  KafkaGetClusterInfo,
+  KafkaGetTopicConfig,
+  KafkaGetTopicDetail,
+  KafkaListConsumerGroups,
+  KafkaListTopics,
+  KafkaProduceMessage,
+} from '../../bindings/github.com/ys-ll/uniterm/app'
+import type { KafkaClusterInfo, KafkaConfigEntry, KafkaGroupInfo, KafkaMessageView, KafkaProduceResult, KafkaTopicInfo, KafkaTopicSummary } from '../types/mq'
+
+const props = defineProps<{ sessionId: string }>()
+const { t } = useI18n()
+
+interface KafkaRightTab {
+  id: string
+  kind: 'overview' | 'groups' | 'topic'
+  name: string
+  // topic tabs
+  topic?: string
+  loading?: boolean
+  subTab: 'overview' | 'messages'
+  // message browse state
+  msgPartition: number
+  msgMode: 'latest' | 'earliest' | 'offset' | 'timestamp'
+  msgOffset: number
+  msgTimestamp: number | null
+  msgLimit: number
+  msgFilter: string
+  msgLoading: boolean
+  msgError?: string
+  messages?: (KafkaMessageView & { view: string })[]
+  // send state
+  sendOpen: boolean
+  sendPartition: number
+  sendKey: string
+  sendValue: string
+  sendHeaders: string
+  sending: boolean
+  sendResult?: KafkaProduceResult
+  cluster?: KafkaClusterInfo
+  groups?: KafkaGroupInfo[]
+  topicInfo?: KafkaTopicInfo
+  configs?: KafkaConfigEntry[]
+}
+
+// Narrow screens collapse the left tree into an overlay (Redis panel parity).
+const treeOpen = ref(!isNarrowScreen.value)
+const leftWidth = ref(260)
+const topicSearch = ref('')
+const includeInternal = ref(false)
+const topics = ref<KafkaTopicSummary[]>([])
+const loadingTopics = ref(false)
+
+const rightTabs = ref<KafkaRightTab[]>([])
+const activeRightId = ref('')
+const activeRightTab = computed(() => rightTabs.value.find(tb => tb.id === activeRightId.value))
+
+// Left pane width drag is a phase-2 nicety; a fixed draggable-free width
+// keeps phase 1 reviewable (Redis grew its splitter the same way later).
+
+function tabIcon(tab: KafkaRightTab) {
+  if (tab.kind === 'overview') return Server
+  if (tab.kind === 'groups') return Users
+  return Server
+}
+
+function onTabsWheel(e: WheelEvent) {
+  const list = (e.currentTarget as HTMLElement).querySelector('.right-tab-list') as HTMLElement | null
+  if (list) list.scrollLeft += e.deltaY
+}
+
+function activateRightTab(id: string) {
+  activeRightId.value = id
+}
+
+function closeRightTab(id: string) {
+  const idx = rightTabs.value.findIndex(tb => tb.id === id)
+  if (idx < 0) return
+  rightTabs.value.splice(idx, 1)
+  if (activeRightId.value === id) {
+    const next = rightTabs.value[idx] ?? rightTabs.value[idx - 1]
+    activeRightId.value = next?.id ?? ''
+  }
+}
+
+function ensureFixedTab(kind: 'overview' | 'groups'): KafkaRightTab {
+  const existing = rightTabs.value.find(tb => tb.kind === kind)
+  if (existing) return existing
+  rightTabs.value.push({
+    id: `${kind}_${props.sessionId}`,
+    kind,
+    name: kind === 'overview' ? t('kafka.clusterOverview') : t('kafka.consumerGroups'),
+    loading: false,
+    subTab: 'overview',
+    msgPartition: -1,
+    msgMode: 'latest',
+    msgOffset: 0,
+    msgTimestamp: null,
+    msgLimit: 100,
+    msgFilter: '',
+    msgLoading: false,
+    sendOpen: false,
+    sendPartition: -1,
+    sendKey: '',
+    sendValue: '',
+    sendHeaders: '',
+    sending: false,
+  })
+  // Return the REACTIVE proxy (not the raw object): mutating the raw object
+  // pushed into the ref array bypasses Vue's set trap, so the first auto
+  // load would fill the data without ever re-rendering the panel.
+  return rightTabs.value[rightTabs.value.length - 1]
+}
+
+function openTopicTab(topic: string, alwaysNew = false) {
+  const existing = rightTabs.value.find(tb => tb.kind === 'topic' && tb.topic === topic)
+  if (existing && !alwaysNew) {
+    activeRightId.value = existing.id
+    return
+  }
+  rightTabs.value.push({
+    id: `topic_${topic}_${Math.random().toString(36).slice(2, 8)}`,
+    kind: 'topic',
+    name: topic,
+    topic,
+    loading: false,
+    subTab: 'overview',
+    msgPartition: -1,
+    msgMode: 'latest',
+    msgOffset: 0,
+    msgTimestamp: null,
+    msgLimit: 100,
+    msgFilter: '',
+    msgLoading: false,
+    sendOpen: false,
+    sendPartition: -1,
+    sendKey: '',
+    sendValue: '',
+    sendHeaders: '',
+    sending: false,
+  })
+  const tab = rightTabs.value[rightTabs.value.length - 1]
+  activeRightId.value = tab.id
+  loadTopicDetail(tab)
+}
+
+async function onSearch() {
+  if (!props.sessionId) return
+  loadingTopics.value = true
+  try {
+    topics.value = (await KafkaListTopics(props.sessionId, topicSearch.value, includeInternal.value, 500)) ?? []
+    if (!activeRightTab.value) {
+      const overview = ensureFixedTab('overview')
+      if (rightTabs.value.length === 1) activeRightId.value = overview.id
+      loadClusterInfo(overview)
+    }
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  } finally {
+    loadingTopics.value = false
+  }
+}
+
+async function loadClusterInfo(tab: KafkaRightTab) {
+  tab.loading = true
+  try {
+    tab.cluster = (await KafkaGetClusterInfo(props.sessionId)) ?? undefined
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  } finally {
+    tab.loading = false
+  }
+}
+
+async function loadGroups(tab: KafkaRightTab) {
+  tab.loading = true
+  try {
+    tab.groups = (await KafkaListConsumerGroups(props.sessionId, '')) ?? []
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  } finally {
+    tab.loading = false
+  }
+}
+
+async function loadTopicDetail(tab: KafkaRightTab) {
+  if (!tab.topic) return
+  tab.loading = true
+  try {
+    const [info, configs] = await Promise.all([
+      KafkaGetTopicDetail(props.sessionId, tab.topic),
+      KafkaGetTopicConfig(props.sessionId, tab.topic),
+    ])
+    tab.topicInfo = info ?? undefined
+    tab.configs = configs ?? []
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  } finally {
+    tab.loading = false
+  }
+}
+
+// ---------- message browse + send ----------
+
+function onModeChange(tab: KafkaRightTab) {
+  tab.msgError = undefined
+  if (tab.msgMode === 'timestamp' && tab.msgTimestamp == null) {
+    tab.msgTimestamp = Date.now()
+  }
+}
+
+async function fetchMessages(tab: KafkaRightTab) {
+  if (!tab.topic || tab.msgLoading) return
+  tab.msgLoading = true
+  tab.msgError = undefined
+  try {
+    const partitions = tab.msgPartition >= 0 ? [tab.msgPartition] : []
+    const ts = tab.msgMode === 'timestamp' ? (tab.msgTimestamp ?? Date.now()) : 0
+    const list = (await KafkaFetchMessages(props.sessionId, tab.topic, partitions, tab.msgMode, tab.msgOffset, ts, tab.msgLimit, tab.msgFilter)) ?? []
+    tab.messages = list.map((m: KafkaMessageView) => ({ ...m, view: 'text' }))
+  } catch (e) {
+    tab.msgError = String((e as any)?.message || e)
+  } finally {
+    tab.msgLoading = false
+  }
+}
+
+function bytesOf(b64: string): Uint8Array {
+  return base64ToBytes(b64 || '')
+}
+
+function renderBytes(b64: string, view: string): string {
+  const bytes = bytesOf(b64)
+  if (view === 'base64') return b64 || ''
+  if (view === 'hex') {
+    return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(' ')
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+}
+
+function previewBytes(b64: string): string {
+  const text = renderBytes(b64, 'text')
+  return text.length > 120 ? text.slice(0, 120) + '…' : text
+}
+
+function fmtTime(ms: number): string {
+  if (!ms) return '—'
+  return new Date(ms).toLocaleString()
+}
+
+function parseSendHeaders(raw: string): { ok: true; headers: { key: string; value: string }[] } | { ok: false; error: string } {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return { ok: true, headers: [] }
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: t('kafka.headersInvalid') }
+    }
+    return { ok: true, headers: Object.entries(parsed).map(([k, v]) => ({ key: k, value: String(v) })) }
+  } catch (_) {
+    return { ok: false, error: t('kafka.headersInvalid') }
+  }
+}
+
+async function sendMessage(tab: KafkaRightTab) {
+  if (!tab.topic || tab.sending) return
+  if (!tab.sendValue) {
+    msg.error(t('kafka.valueRequired'))
+    return
+  }
+  const parsed = parseSendHeaders(tab.sendHeaders)
+  if (!parsed.ok) {
+    msg.error(parsed.error)
+    return
+  }
+  tab.sending = true
+  try {
+    const result = await KafkaProduceMessage(
+      props.sessionId,
+      tab.topic,
+      tab.sendPartition,
+      bytesToBase64(utf8Bytes(tab.sendKey || '')),
+      bytesToBase64(utf8Bytes(tab.sendValue)),
+      parsed.headers.map(h => ({ key: h.key, value: bytesToBase64(utf8Bytes(h.value)) })),
+    )
+    tab.sendResult = result ?? undefined
+    msg.success(t('kafka.sentTo', { p: result?.partition ?? 0, o: result?.offset ?? 0 }))
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  } finally {
+    tab.sending = false
+  }
+}
+
+// The tab mounts before the session exists (App.vue's deferred-start flow):
+// first load fires when the session id lands.
+watch(
+  () => props.sessionId,
+  (id, old) => {
+    if (id && !old) {
+      onSearch()
+      const groups = ensureFixedTab('groups')
+      loadGroups(groups)
+    }
+  },
+  { immediate: true },
+)
+</script>
+
+<style scoped>
+.kafka-tab-content {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kafka-main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.kafka-left {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--panel-bg, transparent);
+  min-width: 0;
+}
+
+.kafka-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kafka-topic-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.kafka-topic-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.kafka-topic-row:hover {
+  background: var(--border-subtle);
+}
+
+.kafka-topic-row.active {
+  background: var(--border-hover);
+}
+
+.topic-name {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.topic-meta {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.internal-badge {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--border-hover);
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.kafka-right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kafka-right-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.right-tab-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.right-tab-list::-webkit-scrollbar {
+  display: none;
+}
+
+.right-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 220px;
+  flex-shrink: 0;
+}
+
+.right-tab:hover {
+  background: var(--border-subtle);
+}
+
+.right-tab.active {
+  background: var(--border-hover);
+}
+
+.right-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.right-tab-close {
+  flex-shrink: 0;
+  opacity: 0.5;
+}
+
+.right-tab-close:hover {
+  opacity: 1;
+}
+
+.kafka-right-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 10px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.head-meta {
+  font-size: 12px;
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.metrics-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  min-width: 90px;
+}
+
+.metric-card.wide {
+  flex: 1;
+}
+
+.metric-value {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.metric-value.mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metric-label {
+  font-size: 11px;
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.panel-table {
+  flex: 1;
+  min-height: 0;
+}
+
+.topic-sections {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.topic-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 6px;
+}
+
+.section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.lag-detail {
+  padding: 4px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lag-detail.empty {
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.lag-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.config-masked {
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.override-badge,
+.default-badge {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.override-badge {
+  background: var(--border-hover);
+}
+
+.default-badge {
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.kafka-placeholder {
+  padding: 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary, var(--text-2, #999));
+}
+
+.kafka-placeholder.full {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinning {
+  animation: spin 1s linear infinite;
+}
+
+.sub-tab-radio {
+  margin-left: 8px;
+}
+
+.messages-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.msg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.msg-partition-select {
+  width: 130px;
+}
+
+.msg-mode-select {
+  width: 130px;
+}
+
+.msg-num-input {
+  width: 150px;
+}
+
+.msg-ts-input {
+  width: 200px;
+}
+
+.msg-limit-input {
+  width: 110px;
+}
+
+.msg-filter-input {
+  flex: 1;
+  min-width: 160px;
+}
+
+.msg-error {
+  font-size: 12px;
+  color: var(--error, #f56c6c);
+  padding: 4px 8px;
+  border: 1px solid var(--error, #f56c6c);
+  border-radius: 4px;
+}
+
+.msg-table {
+  flex: 1;
+  min-height: 0;
+}
+
+.msg-detail {
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.msg-detail-row {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.msg-detail-label {
+  flex-shrink: 0;
+  width: 70px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, var(--text-2, #999));
+  padding-top: 2px;
+}
+
+.msg-payload {
+  flex: 1;
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--border-subtle);
+  border-radius: 4px;
+  padding: 6px 8px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.msg-headers {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.msg-header-row {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+}
+
+/* The global .el-form-item rule (style.css) forces a row layout with
+   !important, which fights Element Plus' label-position="top" and leaves the
+   labels beside their controls (vertically centered — a tall textarea's
+   label lands mid-height). Re-stack the send form: label above control, both
+   full width. Scoped :deep selectors out-rank the global rules. */
+.send-form :deep(.el-form-item) {
+  display: block !important;
+  margin-bottom: 10px !important;
+}
+
+.send-form :deep(.el-form-item__label) {
+  display: flex !important;
+  justify-content: flex-start;
+  width: 100%;
+  height: auto !important;
+  line-height: 1.3 !important;
+  padding: 0 !important;
+  margin-bottom: 4px;
+  text-align: left;
+}
+
+.send-form :deep(.el-form-item__content) {
+  display: block !important;
+  line-height: normal;
+}
+
+.send-form :deep(.el-select) {
+  width: 100%;
+}
+
+.send-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.send-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.send-result {
+  font-size: 12px;
+  color: var(--success, #67c23a);
+}
+
+/* Narrow-screen overlay tree (mirrors the Redis panel's mobile behavior) */
+.m-tree-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  z-index: 10;
+}
+
+.m-tree {
+  position: absolute;
+  z-index: 11;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 280px !important;
+  transform: translateX(-100%);
+  transition: transform 0.15s ease;
+  background: var(--panel-bg, var(--bg, #222));
+}
+
+.m-tree-open {
+  transform: translateX(0);
+}
+</style>

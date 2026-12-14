@@ -26,6 +26,8 @@ import elasticsearchSvg from '../assets/dbicons/elasticsearch.svg?raw'
 import clickhouseSvg from '../assets/dbicons/clickhouse.svg?raw'
 import yugabytedbSvg from '../assets/dbicons/yugabytedb.svg?raw'
 import opensearchSvg from '../assets/dbicons/opensearch.svg?raw'
+import kafkaSvg from '../assets/dbicons/kafka.svg?raw'
+import pulsarSvg from '../assets/dbicons/pulsar.svg?raw'
 
 export interface DbVendorBadge {
   text: string
@@ -49,6 +51,8 @@ const VENDOR_SVGS: Record<string, string> = {
   clickhouse: clickhouseSvg,
   yugabytedb: yugabytedbSvg,
   opensearch: opensearchSvg,
+  kafka: kafkaSvg,
+  pulsar: pulsarSvg,
 }
 
 const VENDOR_BADGES: Record<string, DbVendorBadge> = {

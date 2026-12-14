@@ -160,7 +160,46 @@
                 <span class="field-hint hint-after-switch">{{ t('conn.redisSkipVerifyHint') }}</span>
               </div>
             </el-form-item>
-            <el-form-item :label="form.type === 's3' ? 'Endpoint' : form.type === 'webdav' || form.type === 'web' ? 'URL' : t('conn.host')" :required="form.type !== 'web'" v-if="!isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'k8s' && form.type !== 'container' && !isRedisSentinel">
+            <!-- ── Kafka: bootstrap servers + SASL/TLS ── -->
+            <el-form-item v-if="form.type === 'kafka'" :label="t('conn.kafkaBrokers')" required>
+              <el-input v-model="form.kafkaBrokers" :placeholder="t('conn.kafkaBrokersPlaceholder')" />
+              <div class="field-hint">{{ t('conn.kafkaBrokersHint') }}</div>
+            </el-form-item>
+            <el-form-item v-if="form.type === 'kafka'" :label="t('conn.kafkaMechanism')">
+              <el-select v-model="form.kafkaMechanism" clearable :placeholder="t('conn.kafkaMechanismNone')">
+                <el-option label="PLAIN" value="PLAIN" />
+                <el-option label="SCRAM-SHA-256" value="SCRAM-SHA-256" />
+                <el-option label="SCRAM-SHA-512" value="SCRAM-SHA-512" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="form.type === 'kafka'" :label="t('conn.kafkaUseSsl')">
+              <el-switch v-model="form.kafkaUseSsl" />
+            </el-form-item>
+            <el-form-item v-if="form.type === 'kafka' && form.kafkaUseSsl" :label="t('conn.kafkaSkipVerify')">
+              <div class="nla-row">
+                <el-switch v-model="form.kafkaSkipVerify" />
+                <span class="field-hint hint-after-switch">{{ t('conn.kafkaSkipVerifyHint') }}</span>
+              </div>
+            </el-form-item>
+            <!-- ── Pulsar: admin REST URL + token ── -->
+            <el-form-item v-if="form.type === 'pulsar'" :label="t('conn.pulsarAdminUrl')" required>
+              <el-input v-model="form.pulsarAdminUrl" :placeholder="t('conn.pulsarAdminUrlPlaceholder')" />
+              <div class="field-hint">{{ t('conn.pulsarAdminUrlHint') }}</div>
+            </el-form-item>
+            <el-form-item v-if="form.type === 'pulsar'" :label="t('conn.pulsarBinaryUrl')">
+              <el-input v-model="form.pulsarBinaryUrl" :placeholder="t('conn.pulsarBinaryUrlPlaceholder')" />
+              <div class="field-hint">{{ t('conn.pulsarBinaryUrlHint') }}</div>
+            </el-form-item>
+            <el-form-item v-if="form.type === 'pulsar'" :label="t('conn.pulsarToken')">
+              <el-input v-model="form.pulsarToken" type="password" show-password :key="passwordInputKey" :placeholder="t('conn.pulsarTokenPlaceholder')" />
+            </el-form-item>
+            <el-form-item v-if="form.type === 'pulsar'" :label="t('conn.pulsarSkipVerify')">
+              <div class="nla-row">
+                <el-switch v-model="form.pulsarSkipVerify" />
+                <span class="field-hint hint-after-switch">{{ t('conn.pulsarSkipVerifyHint') }}</span>
+              </div>
+            </el-form-item>
+            <el-form-item :label="form.type === 's3' ? 'Endpoint' : form.type === 'webdav' || form.type === 'web' ? 'URL' : t('conn.host')" :required="form.type !== 'web'" v-if="!isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'kafka' && form.type !== 'pulsar' && !isRedisSentinel">
               <div class="host-port-row">
                 <el-input ref="hostInputRef" v-model="form.host" class="host-input" :class="{ 'host-input-full': form.type === 's3' || form.type === 'webdav' || form.type === 'web' }" :placeholder="form.type === 's3' ? 'e.g. https://s3.amazonaws.com' : form.type === 'webdav' ? 'https://dav.example.com/dav/' : form.type === 'web' ? t('conn.webUrlPlaceholder') : t('conn.hostPlaceholder')" />
                 <template v-if="form.type !== 's3' && form.type !== 'webdav' && form.type !== 'web'">
@@ -200,10 +239,10 @@
                 </el-button>
               </div>
             </el-form-item>
-            <el-form-item v-if="(form.authType !== 'identity' || showsIdentityUserField) && form.type !== 'vnc' && form.type !== 'spice' && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && !isEsApiKey" :label="form.authType === 'identity' ? t('conn.identityUserOverride') : (form.type === 's3' ? 'Access Key' : t('conn.user'))">
+            <el-form-item v-if="(form.authType !== 'identity' || showsIdentityUserField) && form.type !== 'vnc' && form.type !== 'spice' && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && form.type !== 'pulsar' && !isEsApiKey && (form.type !== 'kafka' || !!form.kafkaMechanism)" :label="form.authType === 'identity' ? t('conn.identityUserOverride') : (form.type === 's3' ? 'Access Key' : t('conn.user'))">
               <el-input v-model="form.user" :placeholder="form.authType === 'identity' ? t('conn.identityUserOverrideHint') : (form.type === 's3' ? 'Access Key ID' : t('conn.userPlaceholder'))" />
             </el-form-item>
-            <el-form-item v-if="form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && form.authType !== 'identity' && ((form.authType === 'password') || form.type === 'vnc' || form.type === 'spice' || form.type === 'database' || form.type === 'telnet' || form.type === 'ftp' || form.type === 'smb' || form.type === 'webdav' || form.type === 's3' || isElasticsearch) && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb" :label="form.type === 's3' ? 'Secret Key' : (isEsApiKey ? t('conn.esApiKey') : t('conn.password'))">
+            <el-form-item v-if="form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && form.authType !== 'identity' && ((form.authType === 'password') || form.type === 'vnc' || form.type === 'spice' || form.type === 'database' || form.type === 'telnet' || form.type === 'ftp' || form.type === 'smb' || form.type === 'webdav' || form.type === 's3' || form.type === 'kafka' || isElasticsearch) && (form.type !== 'kafka' || !!form.kafkaMechanism) && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb" :label="form.type === 's3' ? 'Secret Key' : (isEsApiKey ? t('conn.esApiKey') : t('conn.password'))">
               <el-input v-model="form.password" type="password" show-password :key="passwordInputKey" :placeholder="form.type === 's3' ? 'Secret Access Key' : (isEsApiKey ? t('conn.esApiKeyPlaceholder') : '')" />
             </el-form-item>
             <el-form-item v-if="form.authType === 'kerberos' && !isMobilePlatform() && !webServerMode" :label="t('conn.kerberos')">
@@ -1202,7 +1241,7 @@ const showAdvanced = ref(false)
 
 // Connection types that support the "test connection" button (issue #377).
 // local/serial/mosh/vnc/rdp/spice/x11-desktop don't have a non-interactive probe.
-const TESTABLE_TYPES = ['ssh', 'telnet', 'ftp', 'sftp', 'scp', 's3', 'webdav', 'smb', 'database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'k8s', 'container', 'tcp', 'rdp', 'vnc', 'spice', 'x11-desktop']
+const TESTABLE_TYPES = ['ssh', 'telnet', 'ftp', 'sftp', 'scp', 's3', 'webdav', 'smb', 'database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'kafka', 'pulsar', 'k8s', 'container', 'tcp', 'rdp', 'vnc', 'spice', 'x11-desktop']
 // Test-connection result state: 'checking' shows a spinner; 'success'/'error'
 // keep a colored status icon on the button until the next test or a reopen.
 const testStatus = ref<'idle' | 'checking' | 'success' | 'error'>('idle')
@@ -1341,7 +1380,10 @@ const isSqliteDb = computed(() =>
   form.type === 'database' && form.dbType === 'sqlite'
 )
 
-const TUNNEL_UNSUPPORTED = ['mosh', 'local', 'wsl', 'serial', 'container']
+// Kafka/Pulsar carry their endpoints in dedicated fields (bootstrap list /
+// admin URL), so the shared host field an SSH tunnel rewrites can't route
+// them yet — hide the tunnel option until the data plane grows tunnel support.
+const TUNNEL_UNSUPPORTED = ['mosh', 'local', 'wsl', 'serial', 'container', 'kafka', 'pulsar']
 // SQLite is an embedded file database — an SSH tunnel forwards TCP streams,
 // which cannot reach it.
 const showTunnel = computed(() =>
@@ -1351,7 +1393,7 @@ const showTunnel = computed(() =>
 // Excluded: no network egress (local/wsl/serial), UDP-only (mosh), special
 // paths (container inherits its referenced SSH connection's proxy silently),
 // and driver limits (sqlite file db, rqlite, redis sentinel — no dialer hook).
-const PROXY_UNSUPPORTED = ['mosh', 'local', 'wsl', 'wsl-file', 'serial', 'container']
+const PROXY_UNSUPPORTED = ['mosh', 'local', 'wsl', 'wsl-file', 'serial', 'container', 'kafka', 'pulsar']
 const showProxy = computed(() =>
   !PROXY_UNSUPPORTED.includes(form.type) &&
   !isSqliteDb.value &&
@@ -1429,8 +1471,14 @@ const form = reactive<ConnectionConfig>({
   redisKeySeparator: ':',
   redisUseSsl: false,
   redisSkipVerify: false,
-  redisUseSsl: false,
-  redisSkipVerify: false,
+  kafkaBrokers: '',
+  kafkaMechanism: '' as '' | 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512',
+  kafkaUseSsl: false,
+  kafkaSkipVerify: false,
+  pulsarAdminUrl: '',
+  pulsarBinaryUrl: '',
+  pulsarToken: '',
+  pulsarSkipVerify: false,
   sentinelUser: '',
   sentinelPassword: '',
   postLoginScript: '',
@@ -1743,6 +1791,15 @@ watch(() => props.editConfig, (config) => {
     form.fileTransferProto = config.fileTransferProto ?? 'sftp'
     // Redis key separator defaults to ":" (empty from old connections = ":").
     form.redisKeySeparator = config.redisKeySeparator ?? ':'
+    // Kafka / Pulsar fields fall back to the reactive defaults when absent.
+    form.kafkaBrokers = config.kafkaBrokers ?? ''
+    form.kafkaMechanism = config.kafkaMechanism ?? ''
+    form.kafkaUseSsl = config.kafkaUseSsl ?? false
+    form.kafkaSkipVerify = config.kafkaSkipVerify ?? false
+    form.pulsarAdminUrl = config.pulsarAdminUrl ?? ''
+    form.pulsarBinaryUrl = config.pulsarBinaryUrl ?? ''
+    form.pulsarToken = config.pulsarToken ?? ''
+    form.pulsarSkipVerify = config.pulsarSkipVerify ?? false
     postLoginMode.value = (config.postLoginExpectSteps?.length || 0) > 0 ? 'expect' : 'script'
     selectedGroupId.value = config.groupId || undefined
     // Sync serial refs from config
@@ -1923,8 +1980,14 @@ function resetForm() {
   form.redisKeySeparator = ':'
   form.redisUseSsl = false
   form.redisSkipVerify = false
-  form.redisUseSsl = false
-  form.redisSkipVerify = false
+  form.kafkaBrokers = ''
+  form.kafkaMechanism = ''
+  form.kafkaUseSsl = false
+  form.kafkaSkipVerify = false
+  form.pulsarAdminUrl = ''
+  form.pulsarBinaryUrl = ''
+  form.pulsarToken = ''
+  form.pulsarSkipVerify = false
   form.sentinelUser = ''
   form.sentinelPassword = ''
   form.postLoginScript = ''
@@ -2274,6 +2337,21 @@ function normalizeForm(): ConnectionConfig {
   if (normalized.type !== 'web') {
     normalized.webInsecureTls = false
   }
+  // Kafka/Pulsar fields only apply to their own types; clear them when the
+  // connection is switched to another type so stale values never persist
+  // (same semantics as the web cleanup above).
+  if (normalized.type !== 'kafka') {
+    normalized.kafkaBrokers = ''
+    normalized.kafkaMechanism = ''
+    normalized.kafkaUseSsl = false
+    normalized.kafkaSkipVerify = false
+  }
+  if (normalized.type !== 'pulsar') {
+    normalized.pulsarAdminUrl = ''
+    normalized.pulsarBinaryUrl = ''
+    normalized.pulsarToken = ''
+    normalized.pulsarSkipVerify = false
+  }
   // The read-only switch only applies to database flavors; clear it when the
   // connection is switched to another type so stale values never persist
   // (same semantics as the web cleanup above).
@@ -2284,6 +2362,10 @@ function normalizeForm(): ConnectionConfig {
   if (redisSentinel) {
     if (!normalized.redisSentinels?.trim()) throw new Error(t('conn.redisSentinelsRequired'))
     if (!normalized.redisMasterName?.trim()) throw new Error(t('conn.redisMasterNameRequired'))
+  } else if (normalized.type === 'kafka') {
+    if (!normalized.kafkaBrokers?.trim()) throw new Error(t('conn.kafkaBrokersRequired'))
+  } else if (normalized.type === 'pulsar') {
+    if (!normalized.pulsarAdminUrl?.trim()) throw new Error(t('conn.pulsarAdminUrlRequired'))
   } else if (normalized.type !== 'local' && normalized.type !== 'wsl' && normalized.type !== 'local-file' && normalized.type !== 'wsl-file' && normalized.type !== 'serial' && normalized.type !== 'k8s' && normalized.type !== 'container' && normalized.type !== 'web' && !isSqliteDb.value && !normalized.host.trim()) {
     throw new Error(t('conn.hostRequired'))
   }

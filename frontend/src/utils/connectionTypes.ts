@@ -13,11 +13,11 @@ import type { Component } from 'vue'
 import {
   Activity, AppWindow, ArrowLeftRight, Bot, Box, Boxes, Cable, Cloud, Database, DatabaseSearch,
   DatabaseZap, FileBox, FileUp, Folder, FolderOpen, FolderUp, Folders, Globe, HardDrive, Laptop,
-  LaptopMinimal, LayoutDashboard, Layers, Monitor, MonitorCloud, MonitorSmartphone,
-  MoreHorizontal, Settings, ShipWheel, SquarePlus, SquareTerminal, Terminal, Wrench, Zap,
+  LaptopMinimal, LayoutDashboard, Layers, MessagesSquare, Monitor, MonitorCloud, MonitorSmartphone,
+  MoreHorizontal, RadioTower, Settings, ShipWheel, SquarePlus, SquareTerminal, Terminal, Wrench, Zap,
 } from '@lucide/vue'
 
-export type ConnectionCategory = 'terminal' | 'filetransfer' | 'remote' | 'sql' | 'nosql' | 'container' | 'group' | 'other'
+export type ConnectionCategory = 'terminal' | 'filetransfer' | 'remote' | 'sql' | 'nosql' | 'mq' | 'container' | 'group' | 'other'
 
 export interface ConnectionTypeInfo {
   type: string
@@ -111,6 +111,10 @@ export const CONNECTION_TYPES: ConnectionTypeInfo[] = [
   { type: 'mongodb', label: 'MongoDB', icon: Layers, category: 'nosql', defaultPort: 27017, connectMenuKey: 'sidebar.connectMongodb' },
   { type: 'elasticsearch', label: 'Elasticsearch', icon: DatabaseSearch, category: 'nosql', defaultPort: 9200, connectMenuKey: 'sidebar.connectElasticsearch' },
   { type: 'opensearch', label: 'OpenSearch', icon: DatabaseSearch, category: 'nosql', defaultPort: 9200, connectMenuKey: 'sidebar.connectElasticsearch' },
+  // Message queues: Kafka (bootstrap-server SASL/TLS) and Pulsar (admin-URL
+  // REST management plane)
+  { type: 'kafka', label: 'Kafka', icon: Cable, category: 'mq', defaultPort: 9092, connectMenuKey: 'sidebar.connectKafka' },
+  { type: 'pulsar', label: 'Pulsar', icon: RadioTower, category: 'mq', defaultPort: 8080, connectMenuKey: 'sidebar.connectPulsar' },
   // Containers
   { type: 'k8s', label: 'Kubernetes', icon: ShipWheel, category: 'container', connectMenuKey: 'sidebar.connectK8s' },
   { type: 'container', containerRuntime: 'docker', label: 'Docker', icon: Boxes, category: 'container', connectMenuKey: 'sidebar.connectContainer' },
@@ -135,7 +139,7 @@ export const CONNECTION_TYPES: ConnectionTypeInfo[] = [
   { type: 'group', label: 'Group', labelKey: 'conn.group', icon: Folder, iconOpen: FolderOpen, category: 'group', formHidden: true },
 ]
 
-export const CATEGORY_ORDER: ConnectionCategory[] = ['terminal', 'filetransfer', 'remote', 'sql', 'nosql', 'container']
+export const CATEGORY_ORDER: ConnectionCategory[] = ['terminal', 'filetransfer', 'remote', 'sql', 'nosql', 'mq', 'container']
 
 // Category titles + icons, used by the new-connection form sidebar and the
 // two-level type filter menus. `color` tints every connection icon of the
@@ -149,6 +153,7 @@ export const CATEGORY_META: Record<ConnectionCategory, { labelKey: string; icon:
   remote: { labelKey: 'conn.categoryRemote', icon: Monitor, color: 'var(--cat-remote)' },
   sql: { labelKey: 'db.categorySQL', icon: Database, color: 'var(--cat-sql)' },
   nosql: { labelKey: 'db.categoryNoSQL', icon: DatabaseZap, color: 'var(--cat-nosql)' },
+  mq: { labelKey: 'db.categoryMQ', icon: MessagesSquare, color: 'var(--cat-mq)' },
   container: { labelKey: 'conn.categoryContainer', icon: Boxes, color: 'var(--cat-container)' },
   group: { labelKey: 'conn.group', icon: Folder, color: 'var(--cat-group)' },
   other: { labelKey: 'conn.categoryOther', icon: MoreHorizontal, color: 'var(--cat-other)' },
