@@ -171,7 +171,7 @@
   "conn.pulsarAdminUrlRequired": "Pulsar: admin service URL is required",
   "conn.pulsarBinaryUrl": "Binary Service URL",
   "conn.pulsarBinaryUrlPlaceholder": "pulsar://broker.example.com:6650",
-  "conn.pulsarBinaryUrlHint": "The data-plane endpoint (brokerServiceUrl, usually :6650) — used by the message console.",
+  "conn.pulsarBinaryUrlHint": "Data-plane endpoint (brokerServiceUrl, usually :6650) for the message tab. Leave empty to derive it from the Admin URL (same host, :6650).",
   "conn.pulsarToken": "Token",
   "conn.pulsarTokenPlaceholder": "JWT bearer token issued by the cluster",
   "conn.pulsarSkipVerify": "Skip certificate verification",

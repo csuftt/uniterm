@@ -171,7 +171,7 @@
   "conn.pulsarAdminUrlRequired": "Pulsar：请填写 Admin Service URL",
   "conn.pulsarBinaryUrl": "Binary Service URL",
   "conn.pulsarBinaryUrlPlaceholder": "pulsar://broker.example.com:6650",
-  "conn.pulsarBinaryUrlHint": "数据面端点（brokerServiceUrl，通常 :6650），消息控制台使用。",
+  "conn.pulsarBinaryUrlHint": "数据面端点（brokerServiceUrl，通常 :6650），消息页签的浏览和发送使用。留空时按 Admin URL 自动推导（同主机 :6650）。",
   "conn.pulsarToken": "Token",
   "conn.pulsarTokenPlaceholder": "集群签发的 JWT Token",
   "conn.pulsarSkipVerify": "跳过证书校验",
