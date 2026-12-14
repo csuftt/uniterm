@@ -42,7 +42,7 @@ const DETAIL = {
     },
   ],
   offsets: [
-    { topic: 'orders', partition: 0, committed: 5, logEnd: 9, lag: 4, memberId: 'm-1' },
+    { topic: 'orders', partition: 0, committed: 5, logEnd: 9, lag: 4, memberId: 'm-1', host: '/10.0.0.1' },
     { topic: 'orders', partition: 1, committed: -1, logEnd: 3, lag: 3 },
   ],
   totalLag: 7,
@@ -104,14 +104,19 @@ describe('KafkaGroupDetail', () => {
     await flush()
     expect(mocks.KafkaGetConsumerGroupDetail).toHaveBeenCalledWith(`grp-${sessionSeq}`, 'order-consumer')
     expect(text(root)).toContain('Empty')
-    expect(rows()).toHaveLength(3) // 1 member + 2 offset partitions
+    // 1 member + 1 topic tree row + 2 partition children (tree expands by default).
+    expect(rows()).toHaveLength(4)
     const memberRow = text(rows()[0])
     expect(memberRow).toContain('m-1')
     expect(memberRow).toContain('orders-0')
-    // Never-committed partition shows "—", the committed one shows its offset.
-    const offsetRows = rows().slice(1)
-    expect(text(offsetRows[0])).toContain('5')
-    expect(text(offsetRows[1])).toContain('—')
+    // The offsets tree: topic row sums the lag, partition children carry the
+    // offsets; never-committed partition shows "—".
+    const topicRow = text(rows()[1])
+    expect(topicRow).toContain('orders')
+    expect(topicRow).toContain('7') // summed lag 4 + 3
+    expect(text(rows()[2])).toContain('5')
+    expect(text(rows()[3])).toContain('—')
+    expect(text(rows()[2])).toContain('/10.0.0.1')
   })
 
   it('resets the whole group to earliest by default', async () => {

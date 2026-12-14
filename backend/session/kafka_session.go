@@ -177,20 +177,46 @@ func (s *KafkaSession) Resize(cols, rows int) error { return nil }
 
 // ---------- admin data structures (serialized to the frontend) ----------
 
-// KafkaBrokerInfo describes one cluster broker.
-type KafkaBrokerInfo struct {
-	NodeID int32  `json:"nodeId"`
-	Host   string `json:"host"`
-	Port   int32  `json:"port"`
-	Rack   string `json:"rack,omitempty"`
+// KafkaLogDir is one log directory on a broker (DescribeLogDirs): its path,
+// the topics/partitions it hosts and how much disk the log segments use.
+type KafkaLogDir struct {
+	Path        string `json:"path"`
+	Error       string `json:"error,omitempty"`
+	Topics      int    `json:"topics"`
+	Partitions  int    `json:"partitions"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	TotalBytes  int64  `json:"totalBytes"`  // volume size, -1 if unreported
+	UsableBytes int64  `json:"usableBytes"` // volume free, -1 if unreported
 }
 
-// KafkaClusterInfo is the cluster overview payload (Brokers tab).
+// KafkaBrokerInfo describes one cluster broker with the per-broker replica
+// statistics and log directories of the cluster overview.
+type KafkaBrokerInfo struct {
+	NodeID       int32         `json:"nodeId"`
+	Host         string        `json:"host"`
+	Port         int32         `json:"port"`
+	Rack         string        `json:"rack,omitempty"`
+	Leaders      int           `json:"leaders"`           // partitions this broker leads
+	Replicas     int           `json:"replicas"`          // replica assignments hosted
+	InSync       int           `json:"inSync"`            // hosted replicas currently in sync
+	LeadersSkew  int           `json:"leadersSkew"`       // deviation from the cluster mean
+	ReplicasSkew int           `json:"replicasSkew"`      // deviation from the cluster mean
+	DiskUsage    int64         `json:"diskUsage"`         // sum of log-dir sizes, bytes
+	LogDirs      []KafkaLogDir `json:"logDirs,omitempty"` // per-directory breakdown
+}
+
+// KafkaClusterInfo is the cluster overview payload (Brokers tab): brokers
+// plus the partition-health cards (online / under-replicated / replicas).
 type KafkaClusterInfo struct {
-	ClusterID    string            `json:"clusterId"`
-	ControllerID int32             `json:"controllerId"`
-	Brokers      []KafkaBrokerInfo `json:"brokers"`
-	TopicCount   int               `json:"topicCount"`
+	ClusterID         string            `json:"clusterId"`
+	ControllerID      int32             `json:"controllerId"`
+	Brokers           []KafkaBrokerInfo `json:"brokers"`
+	TopicCount        int               `json:"topicCount"`
+	PartitionTotal    int               `json:"partitionTotal"`
+	Online            int               `json:"online"`           // partitions fully in sync
+	URP               int               `json:"urp"`              // under-replicated partitions
+	InSyncReplicas    int               `json:"inSyncReplicas"`   // replicas currently in sync
+	OutOfSyncReplicas int               `json:"outOfSyncReplicas"` // replicas behind their ISR
 }
 
 // KafkaPartitionInfo is one partition with its leader/replica layout and the
@@ -220,14 +246,16 @@ type KafkaTopicInfo struct {
 	TotalMessages    int64                `json:"totalMessages"`
 }
 
-// KafkaGroupInfo is one consumer group with its total lag (Consumers tab).
+// KafkaGroupInfo is one consumer group with its lag summary (Consumers tab).
 type KafkaGroupInfo struct {
-	Group      string           `json:"group"`
-	State      string           `json:"state"`
-	GroupType  string           `json:"groupType,omitempty"`
-	Members    int              `json:"members"`
-	TotalLag   int64            `json:"totalLag"`
-	LagByTopic map[string]int64 `json:"lagByTopic,omitempty"`
+	Group       string           `json:"group"`
+	State       string           `json:"state"`
+	GroupType   string           `json:"groupType,omitempty"`
+	Members     int              `json:"members"`
+	Topics      int              `json:"topics"` // distinct topics the group consumes
+	TotalLag    int64            `json:"totalLag"`
+	Coordinator int32            `json:"coordinator"`
+	LagByTopic  map[string]int64 `json:"lagByTopic,omitempty"`
 }
 
 // KafkaConfigEntry is one dynamic/static topic config value (Settings tab).
@@ -248,29 +276,136 @@ func (s *KafkaSession) ensureAdmin() (*kadm.Client, error) {
 	return s.admin, nil
 }
 
-// ClusterInfo snapshots brokers, the controller and the total topic count.
+// KafkaPartitionStats is the replica health of one topic's partitions,
+// aggregated from metadata (mirrors the reference UI's partition cards).
+type kafkaPartitionStats struct {
+	// Partition totals across the cluster.
+	Total    int
+	Online   int // fully in-sync partitions
+	URP      int // under-replicated partitions (ISR smaller than replicas)
+	InSync   int // replicas currently in the ISR
+	OutOfSyn int // replicas missing from the ISR
+	// Per-broker counters (node id -> count).
+	Leaders  map[int32]int
+	Replicas map[int32]int
+	InSyncB  map[int32]int
+}
+
+// kafkaAggregatePartitions walks topic metadata and accumulates replica
+// health. Pure function: testable without a broker.
+func kafkaAggregatePartitions(details kadm.TopicDetails) kafkaPartitionStats {
+	st := kafkaPartitionStats{
+		Leaders:  make(map[int32]int),
+		Replicas: make(map[int32]int),
+		InSyncB:  make(map[int32]int),
+	}
+	for _, d := range details {
+		if d.Err != nil {
+			continue
+		}
+		for _, p := range d.Partitions {
+			st.Total++
+			st.InSync += len(p.ISR)
+			if len(p.ISR) < len(p.Replicas) {
+				st.URP++
+				st.OutOfSyn += len(p.Replicas) - len(p.ISR)
+			} else {
+				st.Online++
+			}
+			if p.Leader >= 0 {
+				st.Leaders[p.Leader]++
+			}
+			for _, r := range p.Replicas {
+				st.Replicas[r]++
+				for _, isr := range p.ISR {
+					if isr == r {
+						st.InSyncB[r]++
+						break
+					}
+				}
+			}
+		}
+	}
+	return st
+}
+
+// ClusterInfo snapshots brokers, the controller, partition health and the
+// per-broker replica/log-dir statistics (the overview's two card rows and
+// broker table).
 func (s *KafkaSession) ClusterInfo() (*KafkaClusterInfo, error) {
 	admin, err := s.ensureAdmin()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	meta, err := admin.Metadata(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("kafka metadata: %w", err)
 	}
+	stats := kafkaAggregatePartitions(meta.Topics)
+
 	info := &KafkaClusterInfo{
-		ClusterID:    meta.Cluster,
-		ControllerID: meta.Controller,
-		TopicCount:   len(meta.Topics),
+		ClusterID:         meta.Cluster,
+		ControllerID:      meta.Controller,
+		TopicCount:        len(meta.Topics),
+		PartitionTotal:    stats.Total,
+		Online:            stats.Online,
+		URP:               stats.URP,
+		InSyncReplicas:    stats.InSync,
+		OutOfSyncReplicas: stats.OutOfSyn,
 	}
+
+	brokerCount := len(meta.Brokers)
 	for _, b := range meta.Brokers {
 		rack := ""
 		if b.Rack != nil {
 			rack = *b.Rack
 		}
-		info.Brokers = append(info.Brokers, KafkaBrokerInfo{NodeID: b.NodeID, Host: b.Host, Port: b.Port, Rack: rack})
+		bi := KafkaBrokerInfo{
+			NodeID: b.NodeID,
+			Host:   b.Host,
+			Port:   b.Port,
+			Rack:   rack,
+			// Skew vs the cluster mean: 0 for a balanced cluster, positive
+			// when the broker hosts more than its share.
+			LeadersSkew:  stats.Leaders[b.NodeID]*brokerCount - stats.Total,
+			ReplicasSkew: stats.Replicas[b.NodeID]*brokerCount - stats.Total,
+		}
+		bi.Leaders = stats.Leaders[b.NodeID]
+		bi.Replicas = stats.Replicas[b.NodeID]
+		bi.InSync = stats.InSyncB[b.NodeID]
+		info.Brokers = append(info.Brokers, bi)
+	}
+
+	// Log directories: DescribeLogDirs with an empty topic set describes
+	// everything. Best-effort — a broker that refuses the request simply
+	// shows no disk numbers, the rest of the overview stays intact.
+	if dirs, err := admin.DescribeAllLogDirs(ctx, kadm.TopicsSet{}); err == nil {
+		for i, bi := range info.Brokers {
+			brokerDirs, ok := dirs[bi.NodeID]
+			if !ok {
+				continue
+			}
+			for _, d := range brokerDirs.Sorted() {
+				ld := KafkaLogDir{
+					Path:        d.Dir,
+					Topics:      len(d.Topics),
+					SizeBytes:   d.Size(),
+					TotalBytes:  d.TotalBytes,
+					UsableBytes: d.UsableBytes,
+				}
+				if d.Err != nil {
+					ld.Error = d.Err.Error()
+				}
+				for _, ps := range d.Topics {
+					ld.Partitions += len(ps)
+				}
+				bi.LogDirs = append(bi.LogDirs, ld)
+				bi.DiskUsage += ld.SizeBytes
+			}
+			info.Brokers[i] = bi
+		}
 	}
 	return info, nil
 }
@@ -406,9 +541,11 @@ func (s *KafkaSession) ConsumerGroups(search string) ([]KafkaGroupInfo, error) {
 			continue
 		}
 		info := KafkaGroupInfo{
-			Group:   name,
-			State:   l.State,
-			Members: len(l.Members),
+			Group:       name,
+			State:       l.State,
+			Members:     len(l.Members),
+			Topics:      len(l.Lag),
+			Coordinator: l.Coordinator.NodeID,
 		}
 		if l.FetchErr == nil && l.DescribeErr == nil {
 			info.TotalLag = l.Lag.Total()

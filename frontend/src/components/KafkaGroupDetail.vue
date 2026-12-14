@@ -24,6 +24,14 @@
         <span class="metric-label">{{ t('kafka.members') }}</span>
       </div>
       <div class="metric-card">
+        <span class="metric-value">{{ offsetRows.length }}</span>
+        <span class="metric-label">{{ t('kafka.group.assignedTopics') }}</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-value">{{ detail.offsets.length }}</span>
+        <span class="metric-label">{{ t('kafka.group.assignedPartitions') }}</span>
+      </div>
+      <div class="metric-card">
         <span class="metric-value">{{ Number(detail.totalLag).toLocaleString() }}</span>
         <span class="metric-label">{{ t('kafka.totalLag') }}</span>
       </div>
@@ -62,40 +70,50 @@
         </el-table>
       </div>
 
-      <!-- Committed offsets / lag -->
+      <!-- Committed offsets / lag, grouped by topic (the reference UI's
+           tree: topic row carries the summed lag, children are partitions) -->
       <div class="kgd-section">
         <div class="section-title">{{ t('kafka.group.offsetsTitle') }}</div>
         <el-table
-          :data="detail.offsets"
+          :data="offsetRows"
           size="small"
           class="panel-table"
-          @selection-change="(rows: KafkaGroupPartitionOffset[]) => (checkedOffsets = rows)"
+          row-key="id"
+          default-expand-all
+          :tree-props="{ children: 'children' }"
+          @selection-change="(rows: OffsetTopicRow[]) => (checkedOffsets = rows)"
         >
           <el-table-column type="selection" width="40" />
-          <el-table-column prop="topic" :label="t('kafka.topic')" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.topic }}</span></template>
-          </el-table-column>
-          <el-table-column prop="partition" :label="t('kafka.partition')" width="80" />
-          <el-table-column :label="t('kafka.group.committed')" width="130" align="right">
+          <el-table-column min-width="200" show-overflow-tooltip>
+            <template #header><span class="mono">{{ t('kafka.topic') }}</span></template>
             <template #default="{ row }">
-              <span class="mono">{{ row.committed < 0 ? '—' : Number(row.committed).toLocaleString() }}</span>
+              <span v-if="row.partition == null" class="mono">{{ row.topic }}</span>
+              <span v-else class="mono">{{ t('kafka.partition') }} {{ row.partition }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('kafka.group.logEnd')" width="130" align="right">
+          <el-table-column :label="t('kafka.group.committed')" width="120" align="right">
             <template #default="{ row }">
-              <span class="mono">{{ row.logEnd < 0 ? '—' : Number(row.logEnd).toLocaleString() }}</span>
+              <span class="mono">{{ row.committed == null ? '' : row.committed < 0 ? '—' : Number(row.committed).toLocaleString() }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('kafka.totalLag')" width="120" align="right">
+          <el-table-column :label="t('kafka.group.logEnd')" width="120" align="right">
+            <template #default="{ row }">
+              <span class="mono">{{ row.logEnd == null ? '' : row.logEnd < 0 ? '—' : Number(row.logEnd).toLocaleString() }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('kafka.totalLag')" width="110" align="right">
             <template #default="{ row }">
               <span :class="{ 'kgd-lag-hot': row.lag > 0 }">{{ row.lag < 0 ? '—' : Number(row.lag).toLocaleString() }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="memberId" label="Member" min-width="130" show-overflow-tooltip>
+          <el-table-column label="Host" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }"><span class="mono">{{ row.host || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="Member" min-width="130" show-overflow-tooltip>
             <template #default="{ row }"><span class="mono">{{ row.memberId || '—' }}</span></template>
           </el-table-column>
         </el-table>
-        <div class="kgd-hint">{{ t('kafka.group.resetSelectionHint', { n: checkedOffsets.length }) }}</div>
+        <div class="kgd-hint">{{ t('kafka.group.resetSelectionHint', { n: checkedTopics.length }) }}</div>
       </div>
     </div>
 
@@ -111,7 +129,7 @@
             <el-radio-button value="topics" :disabled="resetTopics.length === 0">{{ t('kafka.group.resetByTopic') }}</el-radio-button>
           </el-radio-group>
           <div v-if="resetScope === 'topics'" class="kgd-topics">
-            <el-checkbox v-for="tp in resetTopics" :key="tp" v-model="topicChecked[tp]" :label="tp" class="mono kgd-topic-check" />
+            <span v-for="tp in resetTopics" :key="tp" class="mono kgd-topic-tag">{{ tp }}</span>
             <span v-if="resetTopics.length === 0" class="kgd-hint">{{ t('kafka.group.noTopicSelection') }}</span>
           </div>
         </div>
@@ -152,7 +170,7 @@
 // earliest / latest / timestamp / explicit offset) and group deletion.
 // Resetting commits new offsets on the broker at once — members get them on
 // their next poll; deletion only succeeds once the group has no members.
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RefreshCw, RotateCcw } from '@lucide/vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import {
@@ -160,7 +178,7 @@ import {
   KafkaGetConsumerGroupDetail,
   KafkaResetConsumerGroupOffsets,
 } from '../../bindings/github.com/ys-ll/uniterm/app'
-import type { KafkaGroupDetail, KafkaGroupMember, KafkaGroupPartitionOffset } from '../types/mq'
+import type { KafkaGroupDetail, KafkaGroupMember } from '../types/mq'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
 
@@ -182,16 +200,59 @@ const resetTimestamp = ref<number | null>(null)
 const resetOffset = ref(0)
 const resetting = ref(false)
 const resetError = ref('')
-const checkedOffsets = ref<KafkaGroupPartitionOffset[]>([])
-const topicChecked = reactive<Record<string, boolean>>({})
+const checkedOffsets = ref<OffsetTopicRow[]>([])
+
+// One tree row of the offsets table: a topic row (partition undefined,
+// `lag` summed over its partitions) or a partition leaf row.
+interface OffsetTopicRow {
+  id: string
+  topic: string
+  partition?: number
+  committed?: number
+  logEnd?: number
+  lag: number // -1: not computable
+  host?: string
+  memberId?: string
+  children?: OffsetTopicRow[]
+}
+
+// Offsets grouped by topic — the flat partition rows become a two-level tree
+// mirroring the reference UI (topic row → partition children).
+const offsetRows = computed<OffsetTopicRow[]>(() => {
+  const byTopic = new Map<string, OffsetTopicRow>()
+  for (const row of detail.value?.offsets ?? []) {
+    let parent = byTopic.get(row.topic)
+    if (!parent) {
+      parent = { id: `t:${row.topic}`, topic: row.topic, lag: 0, children: [] }
+      byTopic.set(row.topic, parent)
+    }
+    parent.lag += Math.max(row.lag, 0)
+    parent.children!.push({
+      id: `${row.topic}:${row.partition}`,
+      topic: row.topic,
+      partition: row.partition,
+      committed: row.committed,
+      logEnd: row.logEnd,
+      lag: row.lag,
+      host: row.host,
+      memberId: row.memberId,
+    })
+  }
+  return [...byTopic.values()].sort((a, b) => a.topic.localeCompare(b.topic))
+})
+
+// Topics the user ticked in the tree (only leaf rows carry a partition).
+const checkedTopics = computed(() => {
+  const topics = new Set<string>()
+  for (const row of checkedOffsets.value) {
+    if (row.partition != null) topics.add(row.topic)
+  }
+  return [...topics].sort()
+})
 
 // Topics present among the checked partition rows — the reset-by-topic scope
 // is offered from what the user actually ticked.
-const resetTopics = computed(() => {
-  const topics = new Set<string>()
-  for (const row of checkedOffsets.value) topics.add(row.topic)
-  return [...topics].sort()
-})
+const resetTopics = computed(() => checkedTopics.value)
 
 // A group with active members cannot be reset: the broker refuses admin
 // offset commits for it (UNKNOWN_MEMBER_ID), so the dialog blocks the submit
@@ -241,7 +302,7 @@ async function submitReset() {
     resetError.value = t('kafka.group.timeRequired')
     return
   }
-  const topics = resetScope.value === 'topics' ? resetTopics.value.filter(tp => topicChecked[tp]) : []
+  const topics = resetScope.value === 'topics' ? resetTopics.value : []
   if (resetScope.value === 'topics' && topics.length === 0) {
     resetError.value = t('kafka.group.noTopicSelection')
     return
@@ -430,9 +491,11 @@ defineExpose({ load })
   padding: 6px 8px;
 }
 
-.kgd-topic-check :deep(.el-checkbox__label) {
-  font-family: var(--font-mono, ui-monospace, monospace);
+.kgd-topic-tag {
   font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--border-subtle);
 }
 
 .kgd-footer {

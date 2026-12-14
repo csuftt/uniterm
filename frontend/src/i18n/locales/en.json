@@ -3332,5 +3332,16 @@
   "kafka.ops.truncateHint": "Delete this record and all records before it (this partition)",
   "kafka.ops.truncateConfirm": "Delete record {o} and every record before it on partition {p} of {topic}?",
   "kafka.ops.truncateDone": "Records deleted",
-  "kafka.group.resetBlockedHint": "Group is {state} with active members — stop its consumers first; brokers reject offset resets for running groups."
+  "kafka.group.resetBlockedHint": "Group is {state} with active members — stop its consumers first; brokers reject offset resets for running groups.",
+  "kafka.topicsCol": "Topics",
+  "kafka.leaders": "Leaders",
+  "kafka.replicasCol": "In sync / replicas",
+  "kafka.diskUsage": "Disk usage",
+  "kafka.logDirsCount": "{n} dir(s)",
+  "kafka.onlinePartitions": "Online partitions",
+  "kafka.urp": "Under-replicated",
+  "kafka.inSyncReplicas": "In sync replicas",
+  "kafka.outOfSyncReplicas": "Out of sync replicas",
+  "kafka.group.assignedTopics": "Assigned topics",
+  "kafka.group.assignedPartitions": "Assigned partitions"
 }

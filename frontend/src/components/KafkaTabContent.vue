@@ -104,21 +104,59 @@
                   <span class="metric-value">{{ tab.cluster.topicCount }}</span>
                   <span class="metric-label">{{ t('kafka.topicCount') }}</span>
                 </div>
+                <div class="metric-card">
+                  <span class="metric-value">{{ Number(tab.cluster.online).toLocaleString() }} <span class="metric-dim">/ {{ Number(tab.cluster.partitionTotal).toLocaleString() }}</span></span>
+                  <span class="metric-label">{{ t('kafka.onlinePartitions') }}</span>
+                </div>
+                <div class="metric-card" :class="{ 'metric-warn': tab.cluster.urp > 0 }">
+                  <span class="metric-value">{{ Number(tab.cluster.urp).toLocaleString() }}</span>
+                  <span class="metric-label">{{ t('kafka.urp') }}</span>
+                </div>
+                <div class="metric-card">
+                  <span class="metric-value">{{ Number(tab.cluster.inSyncReplicas).toLocaleString() }}</span>
+                  <span class="metric-label">{{ t('kafka.inSyncReplicas') }}</span>
+                </div>
+                <div class="metric-card" :class="{ 'metric-warn': tab.cluster.outOfSyncReplicas > 0 }">
+                  <span class="metric-value">{{ Number(tab.cluster.outOfSyncReplicas).toLocaleString() }}</span>
+                  <span class="metric-label">{{ t('kafka.outOfSyncReplicas') }}</span>
+                </div>
                 <div class="metric-card wide">
                   <span class="metric-value mono">{{ tab.cluster.clusterId || '—' }}</span>
                   <span class="metric-label">Cluster ID</span>
                 </div>
               </div>
-              <el-table :data="tab.cluster?.brokers ?? []" size="small" class="panel-table" height="100%">
-                <el-table-column prop="nodeId" :label="t('kafka.brokerId')" width="90" />
-                <el-table-column prop="host" label="Host" min-width="160" show-overflow-tooltip />
-                <el-table-column prop="port" label="Port" width="80" />
-                <el-table-column prop="rack" :label="t('kafka.rack')" min-width="80" show-overflow-tooltip />
-                <el-table-column width="90">
+              <el-table
+                :data="tab.cluster?.brokers ?? []"
+                size="small"
+                class="panel-table"
+                height="100%"
+                @row-click="(row: KafkaBrokerInfo) => openBrokerTab(row.nodeId)"
+              >
+                <el-table-column width="110" :label="t('kafka.brokerId')">
                   <template #default="{ row }">
-                    <el-button size="small" link @click="openBrokerTab(row.nodeId)">{{ t('kafka.brokerConfig') }}</el-button>
+                    <span class="mono">{{ row.nodeId }}</span>
+                    <span v-if="row.nodeId === tab.cluster?.controllerId" class="controller-badge" :title="t('kafka.controller')">✔</span>
                   </template>
                 </el-table-column>
+                <el-table-column prop="host" label="Host" min-width="140" show-overflow-tooltip />
+                <el-table-column prop="port" label="Port" width="70" />
+                <el-table-column :label="t('kafka.diskUsage')" min-width="150" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <span v-if="row.diskUsage > 0" class="mono" :title="logDirsTitle(row)">{{ fmtBytes(row.diskUsage) }} · {{ t('kafka.logDirsCount', { n: (row.logDirs ?? []).length }) }}</span>
+                    <span v-else class="metric-dim">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="leaders" :label="t('kafka.leaders')" width="80" align="right">
+                  <template #default="{ row }">
+                    {{ Number(row.leaders).toLocaleString() }}<span v-if="row.leadersSkew !== 0" class="metric-dim"> ({{ row.leadersSkew > 0 ? '+' : '' }}{{ row.leadersSkew }})</span>
+                  </template>
+                </el-table-column>
+                <el-table-column :label="t('kafka.replicasCol')" width="150" align="right">
+                  <template #default="{ row }">
+                    {{ Number(row.inSync).toLocaleString() }} / {{ Number(row.replicas).toLocaleString() }}<span v-if="row.replicasSkew !== 0" class="metric-dim"> ({{ row.replicasSkew > 0 ? '+' : '' }}{{ row.replicasSkew }})</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="rack" :label="t('kafka.rack')" min-width="70" show-overflow-tooltip />
               </el-table>
             </template>
 
@@ -148,14 +186,16 @@
                     <div v-else class="lag-detail empty">{{ t('kafka.noLagDetail') }}</div>
                   </template>
                 </el-table-column>
-                <el-table-column prop="group" label="Group" min-width="180" show-overflow-tooltip>
+                <el-table-column prop="group" label="Group" min-width="170" show-overflow-tooltip>
                   <template #default="{ row }"><span class="group-link">{{ row.group }}</span></template>
                 </el-table-column>
-                <el-table-column prop="state" :label="t('kafka.state')" width="110" />
-                <el-table-column prop="members" :label="t('kafka.members')" width="90" />
-                <el-table-column :label="t('kafka.totalLag')" width="120">
+                <el-table-column prop="state" :label="t('kafka.state')" width="100" />
+                <el-table-column prop="members" :label="t('kafka.members')" width="80" align="right" />
+                <el-table-column prop="topics" :label="t('kafka.topicsCol')" width="80" align="right" />
+                <el-table-column :label="t('kafka.totalLag')" width="110" align="right">
                   <template #default="{ row }">{{ Number(row.totalLag).toLocaleString() }}</template>
                 </el-table-column>
+                <el-table-column prop="coordinator" :label="t('kafka.group.coordinator')" width="100" align="right" />
               </el-table>
             </template>
 
@@ -445,7 +485,7 @@ import {
   KafkaListTopics,
   KafkaProduceMessage,
 } from '../../bindings/github.com/ys-ll/uniterm/app'
-import type { KafkaClusterInfo, KafkaConfigEntry, KafkaGroupInfo, KafkaMessageView, KafkaProduceResult, KafkaTopicInfo, KafkaTopicSummary } from '../types/mq'
+import type { KafkaBrokerInfo, KafkaClusterInfo, KafkaConfigEntry, KafkaGroupInfo, KafkaMessageView, KafkaProduceResult, KafkaTopicInfo, KafkaTopicSummary } from '../types/mq'
 
 const props = defineProps<{ sessionId: string }>()
 const { t } = useI18n()
@@ -773,6 +813,28 @@ function previewBytes(b64: string): string {
 function fmtTime(ms: number): string {
   if (!ms) return '—'
   return new Date(ms).toLocaleString()
+}
+
+function fmtBytes(n: number): string {
+  if (!n || n < 0) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = n
+  let u = 0
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024
+    u++
+  }
+  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[u]}`
+}
+
+// Tooltip for the disk-usage cell: one line per log directory.
+function logDirsTitle(row: KafkaBrokerInfo): string {
+  return (row.logDirs ?? [])
+    .map(d => {
+      const base = `${d.path} — ${fmtBytes(d.sizeBytes)} (${d.partitions})`
+      return d.error ? `${base} — ${d.error}` : base
+    })
+    .join('\n')
 }
 
 async function copyText(text: string) {
@@ -1126,6 +1188,20 @@ async function truncateBefore(tab: KafkaRightTab, row: KafkaMessageView & { view
 .metric-label {
   font-size: 11px;
   color: var(--text-secondary, var(--text-2, #999));
+}
+
+.metric-dim {
+  color: var(--text-secondary, var(--text-2, #999));
+  font-size: 11px;
+}
+
+.metric-warn .metric-value {
+  color: var(--error);
+}
+
+.controller-badge {
+  color: var(--success, #67c23a);
+  margin-left: 4px;
 }
 
 .panel-table {

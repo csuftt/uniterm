@@ -40,6 +40,7 @@ type KafkaGroupPartitionOffset struct {
 	LogEnd    int64  `json:"logEnd"`
 	Lag       int64  `json:"lag"` // -1: not computable (load error)
 	MemberID  string `json:"memberId,omitempty"`
+	Host      string `json:"host,omitempty"` // client host of the assigned member
 }
 
 // KafkaGroupDetail is the consumer group detail tab payload: members plus the
@@ -473,6 +474,7 @@ func (s *KafkaSession) ConsumerGroupDetail(group string) (*KafkaGroupDetail, err
 			}
 			if ml.Member != nil {
 				row.MemberID = ml.Member.MemberID
+				row.Host = ml.Member.ClientHost
 			}
 			detail.Offsets = append(detail.Offsets, row)
 			if row.Lag > 0 {

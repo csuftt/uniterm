@@ -32,7 +32,7 @@ const TOPICS = [
   { name: 'orders', partitions: 3, replicationFactor: 1, internal: false },
   { name: 'users', partitions: 1, replicationFactor: 1, internal: false },
 ]
-const GROUPS = [{ group: 'order-consumer', state: 'Stable', members: 1, totalLag: 4 }]
+const GROUPS = [{ group: 'order-consumer', state: 'Stable', members: 1, topics: 1, totalLag: 4, coordinator: 1 }]
 const CLUSTER = { clusterId: 'cid', controllerId: 1, brokers: [{ nodeId: 1, host: 'b1', port: 9092, rack: '' }], topicCount: 2 }
 const TOPIC_INFO = {
   name: 'orders', partitions: 3, replicationFactor: 1, internal: false,
@@ -122,6 +122,8 @@ describe('KafkaTabContent phase 6 wiring', () => {
     expect(topicRows()).toHaveLength(2)
     expect(mocks.KafkaListConsumerGroups).toHaveBeenCalledWith(`tab-${sessionSeq}`, '')
     expect(text(root)).toContain('cid')
+    expect(text(root)).toContain('kafka.onlinePartitions')
+    expect(text(root)).toContain('kafka.diskUsage')
   })
 
   it('opens the new-topic dialog from the toolbar +', async () => {
@@ -144,7 +146,9 @@ describe('KafkaTabContent phase 6 wiring', () => {
 
   it('opens a consumer group detail tab on a group row click', async () => {
     await flush()
-    click(tableRowWith('order-consumer'))
+    const groupRow = tableRowWith('order-consumer')
+    expect(text(groupRow)).toContain('1') // coordinator column value
+    click(groupRow)
     await flush()
     expect(mocks.KafkaGetConsumerGroupDetail).toHaveBeenCalledWith(`tab-${sessionSeq}`, 'order-consumer')
     expect(rightTabTitles().some(name => name.includes('order-consumer'))).toBe(true)
@@ -181,8 +185,7 @@ describe('KafkaTabContent phase 6 wiring', () => {
 
   it('opens a broker config tab from the overview broker table', async () => {
     await flush()
-    const row = tableRowWith('b1')
-    click([...row.querySelectorAll('button')].find(b => text(b) === 'kafka.brokerConfig')!)
+    click(tableRowWith('b1'))
     await flush()
     expect(mocks.KafkaGetBrokerConfig).toHaveBeenCalledWith(`tab-${sessionSeq}`, 1)
     expect(rightTabTitles().some(name => name.includes('kafka.brokerConfigTitle'))).toBe(true)

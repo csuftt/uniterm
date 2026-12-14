@@ -3332,5 +3332,16 @@
   "kafka.ops.truncateHint": "删除该条及之前的所有消息（该分区）",
   "kafka.ops.truncateConfirm": "删除 {topic} 分区 {p} 上 {o} 及之前的全部消息？",
   "kafka.ops.truncateDone": "消息已删除",
-  "kafka.group.resetBlockedHint": "消费组处于 {state} 状态、还有活跃成员——请先停止该组的全部消费者；broker 会拒绝运行中组的 offset 重置。"
+  "kafka.group.resetBlockedHint": "消费组处于 {state} 状态、还有活跃成员——请先停止该组的全部消费者；broker 会拒绝运行中组的 offset 重置。",
+  "kafka.topicsCol": "Topic 数",
+  "kafka.leaders": "Leader 数",
+  "kafka.replicasCol": "同步 / 副本",
+  "kafka.diskUsage": "磁盘用量",
+  "kafka.logDirsCount": "{n} 个目录",
+  "kafka.onlinePartitions": "健康分区",
+  "kafka.urp": "未同步分区 (URP)",
+  "kafka.inSyncReplicas": "同步副本数",
+  "kafka.outOfSyncReplicas": "落后副本数",
+  "kafka.group.assignedTopics": "消费 Topic 数",
+  "kafka.group.assignedPartitions": "消费分区数"
 }

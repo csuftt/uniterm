@@ -3,11 +3,28 @@
 
 // ---------- Kafka ----------
 
+export interface KafkaLogDir {
+  path: string
+  error?: string
+  topics: number
+  partitions: number
+  sizeBytes: number
+  totalBytes: number // -1: unreported
+  usableBytes: number // -1: unreported
+}
+
 export interface KafkaBrokerInfo {
   nodeId: number
   host: string
   port: number
   rack?: string
+  leaders: number // partitions this broker leads
+  replicas: number // replica assignments hosted
+  inSync: number // hosted replicas currently in sync
+  leadersSkew: number // deviation from the cluster mean
+  replicasSkew: number
+  diskUsage: number // bytes summed over log dirs
+  logDirs?: KafkaLogDir[]
 }
 
 export interface KafkaClusterInfo {
@@ -15,6 +32,11 @@ export interface KafkaClusterInfo {
   controllerId: number
   brokers: KafkaBrokerInfo[]
   topicCount: number
+  partitionTotal: number
+  online: number // fully in-sync partitions
+  urp: number // under-replicated partitions
+  inSyncReplicas: number
+  outOfSyncReplicas: number
 }
 
 export interface KafkaPartitionInfo {
@@ -44,7 +66,9 @@ export interface KafkaGroupInfo {
   state: string
   groupType?: string
   members: number
+  topics: number // distinct topics the group consumes
   totalLag: number
+  coordinator: number
   lagByTopic?: Record<string, number>
 }
 
@@ -68,6 +92,7 @@ export interface KafkaGroupPartitionOffset {
   logEnd: number
   lag: number // -1: not computable
   memberId?: string
+  host?: string
 }
 
 export interface KafkaGroupDetail {
