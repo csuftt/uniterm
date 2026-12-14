@@ -278,11 +278,17 @@
                     <template #default="{ row }">
                       <div class="msg-detail">
                         <div class="msg-detail-row">
-                          <span class="msg-detail-label">Key</span>
+                          <span class="msg-detail-label">
+                            Key
+                            <Copy class="msg-copy-icon" :size="'0.75rem'" :title="t('common.copy')" @click.stop="copyText(renderBytes(row.key, row.view))" />
+                          </span>
                           <pre class="msg-payload">{{ renderBytes(row.key, row.view) }}</pre>
                         </div>
                         <div class="msg-detail-row">
-                          <span class="msg-detail-label">Value</span>
+                          <span class="msg-detail-label">
+                            Value
+                            <Copy class="msg-copy-icon" :size="'0.75rem'" :title="t('common.copy')" @click.stop="copyText(renderBytes(row.value, row.view))" />
+                          </span>
                           <pre class="msg-payload">{{ renderBytes(row.value, row.view) }}</pre>
                         </div>
                         <div v-if="row.headers?.length" class="msg-detail-row">
@@ -419,7 +425,7 @@
 // The right-tab mechanics mirror RedisTabContent (all tabs stay mounted,
 // v-show switches, middle-click closes, wheel scrolls the strip).
 import { computed, ref, watch } from 'vue'
-import { Eye, PanelLeft, Plus, RefreshCw, Server, Users, X } from '@lucide/vue'
+import { Copy, Eye, PanelLeft, Plus, RefreshCw, Server, Users, X } from '@lucide/vue'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
 import { useI18n } from '../i18n'
@@ -767,6 +773,15 @@ function previewBytes(b64: string): string {
 function fmtTime(ms: number): string {
   if (!ms) return '—'
   return new Date(ms).toLocaleString()
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    msg.success(t('common.copied'))
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  }
 }
 
 function parseSendHeaders(raw: string): { ok: true; headers: { key: string; value: string }[] } | { ok: false; error: string } {
@@ -1262,11 +1277,27 @@ async function truncateBefore(tab: KafkaRightTab, row: KafkaMessageView & { view
   min-height: 0;
 }
 
+/* The frameless shell disables text selection globally (body user-select:
+   none) — the expanded message payload must stay freely copyable. */
 .msg-detail {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
   padding: 6px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.msg-copy-icon {
+  cursor: pointer;
+  opacity: 0.55;
+  vertical-align: -2px;
+  margin-left: 4px;
+}
+
+.msg-copy-icon:hover {
+  opacity: 1;
 }
 
 .msg-detail-row {

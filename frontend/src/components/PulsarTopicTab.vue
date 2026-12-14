@@ -211,11 +211,17 @@
           <template #default="{ row }">
             <div class="msg-detail">
               <div class="msg-detail-row">
-                <span class="msg-detail-label">Key</span>
+                <span class="msg-detail-label">
+                  Key
+                  <Copy class="msg-copy-icon" :size="'0.75rem'" :title="t('common.copy')" @click.stop="copyText(row.key || '')" />
+                </span>
                 <pre class="msg-payload">{{ row.key || '—' }}</pre>
               </div>
               <div class="msg-detail-row">
-                <span class="msg-detail-label">Payload</span>
+                <span class="msg-detail-label">
+                  Payload
+                  <Copy class="msg-copy-icon" :size="'0.75rem'" :title="t('common.copy')" @click.stop="copyText(renderPayload(row))" />
+                </span>
                 <pre class="msg-payload">{{ renderPayload(row) }}</pre>
               </div>
               <div v-if="row.properties && Object.keys(row.properties).length" class="msg-detail-row">
@@ -294,7 +300,7 @@
 // and sends over the data plane; the Policies sub-tab holds the topic's
 // authorization and its deletion.
 import { computed, ref, watch } from 'vue'
-import { MoreHorizontal, Plus, RefreshCw } from '@lucide/vue'
+import { Copy, MoreHorizontal, Plus, RefreshCw } from '@lucide/vue'
 import {
   PulsarFetchMessages,
   PulsarGetTopicDetail,
@@ -447,6 +453,15 @@ async function fetchMessages() {
 
 function renderPayload(row: PulsarMessageView): string {
   return new TextDecoder('utf-8', { fatal: false }).decode(payloadBytes(row))
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    msg.success(t('common.copied'))
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  }
 }
 
 function previewPayload(row: PulsarMessageView): string {
@@ -661,11 +676,27 @@ async function sendMessage() {
   min-height: 0;
 }
 
+/* The frameless shell disables text selection globally (body user-select:
+   none) — the expanded message payload must stay freely copyable. */
 .msg-detail {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
   padding: 6px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.msg-copy-icon {
+  cursor: pointer;
+  opacity: 0.55;
+  vertical-align: -2px;
+  margin-left: 4px;
+}
+
+.msg-copy-icon:hover {
+  opacity: 1;
 }
 
 .msg-detail-row {

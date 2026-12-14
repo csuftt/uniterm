@@ -64,7 +64,18 @@ beforeEach(() => {
   mocks.KafkaGetTopicConfig.mockResolvedValue([])
   mocks.KafkaGetConsumerGroupDetail.mockResolvedValue(GROUP_DETAIL)
   mocks.KafkaGetBrokerConfig.mockResolvedValue([])
-  mocks.KafkaFetchMessages.mockResolvedValue([])
+  mocks.KafkaFetchMessages.mockResolvedValue([
+    {
+      partition: 0,
+      offset: 42,
+      timestamp: 1765000000000,
+      // base64("hello-kafka")
+      key: 'aGVsbG8ta2Fma2E=',
+      // base64({"ts":1}) — assert the copy button hands out decoded text
+      value: 'eyJ0cyI6MX0=',
+      headers: [],
+    },
+  ])
   mocks.KafkaDeleteRecords.mockResolvedValue(undefined)
   mocks.KafkaProduceMessage.mockResolvedValue({ partition: 0, offset: 0 })
 
@@ -138,6 +149,34 @@ describe('KafkaTabContent phase 6 wiring', () => {
     expect(mocks.KafkaGetConsumerGroupDetail).toHaveBeenCalledWith(`tab-${sessionSeq}`, 'order-consumer')
     expect(rightTabTitles().some(name => name.includes('order-consumer'))).toBe(true)
     expect(text(root)).toContain('m-1')
+  })
+
+  it('copies an expanded message key/value and leaves the payload selectable', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    ;(navigator as any).clipboard = { writeText }
+    await flush()
+    click(topicRows()[0])
+    await flush()
+    // Switch to the messages sub-tab and load.
+    const body = [...root.querySelectorAll('.kafka-right-body')].find(el => (el as HTMLElement).style.display !== 'none')!
+    const msgRadio = [...body.querySelectorAll('.el-radio-button')].find(r => text(r) === 'kafka.tabMessages')!
+    click(msgRadio)
+    await flush()
+    const refresh = [...body.querySelectorAll('button')].find(b => b.getAttribute('title') === 'common.refresh')!
+    click(refresh)
+    await flush()
+    // Expand the first row.
+    const expand = body.querySelector('.el-table__body tr.el-table__row .el-table__expand-icon') as HTMLElement
+    click(expand)
+    await flush()
+    const detail = body.querySelector('.msg-detail')!
+    expect(detail).toBeTruthy()
+    // Copy buttons sit in the Key/Value labels; Value copies the decoded text.
+    const copyIcons = [...detail.querySelectorAll('.msg-copy-icon')]
+    expect(copyIcons).toHaveLength(2)
+    click(copyIcons[1])
+    await flush()
+    expect(writeText).toHaveBeenCalledWith('{"ts":1}')
   })
 
   it('opens a broker config tab from the overview broker table', async () => {
