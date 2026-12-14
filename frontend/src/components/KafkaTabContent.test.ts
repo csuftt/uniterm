@@ -33,7 +33,11 @@ const TOPICS = [
   { name: 'users', partitions: 1, replicationFactor: 1, internal: false },
 ]
 const GROUPS = [{ group: 'order-consumer', state: 'Stable', members: 1, topics: 1, totalLag: 4, coordinator: 1 }]
-const CLUSTER = { clusterId: 'cid', controllerId: 1, brokers: [{ nodeId: 1, host: 'b1', port: 9092, rack: '' }], topicCount: 2 }
+const CLUSTER = {
+  clusterId: 'cid', controllerId: 1, topicCount: 2,
+  partitionTotal: 4, online: 4, urp: 0, inSyncReplicas: 4, outOfSyncReplicas: 0,
+  brokers: [{ nodeId: 1, host: 'b1', port: 9092, rack: '', leaders: 1, replicas: 1, inSync: 1, leadersSkew: 0, replicasSkew: 0, diskUsage: 0 }],
+}
 const TOPIC_INFO = {
   name: 'orders', partitions: 3, replicationFactor: 1, internal: false,
   partitionsDetail: [{ partition: 0, leader: 1, replicas: [1], isr: [1], startOffset: 0, endOffset: 9, messageCount: 9 }],
@@ -204,5 +208,35 @@ describe('KafkaTabContent phase 6 wiring', () => {
     await flush()
     expect(mocks.KafkaGetBrokerConfig).toHaveBeenCalledWith(`tab-${sessionSeq}`, 1)
     expect(rightTabTitles().some(name => name.includes('kafka.brokerConfigTitle'))).toBe(true)
+  })
+
+  it('expands the Brokers item into a node list that opens broker config tabs', async () => {
+    await flush()
+    const brokersNav = [...root.querySelectorAll('.nav-item')].find(el => text(el) === 'kafka.navBrokers')!
+    click(brokersNav)
+    await flush()
+    const nodeEntries = [...root.querySelectorAll('.kafka-topic-row.broker-entry')]
+    expect(nodeEntries).toHaveLength(1)
+    expect(text(nodeEntries[0])).toContain('b1')
+    expect(text(nodeEntries[0])).toContain('✔') // controller marker
+    click(nodeEntries[0])
+    await flush()
+    expect(mocks.KafkaGetBrokerConfig).toHaveBeenCalledWith(`tab-${sessionSeq}`, 1)
+  })
+
+  it('closes any right tab via its close button', async () => {
+    await flush()
+    expect(rightTabTitles()).toContain('kafka.clusterOverview')
+    // Every tab carries a close X now, fixed tabs included.
+    const closeButtons = [...root.querySelectorAll('.right-tab .right-tab-close')]
+    expect(closeButtons.length).toBe(rightTabTitles().length)
+    click(closeButtons[0])
+    await flush()
+    expect(rightTabTitles()).not.toContain('kafka.clusterOverview')
+    // The closed overview can come back from the left Brokers item.
+    const brokersNav = [...root.querySelectorAll('.nav-item')].find(el => text(el) === 'kafka.navBrokers')!
+    click(brokersNav)
+    await flush()
+    expect(rightTabTitles()).toContain('kafka.clusterOverview')
   })
 })

@@ -34,13 +34,31 @@
           </button>
         </div>
 
-        <!-- Left panel: kafbat-style navigation. Brokers opens the cluster
-             overview; Topics / Consumers expand a second-level list whose
-             entries open the existing detail tabs. -->
+        <!-- Each section expands to its resources. Brokers also opens the overview. -->
         <div class="kafka-topic-list">
-          <div class="nav-item" :class="{ active: activeRightTab?.kind === 'overview' }" @click="openOverview">
+          <div class="nav-item" :class="{ active: activeRightTab?.kind === 'overview' }" @click="toggleBrokers">
             <Server :size="'0.875rem'" class="nav-icon" />
             <span class="nav-label">{{ t('kafka.navBrokers') }}</span>
+            <ChevronDown :size="'0.875rem'" class="nav-chevron" :class="{ open: brokersOpen }" />
+          </div>
+          <div v-show="brokersOpen" class="nav-sub">
+            <div v-if="(clusterInfo?.brokers ?? []).length === 0 && clusterLoading" class="kafka-placeholder">{{ t('kafka.loadingNodes') }}</div>
+            <div
+              v-for="b in clusterInfo?.brokers ?? []"
+              :key="b.nodeId"
+              class="kafka-topic-row broker-entry"
+              :class="{ active: activeRightTab?.kind === 'broker' && activeRightTab.nodeId === b.nodeId }"
+              :title="`${b.host}:${b.port}`"
+              @click="openBrokerTab(b.nodeId)"
+            >
+              <span class="topic-name">
+                {{ t('kafka.brokerId') }} {{ b.nodeId }}
+                <span v-if="b.nodeId === clusterInfo?.controllerId" class="controller-badge" :title="t('kafka.controller')">✔</span>
+              </span>
+              <span class="topic-meta">
+                <span class="meta-frag">{{ b.host }}:{{ b.port }}</span>
+              </span>
+            </div>
           </div>
 
           <div class="nav-item" :class="{ expanded: topicsOpen }" @click="topicsOpen = !topicsOpen">
@@ -113,7 +131,7 @@
             >
               <component :is="tabIcon(tab)" class="right-tab-icon" :size="'0.875rem'" />
               <span class="right-tab-label">{{ tab.name }}</span>
-              <X v-if="tab.kind === 'topic'" class="right-tab-close" :size="'0.75rem'" @click.stop="closeRightTab(tab.id)" />
+              <X class="right-tab-close" :size="'0.75rem'" @click.stop="closeRightTab(tab.id)" />
             </div>
           </div>
         </div>
@@ -124,46 +142,46 @@
             <template v-if="tab.kind === 'overview'">
               <div class="panel-head">
                 <span class="panel-title">{{ t('kafka.clusterOverview') }}</span>
-                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadClusterInfo(tab)">
-                  <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.loading }" />
+                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadClusterInfo">
+                  <RefreshCw :size="'0.875rem'" :class="{ spinning: clusterLoading }" />
                 </button>
               </div>
-              <div v-if="tab.cluster" class="metrics-row">
+              <div v-if="clusterInfo" class="metrics-row">
                 <div class="metric-card">
-                  <span class="metric-value">{{ tab.cluster.brokers.length }}</span>
+                  <span class="metric-value">{{ clusterInfo.brokers.length }}</span>
                   <span class="metric-label">{{ t('kafka.brokers') }}</span>
                 </div>
                 <div class="metric-card">
-                  <span class="metric-value">{{ tab.cluster.controllerId }}</span>
+                  <span class="metric-value">{{ clusterInfo.controllerId }}</span>
                   <span class="metric-label">{{ t('kafka.controller') }}</span>
                 </div>
                 <div class="metric-card">
-                  <span class="metric-value">{{ tab.cluster.topicCount }}</span>
+                  <span class="metric-value">{{ clusterInfo.topicCount }}</span>
                   <span class="metric-label">{{ t('kafka.topicCount') }}</span>
                 </div>
                 <div class="metric-card">
-                  <span class="metric-value">{{ Number(tab.cluster.online).toLocaleString() }} <span class="metric-dim">/ {{ Number(tab.cluster.partitionTotal).toLocaleString() }}</span></span>
+                  <span class="metric-value">{{ Number(clusterInfo.online).toLocaleString() }} <span class="metric-dim">/ {{ Number(clusterInfo.partitionTotal).toLocaleString() }}</span></span>
                   <span class="metric-label">{{ t('kafka.onlinePartitions') }}</span>
                 </div>
-                <div class="metric-card" :class="{ 'metric-warn': tab.cluster.urp > 0 }">
-                  <span class="metric-value">{{ Number(tab.cluster.urp).toLocaleString() }}</span>
+                <div class="metric-card" :class="{ 'metric-warn': clusterInfo.urp > 0 }">
+                  <span class="metric-value">{{ Number(clusterInfo.urp).toLocaleString() }}</span>
                   <span class="metric-label">{{ t('kafka.urp') }}</span>
                 </div>
                 <div class="metric-card">
-                  <span class="metric-value">{{ Number(tab.cluster.inSyncReplicas).toLocaleString() }}</span>
+                  <span class="metric-value">{{ Number(clusterInfo.inSyncReplicas).toLocaleString() }}</span>
                   <span class="metric-label">{{ t('kafka.inSyncReplicas') }}</span>
                 </div>
-                <div class="metric-card" :class="{ 'metric-warn': tab.cluster.outOfSyncReplicas > 0 }">
-                  <span class="metric-value">{{ Number(tab.cluster.outOfSyncReplicas).toLocaleString() }}</span>
+                <div class="metric-card" :class="{ 'metric-warn': clusterInfo.outOfSyncReplicas > 0 }">
+                  <span class="metric-value">{{ Number(clusterInfo.outOfSyncReplicas).toLocaleString() }}</span>
                   <span class="metric-label">{{ t('kafka.outOfSyncReplicas') }}</span>
                 </div>
                 <div class="metric-card wide">
-                  <span class="metric-value mono">{{ tab.cluster.clusterId || '—' }}</span>
+                  <span class="metric-value mono">{{ clusterInfo.clusterId || '—' }}</span>
                   <span class="metric-label">Cluster ID</span>
                 </div>
               </div>
               <el-table
-                :data="tab.cluster?.brokers ?? []"
+                :data="clusterInfo?.brokers ?? []"
                 size="small"
                 class="panel-table"
                 height="100%"
@@ -172,7 +190,7 @@
                 <el-table-column width="110" :label="t('kafka.brokerId')">
                   <template #default="{ row }">
                     <span class="mono">{{ row.nodeId }}</span>
-                    <span v-if="row.nodeId === tab.cluster?.controllerId" class="controller-badge" :title="t('kafka.controller')">✔</span>
+                    <span v-if="row.nodeId === clusterInfo?.controllerId" class="controller-badge" :title="t('kafka.controller')">✔</span>
                   </template>
                 </el-table-column>
                 <el-table-column prop="host" label="Host" min-width="140" show-overflow-tooltip />
@@ -519,7 +537,6 @@ interface KafkaRightTab {
   sendHeaders: string
   sending: boolean
   sendResult?: KafkaProduceResult
-  cluster?: KafkaClusterInfo
   topicInfo?: KafkaTopicInfo
   configs?: KafkaConfigEntry[]
 }
@@ -536,6 +553,10 @@ const topicsOpen = ref(true)
 const consumersOpen = ref(false)
 const groups = ref<KafkaGroupInfo[]>([])
 const loadingGroups = ref(false)
+// The broker list stays available even when the overview tab is closed.
+const brokersOpen = ref(false)
+const clusterInfo = ref<KafkaClusterInfo>()
+const clusterLoading = ref(false)
 
 const rightTabs = ref<KafkaRightTab[]>([])
 const activeRightId = ref('')
@@ -574,12 +595,17 @@ function closeRightTab(id: string) {
   }
 }
 
-// One overview tab per session: the left "Brokers" item opens/activates it.
+function toggleBrokers() {
+  brokersOpen.value = !brokersOpen.value
+  openOverview()
+}
+
 function openOverview() {
+  if (!props.sessionId) return
+  void loadClusterInfo()
   const existing = rightTabs.value.find(tb => tb.kind === 'overview')
   if (existing) {
     activeRightId.value = existing.id
-    void loadClusterInfo(existing)
     return
   }
   rightTabs.value.push({
@@ -604,12 +630,7 @@ function openOverview() {
     sendHeaders: '',
     sending: false,
   })
-  // Return the REACTIVE proxy (not the raw object): mutating the raw object
-  // pushed into the ref array bypasses Vue's set trap, so the first auto
-  // load would fill the data without ever re-rendering the panel.
-  const tab = rightTabs.value[rightTabs.value.length - 1]
-  activeRightId.value = tab.id
-  void loadClusterInfo(tab)
+  activeRightId.value = rightTabs.value[rightTabs.value.length - 1].id
 }
 
 function openTopicTab(topic: string, alwaysNew = false) {
@@ -731,11 +752,6 @@ async function onSearch() {
   loadingTopics.value = true
   try {
     topics.value = (await KafkaListTopics(props.sessionId, topicSearch.value, includeInternal.value, 500)) ?? []
-    // The overview tab opens by itself on connect (left Brokers item lands
-    // on it); a later search just refreshes the list.
-    if (!rightTabs.value.some(tb => tb.kind === 'overview')) {
-      openOverview()
-    }
   } catch (e) {
     msg.error(String((e as any)?.message || e))
   } finally {
@@ -743,14 +759,15 @@ async function onSearch() {
   }
 }
 
-async function loadClusterInfo(tab: KafkaRightTab) {
-  tab.loading = true
+async function loadClusterInfo() {
+  if (!props.sessionId || clusterLoading.value) return
+  clusterLoading.value = true
   try {
-    tab.cluster = (await KafkaGetClusterInfo(props.sessionId)) ?? undefined
+    clusterInfo.value = (await KafkaGetClusterInfo(props.sessionId)) ?? undefined
   } catch (e) {
     msg.error(String((e as any)?.message || e))
   } finally {
-    tab.loading = false
+    clusterLoading.value = false
   }
 }
 
@@ -913,7 +930,8 @@ watch(
   () => props.sessionId,
   (id, old) => {
     if (id && !old) {
-      onSearch()
+      openOverview()
+      void onSearch()
       void loadGroups()
     }
   },

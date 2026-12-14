@@ -3347,5 +3347,6 @@
   "kafka.navBrokers": "Brokers",
   "kafka.navTopics": "Topics",
   "kafka.navConsumers": "Consumers",
-  "kafka.noGroups": "No consumer groups"
+  "kafka.noGroups": "No consumer groups",
+  "kafka.loadingNodes": "Loading brokers…"
 }

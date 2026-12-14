@@ -3347,5 +3347,6 @@
   "kafka.navBrokers": "Brokers",
   "kafka.navTopics": "Topics",
   "kafka.navConsumers": "Consumers",
-  "kafka.noGroups": "暂无消费组"
+  "kafka.noGroups": "暂无消费组",
+  "kafka.loadingNodes": "Broker 加载中…"
 }
