@@ -34,21 +34,58 @@
           </button>
         </div>
 
+        <!-- Left panel: kafbat-style navigation. Brokers opens the cluster
+             overview; Topics / Consumers expand a second-level list whose
+             entries open the existing detail tabs. -->
         <div class="kafka-topic-list">
-          <div v-if="topics.length === 0 && !loadingTopics" class="kafka-placeholder">{{ t('kafka.noTopics') }}</div>
-          <div
-            v-for="topic in topics"
-            :key="topic.name"
-            class="kafka-topic-row"
-            :class="{ active: activeRightTab?.kind === 'topic' && activeRightTab.topic === topic.name }"
-            :title="topic.name"
-            @click="openTopicTab(topic.name)"
-          >
-            <span class="topic-name">{{ topic.name }}</span>
-            <span class="topic-meta">
-              <span v-if="topic.internal" class="internal-badge">{{ t('kafka.internal') }}</span>
-              <span class="meta-frag">{{ topic.partitions }}p · RF{{ topic.replicationFactor }}</span>
-            </span>
+          <div class="nav-item" :class="{ active: activeRightTab?.kind === 'overview' }" @click="openOverview">
+            <Server :size="'0.875rem'" class="nav-icon" />
+            <span class="nav-label">{{ t('kafka.navBrokers') }}</span>
+          </div>
+
+          <div class="nav-item" :class="{ expanded: topicsOpen }" @click="topicsOpen = !topicsOpen">
+            <ListTree :size="'0.875rem'" class="nav-icon" />
+            <span class="nav-label">{{ t('kafka.navTopics') }}</span>
+            <ChevronDown :size="'0.875rem'" class="nav-chevron" :class="{ open: topicsOpen }" />
+          </div>
+          <div v-show="topicsOpen" class="nav-sub">
+            <div v-if="topics.length === 0 && !loadingTopics" class="kafka-placeholder">{{ t('kafka.noTopics') }}</div>
+            <div
+              v-for="topic in topics"
+              :key="topic.name"
+              class="kafka-topic-row topic-entry"
+              :class="{ active: activeRightTab?.kind === 'topic' && activeRightTab.topic === topic.name }"
+              :title="topic.name"
+              @click="openTopicTab(topic.name)"
+            >
+              <span class="topic-name">{{ topic.name }}</span>
+              <span class="topic-meta">
+                <span v-if="topic.internal" class="internal-badge">{{ t('kafka.internal') }}</span>
+                <span class="meta-frag">{{ topic.partitions }}p · RF{{ topic.replicationFactor }}</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="nav-item" :class="{ expanded: consumersOpen }" @click="toggleConsumers">
+            <Users :size="'0.875rem'" class="nav-icon" />
+            <span class="nav-label">{{ t('kafka.navConsumers') }}</span>
+            <ChevronDown :size="'0.875rem'" class="nav-chevron" :class="{ open: consumersOpen }" />
+          </div>
+          <div v-show="consumersOpen" class="nav-sub">
+            <div v-if="groups.length === 0 && !loadingGroups" class="kafka-placeholder">{{ t('kafka.noGroups') }}</div>
+            <div
+              v-for="g in groups"
+              :key="g.group"
+              class="kafka-topic-row group-entry"
+              :class="{ active: activeRightTab?.kind === 'group' && activeRightTab.group === g.group }"
+              :title="g.group"
+              @click="openGroupTab(g.group)"
+            >
+              <span class="topic-name">{{ g.group }}</span>
+              <span class="topic-meta">
+                <span class="meta-frag">{{ g.state }} · lag {{ Number(g.totalLag).toLocaleString() }}</span>
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -157,45 +194,6 @@
                   </template>
                 </el-table-column>
                 <el-table-column prop="rack" :label="t('kafka.rack')" min-width="70" show-overflow-tooltip />
-              </el-table>
-            </template>
-
-            <!-- Consumer groups -->
-            <template v-else-if="tab.kind === 'groups'">
-              <div class="panel-head">
-                <span class="panel-title">{{ t('kafka.consumerGroups') }}</span>
-                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadGroups(tab)">
-                  <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.loading }" />
-                </button>
-              </div>
-              <el-table
-                :data="tab.groups ?? []"
-                size="small"
-                class="panel-table"
-                height="100%"
-                @row-click="(row: KafkaGroupInfo) => openGroupTab(row.group)"
-              >
-                <el-table-column type="expand">
-                  <template #default="{ row }">
-                    <div v-if="row.lagByTopic && Object.keys(row.lagByTopic).length" class="lag-detail">
-                      <div v-for="(lag, topic) in row.lagByTopic" :key="topic" class="lag-row">
-                        <span class="mono">{{ topic }}</span>
-                        <span>{{ Number(lag).toLocaleString() }}</span>
-                      </div>
-                    </div>
-                    <div v-else class="lag-detail empty">{{ t('kafka.noLagDetail') }}</div>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="group" label="Group" min-width="170" show-overflow-tooltip>
-                  <template #default="{ row }"><span class="group-link">{{ row.group }}</span></template>
-                </el-table-column>
-                <el-table-column prop="state" :label="t('kafka.state')" width="100" />
-                <el-table-column prop="members" :label="t('kafka.members')" width="80" align="right" />
-                <el-table-column prop="topics" :label="t('kafka.topicsCol')" width="80" align="right" />
-                <el-table-column :label="t('kafka.totalLag')" width="110" align="right">
-                  <template #default="{ row }">{{ Number(row.totalLag).toLocaleString() }}</template>
-                </el-table-column>
-                <el-table-column prop="coordinator" :label="t('kafka.group.coordinator')" width="100" align="right" />
               </el-table>
             </template>
 
@@ -460,12 +458,13 @@
 </template>
 
 <script setup lang="ts">
-// Kafka management panel (phase 1): cluster overview, topic list, topic
-// detail (partition layout + effective config) and consumer groups with lag.
-// The right-tab mechanics mirror RedisTabContent (all tabs stay mounted,
-// v-show switches, middle-click closes, wheel scrolls the strip).
+// Kafka management panel with a kafbat-style left navigation: Brokers opens
+// the cluster overview, Topics and Consumers expand second-level lists whose
+// entries open the existing detail tabs. The right-tab mechanics mirror
+// RedisTabContent (all tabs stay mounted, v-show switches, middle-click
+// closes, wheel scrolls the strip).
 import { computed, ref, watch } from 'vue'
-import { Copy, Eye, PanelLeft, Plus, RefreshCw, Server, Users, X } from '@lucide/vue'
+import { ChevronDown, Copy, Eye, ListTree, PanelLeft, Plus, RefreshCw, Server, Users, X } from '@lucide/vue'
 import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
 import { useI18n } from '../i18n'
@@ -492,7 +491,7 @@ const { t } = useI18n()
 
 interface KafkaRightTab {
   id: string
-  kind: 'overview' | 'groups' | 'topic' | 'group' | 'broker'
+  kind: 'overview' | 'topic' | 'group' | 'broker'
   name: string
   // topic tabs
   topic?: string
@@ -521,7 +520,6 @@ interface KafkaRightTab {
   sending: boolean
   sendResult?: KafkaProduceResult
   cluster?: KafkaClusterInfo
-  groups?: KafkaGroupInfo[]
   topicInfo?: KafkaTopicInfo
   configs?: KafkaConfigEntry[]
 }
@@ -533,6 +531,11 @@ const topicSearch = ref('')
 const includeInternal = ref(false)
 const topics = ref<KafkaTopicSummary[]>([])
 const loadingTopics = ref(false)
+// Left navigation: Topics list expanded by default, consumers collapsed.
+const topicsOpen = ref(true)
+const consumersOpen = ref(false)
+const groups = ref<KafkaGroupInfo[]>([])
+const loadingGroups = ref(false)
 
 const rightTabs = ref<KafkaRightTab[]>([])
 const activeRightId = ref('')
@@ -543,8 +546,13 @@ const activeRightTab = computed(() => rightTabs.value.find(tb => tb.id === activ
 
 function tabIcon(tab: KafkaRightTab) {
   if (tab.kind === 'overview' || tab.kind === 'broker') return Server
-  if (tab.kind === 'groups' || tab.kind === 'group') return Users
+  if (tab.kind === 'group') return Users
   return Server
+}
+
+function toggleConsumers() {
+  consumersOpen.value = !consumersOpen.value
+  if (consumersOpen.value) void loadGroups()
 }
 
 function onTabsWheel(e: WheelEvent) {
@@ -566,13 +574,18 @@ function closeRightTab(id: string) {
   }
 }
 
-function ensureFixedTab(kind: 'overview' | 'groups'): KafkaRightTab {
-  const existing = rightTabs.value.find(tb => tb.kind === kind)
-  if (existing) return existing
+// One overview tab per session: the left "Brokers" item opens/activates it.
+function openOverview() {
+  const existing = rightTabs.value.find(tb => tb.kind === 'overview')
+  if (existing) {
+    activeRightId.value = existing.id
+    void loadClusterInfo(existing)
+    return
+  }
   rightTabs.value.push({
-    id: `${kind}_${props.sessionId}`,
-    kind,
-    name: kind === 'overview' ? t('kafka.clusterOverview') : t('kafka.consumerGroups'),
+    id: `overview_${props.sessionId}`,
+    kind: 'overview',
+    name: t('kafka.clusterOverview'),
     loading: false,
     subTab: 'overview',
     group: '',
@@ -594,7 +607,9 @@ function ensureFixedTab(kind: 'overview' | 'groups'): KafkaRightTab {
   // Return the REACTIVE proxy (not the raw object): mutating the raw object
   // pushed into the ref array bypasses Vue's set trap, so the first auto
   // load would fill the data without ever re-rendering the panel.
-  return rightTabs.value[rightTabs.value.length - 1]
+  const tab = rightTabs.value[rightTabs.value.length - 1]
+  activeRightId.value = tab.id
+  void loadClusterInfo(tab)
 }
 
 function openTopicTab(topic: string, alwaysNew = false) {
@@ -716,10 +731,10 @@ async function onSearch() {
   loadingTopics.value = true
   try {
     topics.value = (await KafkaListTopics(props.sessionId, topicSearch.value, includeInternal.value, 500)) ?? []
-    if (!activeRightTab.value) {
-      const overview = ensureFixedTab('overview')
-      if (rightTabs.value.length === 1) activeRightId.value = overview.id
-      loadClusterInfo(overview)
+    // The overview tab opens by itself on connect (left Brokers item lands
+    // on it); a later search just refreshes the list.
+    if (!rightTabs.value.some(tb => tb.kind === 'overview')) {
+      openOverview()
     }
   } catch (e) {
     msg.error(String((e as any)?.message || e))
@@ -739,14 +754,16 @@ async function loadClusterInfo(tab: KafkaRightTab) {
   }
 }
 
-async function loadGroups(tab: KafkaRightTab) {
-  tab.loading = true
+// Feeds the left Consumers list (no tab involved anymore).
+async function loadGroups() {
+  if (!props.sessionId || loadingGroups.value) return
+  loadingGroups.value = true
   try {
-    tab.groups = (await KafkaListConsumerGroups(props.sessionId, '')) ?? []
+    groups.value = (await KafkaListConsumerGroups(props.sessionId, '')) ?? []
   } catch (e) {
     msg.error(String((e as any)?.message || e))
   } finally {
-    tab.loading = false
+    loadingGroups.value = false
   }
 }
 
@@ -897,8 +914,7 @@ watch(
   (id, old) => {
     if (id && !old) {
       onSearch()
-      const groups = ensureFixedTab('groups')
-      loadGroups(groups)
+      void loadGroups()
     }
   },
   { immediate: true },
@@ -936,8 +952,7 @@ function onTopicDeleted(topic: string) {
 function onGroupDeleted(tab: KafkaRightTab) {
   const group = tab.group ?? ''
   dropTabs(tb => tb.kind === 'group' && tb.group === group)
-  const groupsTab = rightTabs.value.find(tb => tb.kind === 'groups')
-  if (groupsTab) void loadGroups(groupsTab)
+  void loadGroups()
 }
 
 async function confirmBox(message: string, title: string, danger = true): Promise<boolean> {
@@ -1011,6 +1026,56 @@ async function truncateBefore(tab: KafkaRightTab, row: KafkaMessageView & { view
   flex: 1;
   overflow-y: auto;
   padding: 4px;
+}
+
+/* kafbat-style left navigation: three items, Topics/Consumers expand a
+   second-level list of entries that open the existing detail tabs */
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 0;
+  user-select: none;
+}
+
+.nav-item:hover {
+  background: var(--border-subtle);
+}
+
+.nav-item.active {
+  background: var(--border-hover);
+}
+
+.nav-icon {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-chevron {
+  flex-shrink: 0;
+  opacity: 0.55;
+  transition: transform 0.15s ease;
+}
+
+.nav-chevron.open {
+  transform: rotate(180deg);
+}
+
+.nav-sub {
+  margin: 2px 0 6px;
 }
 
 .kafka-topic-row {

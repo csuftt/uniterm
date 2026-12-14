@@ -104,7 +104,7 @@ async function flush() {
 
 const text = (el: Element | null | undefined) => (el?.textContent ?? '').trim()
 const click = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-const topicRows = () => [...root.querySelectorAll('.kafka-topic-row')] as HTMLElement[]
+const topicRows = () => [...root.querySelectorAll('.kafka-topic-row.topic-entry')] as HTMLElement[]
 const tableRowWith = (needle: string) => [...root.querySelectorAll('.el-table__body tr.el-table__row')].find(r => text(r).includes(needle))!
 const rightTabTitles = () => [...root.querySelectorAll('.right-tab .right-tab-label')].map(text)
 // Tabs stay mounted (v-show); only the active one has a visible body.
@@ -116,14 +116,27 @@ const panelTitle = () =>
   )
 
 describe('KafkaTabContent phase 6 wiring', () => {
-  it('loads topics, groups and the overview on session connect', async () => {
+  it('loads topics + groups and auto-opens the overview on connect', async () => {
     await flush()
     expect(mocks.KafkaListTopics).toHaveBeenCalledWith(`tab-${sessionSeq}`, '', false, 500)
     expect(topicRows()).toHaveLength(2)
     expect(mocks.KafkaListConsumerGroups).toHaveBeenCalledWith(`tab-${sessionSeq}`, '')
+    // The left Brokers item's overview tab opens by itself on connect.
+    expect(mocks.KafkaGetClusterInfo).toHaveBeenCalledWith(`tab-${sessionSeq}`)
     expect(text(root)).toContain('cid')
     expect(text(root)).toContain('kafka.onlinePartitions')
     expect(text(root)).toContain('kafka.diskUsage')
+  })
+
+  it('opens the consumer-group list under the left Consumers item', async () => {
+    await flush()
+    const consumersNav = [...root.querySelectorAll('.nav-item')].find(el => text(el) === 'kafka.navConsumers')!
+    click(consumersNav)
+    await flush()
+    const groupEntries = [...root.querySelectorAll('.kafka-topic-row.group-entry')]
+    expect(groupEntries.length).toBeGreaterThanOrEqual(1)
+    expect(text(groupEntries[0])).toContain('order-consumer')
+    expect(text(groupEntries[0])).toContain('Stable')
   })
 
   it('opens the new-topic dialog from the toolbar +', async () => {
@@ -144,11 +157,13 @@ describe('KafkaTabContent phase 6 wiring', () => {
     expect(panelTitle()).toBe('orders')
   })
 
-  it('opens a consumer group detail tab on a group row click', async () => {
+  it('opens a consumer group detail tab from the left list', async () => {
     await flush()
-    const groupRow = tableRowWith('order-consumer')
-    expect(text(groupRow)).toContain('1') // coordinator column value
-    click(groupRow)
+    const consumersNav = [...root.querySelectorAll('.nav-item')].find(el => text(el) === 'kafka.navConsumers')!
+    click(consumersNav)
+    await flush()
+    const groupEntry = [...root.querySelectorAll('.kafka-topic-row.group-entry')].find(r => text(r).includes('order-consumer'))!
+    click(groupEntry)
     await flush()
     expect(mocks.KafkaGetConsumerGroupDetail).toHaveBeenCalledWith(`tab-${sessionSeq}`, 'order-consumer')
     expect(rightTabTitles().some(name => name.includes('order-consumer'))).toBe(true)

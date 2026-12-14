@@ -3343,5 +3343,9 @@
   "kafka.inSyncReplicas": "In sync replicas",
   "kafka.outOfSyncReplicas": "Out of sync replicas",
   "kafka.group.assignedTopics": "Assigned topics",
-  "kafka.group.assignedPartitions": "Assigned partitions"
+  "kafka.group.assignedPartitions": "Assigned partitions",
+  "kafka.navBrokers": "Brokers",
+  "kafka.navTopics": "Topics",
+  "kafka.navConsumers": "Consumers",
+  "kafka.noGroups": "No consumer groups"
 }

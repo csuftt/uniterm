@@ -3343,5 +3343,9 @@
   "kafka.inSyncReplicas": "同步副本数",
   "kafka.outOfSyncReplicas": "落后副本数",
   "kafka.group.assignedTopics": "消费 Topic 数",
-  "kafka.group.assignedPartitions": "消费分区数"
+  "kafka.group.assignedPartitions": "消费分区数",
+  "kafka.navBrokers": "Brokers",
+  "kafka.navTopics": "Topics",
+  "kafka.navConsumers": "Consumers",
+  "kafka.noGroups": "暂无消费组"
 }
