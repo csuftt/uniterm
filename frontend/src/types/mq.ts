@@ -48,6 +48,38 @@ export interface KafkaGroupInfo {
   lagByTopic?: Record<string, number>
 }
 
+export interface KafkaTopicPartition {
+  topic: string
+  partition: number
+}
+
+export interface KafkaGroupMember {
+  memberId: string
+  instanceId?: string
+  clientId: string
+  clientHost: string
+  assigned?: KafkaTopicPartition[]
+}
+
+export interface KafkaGroupPartitionOffset {
+  topic: string
+  partition: number
+  committed: number // -1: never committed
+  logEnd: number
+  lag: number // -1: not computable
+  memberId?: string
+}
+
+export interface KafkaGroupDetail {
+  group: string
+  state: string
+  coordinator: number
+  assignor?: string
+  members: KafkaGroupMember[]
+  offsets: KafkaGroupPartitionOffset[]
+  totalLag: number
+}
+
 export interface KafkaConfigEntry {
   name: string
   value: string

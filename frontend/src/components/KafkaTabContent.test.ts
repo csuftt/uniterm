@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+// The Kafka panel wiring (phase 6): the toolbar + opens the new-topic
+// dialog, a topic row opens the topic tab, a consumer-group row opens the
+// group detail tab, and the overview broker table exposes per-broker config
+// tabs.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, ref } from 'vue'
+import ElementPlus from 'element-plus'
+import KafkaTabContent from './KafkaTabContent.vue'
+
+const { mocks } = vi.hoisted(() => {
+  const mocks: Record<string, ReturnType<typeof vi.fn>> = {}
+  for (const name of [
+    'KafkaDeleteRecords', 'KafkaFetchMessages', 'KafkaGetBrokerConfig', 'KafkaGetClusterInfo',
+    'KafkaGetConsumerGroupDetail', 'KafkaGetTopicConfig', 'KafkaGetTopicDetail', 'KafkaListConsumerGroups',
+    'KafkaListTopics', 'KafkaProduceMessage',
+  ]) {
+    mocks[name] = vi.fn()
+  }
+  return { mocks }
+})
+
+vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({ ...mocks }))
+vi.mock('../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('../services/message', () => ({ msg: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() } }))
+vi.mock('../utils/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/platform')>()),
+  isNarrowScreen: ref(false),
+}))
+
+const TOPICS = [
+  { name: 'orders', partitions: 3, replicationFactor: 1, internal: false },
+  { name: 'users', partitions: 1, replicationFactor: 1, internal: false },
+]
+const GROUPS = [{ group: 'order-consumer', state: 'Stable', members: 1, totalLag: 4 }]
+const CLUSTER = { clusterId: 'cid', controllerId: 1, brokers: [{ nodeId: 1, host: 'b1', port: 9092, rack: '' }], topicCount: 2 }
+const TOPIC_INFO = {
+  name: 'orders', partitions: 3, replicationFactor: 1, internal: false,
+  partitionsDetail: [{ partition: 0, leader: 1, replicas: [1], isr: [1], startOffset: 0, endOffset: 9, messageCount: 9 }],
+  totalMessages: 9,
+}
+const GROUP_DETAIL = {
+  group: 'order-consumer', state: 'Stable', coordinator: 1, assignor: 'range',
+  members: [{ memberId: 'm-1', clientId: 'c1', clientHost: '/10.0.0.1', assigned: [{ topic: 'orders', partition: 0 }] }],
+  offsets: [{ topic: 'orders', partition: 0, committed: 5, logEnd: 9, lag: 4, memberId: 'm-1' }],
+  totalLag: 4,
+}
+
+beforeAll(() => {
+  ;(globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  ;(globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+})
+
+let app: ReturnType<typeof createApp> | null = null
+let root: HTMLElement
+let sessionSeq = 0
+
+beforeEach(() => {
+  for (const m of Object.values(mocks)) m.mockReset()
+  mocks.KafkaListTopics.mockResolvedValue(TOPICS)
+  mocks.KafkaListConsumerGroups.mockResolvedValue(GROUPS)
+  mocks.KafkaGetClusterInfo.mockResolvedValue(CLUSTER)
+  mocks.KafkaGetTopicDetail.mockResolvedValue(TOPIC_INFO)
+  mocks.KafkaGetTopicConfig.mockResolvedValue([])
+  mocks.KafkaGetConsumerGroupDetail.mockResolvedValue(GROUP_DETAIL)
+  mocks.KafkaGetBrokerConfig.mockResolvedValue([])
+  mocks.KafkaFetchMessages.mockResolvedValue([])
+  mocks.KafkaDeleteRecords.mockResolvedValue(undefined)
+  mocks.KafkaProduceMessage.mockResolvedValue({ partition: 0, offset: 0 })
+
+  root = document.createElement('div')
+  document.body.appendChild(root)
+  const sessionId = ref('')
+  app = createApp({ render: () => h(KafkaTabContent, { sessionId: sessionId.value }) })
+  app.use(ElementPlus)
+  app.mount(root)
+  sessionId.value = `tab-${++sessionSeq}`
+})
+
+afterEach(() => {
+  app?.unmount()
+  app = null
+  root.remove()
+  document.querySelectorAll('.el-overlay, .el-popper').forEach(el => el.remove())
+})
+
+async function flush() {
+  for (let i = 0; i < 8; i++) {
+    await Promise.resolve()
+    await nextTick()
+  }
+}
+
+const text = (el: Element | null | undefined) => (el?.textContent ?? '').trim()
+const click = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+const topicRows = () => [...root.querySelectorAll('.kafka-topic-row')] as HTMLElement[]
+const tableRowWith = (needle: string) => [...root.querySelectorAll('.el-table__body tr.el-table__row')].find(r => text(r).includes(needle))!
+const rightTabTitles = () => [...root.querySelectorAll('.right-tab .right-tab-label')].map(text)
+// Tabs stay mounted (v-show); only the active one has a visible body.
+const panelTitle = () =>
+  text(
+    [...root.querySelectorAll('.kafka-right-body')]
+      .find(el => (el as HTMLElement).style.display !== 'none')
+      ?.querySelector('.panel-title'),
+  )
+
+describe('KafkaTabContent phase 6 wiring', () => {
+  it('loads topics, groups and the overview on session connect', async () => {
+    await flush()
+    expect(mocks.KafkaListTopics).toHaveBeenCalledWith(`tab-${sessionSeq}`, '', false, 500)
+    expect(topicRows()).toHaveLength(2)
+    expect(mocks.KafkaListConsumerGroups).toHaveBeenCalledWith(`tab-${sessionSeq}`, '')
+    expect(text(root)).toContain('cid')
+  })
+
+  it('opens the new-topic dialog from the toolbar +', async () => {
+    await flush()
+    const plus = [...root.querySelectorAll('.kafka-toolbar button')].find(b => b.getAttribute('title') === 'kafka.create.title')!
+    click(plus)
+    await flush()
+    expect(document.querySelector('.el-dialog')).toBeTruthy()
+    expect(text(document.querySelector('.el-dialog__header'))).toContain('kafka.create.title')
+  })
+
+  it('opens a topic tab on a topic row click', async () => {
+    await flush()
+    click(topicRows()[0])
+    await flush()
+    expect(mocks.KafkaGetTopicDetail).toHaveBeenCalledWith(`tab-${sessionSeq}`, 'orders')
+    expect(rightTabTitles()).toContain('orders')
+    expect(panelTitle()).toBe('orders')
+  })
+
+  it('opens a consumer group detail tab on a group row click', async () => {
+    await flush()
+    click(tableRowWith('order-consumer'))
+    await flush()
+    expect(mocks.KafkaGetConsumerGroupDetail).toHaveBeenCalledWith(`tab-${sessionSeq}`, 'order-consumer')
+    expect(rightTabTitles().some(name => name.includes('order-consumer'))).toBe(true)
+    expect(text(root)).toContain('m-1')
+  })
+
+  it('opens a broker config tab from the overview broker table', async () => {
+    await flush()
+    const row = tableRowWith('b1')
+    click([...row.querySelectorAll('button')].find(b => text(b) === 'kafka.brokerConfig')!)
+    await flush()
+    expect(mocks.KafkaGetBrokerConfig).toHaveBeenCalledWith(`tab-${sessionSeq}`, 1)
+    expect(rightTabTitles().some(name => name.includes('kafka.brokerConfigTitle'))).toBe(true)
+  })
+})

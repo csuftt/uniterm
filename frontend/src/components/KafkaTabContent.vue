@@ -29,6 +29,9 @@
           >
             <Eye :size="'0.875rem'" />
           </button>
+          <button class="btn btn-ghost btn-icon btn-sm" :title="t('kafka.create.title')" style="flex-shrink: 0" @click="createOpen = true">
+            <Plus :size="'0.875rem'" />
+          </button>
         </div>
 
         <div class="kafka-topic-list">
@@ -111,6 +114,11 @@
                 <el-table-column prop="host" label="Host" min-width="160" show-overflow-tooltip />
                 <el-table-column prop="port" label="Port" width="80" />
                 <el-table-column prop="rack" :label="t('kafka.rack')" min-width="80" show-overflow-tooltip />
+                <el-table-column width="90">
+                  <template #default="{ row }">
+                    <el-button size="small" link @click="openBrokerTab(row.nodeId)">{{ t('kafka.brokerConfig') }}</el-button>
+                  </template>
+                </el-table-column>
               </el-table>
             </template>
 
@@ -122,7 +130,13 @@
                   <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.loading }" />
                 </button>
               </div>
-              <el-table :data="tab.groups ?? []" size="small" class="panel-table" height="100%">
+              <el-table
+                :data="tab.groups ?? []"
+                size="small"
+                class="panel-table"
+                height="100%"
+                @row-click="(row: KafkaGroupInfo) => openGroupTab(row.group)"
+              >
                 <el-table-column type="expand">
                   <template #default="{ row }">
                     <div v-if="row.lagByTopic && Object.keys(row.lagByTopic).length" class="lag-detail">
@@ -134,7 +148,9 @@
                     <div v-else class="lag-detail empty">{{ t('kafka.noLagDetail') }}</div>
                   </template>
                 </el-table-column>
-                <el-table-column prop="group" label="Group" min-width="180" show-overflow-tooltip />
+                <el-table-column prop="group" label="Group" min-width="180" show-overflow-tooltip>
+                  <template #default="{ row }"><span class="group-link">{{ row.group }}</span></template>
+                </el-table-column>
                 <el-table-column prop="state" :label="t('kafka.state')" width="110" />
                 <el-table-column prop="members" :label="t('kafka.members')" width="90" />
                 <el-table-column :label="t('kafka.totalLag')" width="120">
@@ -151,6 +167,7 @@
                 <el-radio-group v-model="tab.subTab" size="small" class="sub-tab-radio">
                   <el-radio-button value="overview">{{ t('kafka.tabOverview') }}</el-radio-button>
                   <el-radio-button value="messages">{{ t('kafka.tabMessages') }}</el-radio-button>
+                  <el-radio-button value="config">{{ t('kafka.tabConfig') }}</el-radio-button>
                 </el-radio-group>
                 <span style="flex: 1" />
                 <button
@@ -163,7 +180,18 @@
                 </button>
               </div>
 
-              <div v-if="tab.subTab !== 'messages'" class="topic-sections">
+              <!-- Config management: overrides, partition growth, danger zone -->
+              <div v-if="tab.subTab === 'config'" class="config-wrap">
+                <KafkaTopicConfig
+                  :session-id="props.sessionId"
+                  :topic="tab.topic ?? ''"
+                  :partitions="tab.topicInfo?.partitions ?? 0"
+                  @deleted="onTopicDeleted(tab.topic ?? '')"
+                  @recreated="loadTopicDetail(tab)"
+                />
+              </div>
+
+              <div v-else-if="tab.subTab !== 'messages'" class="topic-sections">
                 <div class="topic-section">
                   <div class="section-title">{{ t('kafka.partitions') }}</div>
                   <el-table :data="tab.topicInfo?.partitionsDetail ?? []" size="small" class="panel-table" height="100%">
@@ -295,6 +323,48 @@
                       </el-select>
                     </template>
                   </el-table-column>
+                  <el-table-column width="90" :label="t('kafka.ops.title')">
+                    <template #default="{ row }">
+                      <el-button size="small" link type="danger" :title="t('kafka.ops.truncateHint')" @click="truncateBefore(tab, row)">
+                        {{ t('kafka.ops.truncate') }}
+                      </el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+
+            <!-- Consumer group detail: members, offsets/lag, reset, delete -->
+            <template v-else-if="tab.kind === 'group'">
+              <KafkaGroupDetail :session-id="props.sessionId" :group="tab.group ?? ''" @deleted="onGroupDeleted(tab)" />
+            </template>
+
+            <!-- Broker config (read only) -->
+            <template v-else-if="tab.kind === 'broker'">
+              <div class="panel-head">
+                <span class="panel-title">{{ t('kafka.brokerConfigTitle', { id: tab.nodeId ?? '?' }) }}</span>
+                <span style="flex: 1" />
+                <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadBrokerConfig(tab)">
+                  <RefreshCw :size="'0.875rem'" :class="{ spinning: tab.loading }" />
+                </button>
+              </div>
+              <div class="broker-config-wrap">
+                <el-table :data="tab.configs ?? []" size="small" class="panel-table" height="100%">
+                  <el-table-column prop="name" :label="t('kafka.configName')" min-width="220" show-overflow-tooltip>
+                    <template #default="{ row }"><span class="mono">{{ row.name }}</span></template>
+                  </el-table-column>
+                  <el-table-column :label="t('kafka.configValue')" min-width="180" show-overflow-tooltip>
+                    <template #default="{ row }">
+                      <span v-if="row.sensitive" class="config-masked">••••</span>
+                      <span v-else class="mono">{{ row.value }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column :label="t('kafka.configSource')" width="110">
+                    <template #default="{ row }">
+                      <span v-if="!row.isDefault" class="override-badge">{{ t('kafka.overridden') }}</span>
+                      <span v-else class="default-badge">{{ t('kafka.default') }}</span>
+                    </template>
+                  </el-table-column>
                 </el-table>
               </div>
             </template>
@@ -337,6 +407,9 @@
         </div>
       </div>
     </el-drawer>
+
+    <!-- New topic dialog (toolbar + button) -->
+    <KafkaCreateTopic v-model:visible="createOpen" :session-id="props.sessionId" @created="onTopicCreated" />
   </div>
 </template>
 
@@ -347,12 +420,18 @@
 // v-show switches, middle-click closes, wheel scrolls the strip).
 import { computed, ref, watch } from 'vue'
 import { Eye, PanelLeft, Plus, RefreshCw, Server, Users, X } from '@lucide/vue'
+import { ElMessageBox } from 'element-plus'
 import { msg } from '../services/message'
 import { useI18n } from '../i18n'
 import { isNarrowScreen } from '../utils/platform'
 import { base64ToBytes, bytesToBase64, utf8Bytes } from '../utils/redisValue'
+import KafkaCreateTopic from './KafkaCreateTopic.vue'
+import KafkaGroupDetail from './KafkaGroupDetail.vue'
+import KafkaTopicConfig from './KafkaTopicConfig.vue'
 import {
+  KafkaDeleteRecords,
   KafkaFetchMessages,
+  KafkaGetBrokerConfig,
   KafkaGetClusterInfo,
   KafkaGetTopicConfig,
   KafkaGetTopicDetail,
@@ -367,12 +446,16 @@ const { t } = useI18n()
 
 interface KafkaRightTab {
   id: string
-  kind: 'overview' | 'groups' | 'topic'
+  kind: 'overview' | 'groups' | 'topic' | 'group' | 'broker'
   name: string
   // topic tabs
   topic?: string
   loading?: boolean
-  subTab: 'overview' | 'messages'
+  subTab: 'overview' | 'messages' | 'config'
+  // consumer group tabs
+  group?: string
+  // broker config tabs
+  nodeId?: number
   // message browse state
   msgPartition: number
   msgMode: 'latest' | 'earliest' | 'offset' | 'timestamp'
@@ -413,8 +496,8 @@ const activeRightTab = computed(() => rightTabs.value.find(tb => tb.id === activ
 // keeps phase 1 reviewable (Redis grew its splitter the same way later).
 
 function tabIcon(tab: KafkaRightTab) {
-  if (tab.kind === 'overview') return Server
-  if (tab.kind === 'groups') return Users
+  if (tab.kind === 'overview' || tab.kind === 'broker') return Server
+  if (tab.kind === 'groups' || tab.kind === 'group') return Users
   return Server
 }
 
@@ -446,6 +529,8 @@ function ensureFixedTab(kind: 'overview' | 'groups'): KafkaRightTab {
     name: kind === 'overview' ? t('kafka.clusterOverview') : t('kafka.consumerGroups'),
     loading: false,
     subTab: 'overview',
+    group: '',
+    nodeId: -1,
     msgPartition: -1,
     msgMode: 'latest',
     msgOffset: 0,
@@ -479,6 +564,8 @@ function openTopicTab(topic: string, alwaysNew = false) {
     topic,
     loading: false,
     subTab: 'overview',
+    group: '',
+    nodeId: -1,
     msgPartition: -1,
     msgMode: 'latest',
     msgOffset: 0,
@@ -496,6 +583,86 @@ function openTopicTab(topic: string, alwaysNew = false) {
   const tab = rightTabs.value[rightTabs.value.length - 1]
   activeRightId.value = tab.id
   loadTopicDetail(tab)
+}
+
+// One detail tab per group (re-opening activates the existing tab).
+function openGroupTab(group: string) {
+  const existing = rightTabs.value.find(tb => tb.kind === 'group' && tb.group === group)
+  if (existing) {
+    activeRightId.value = existing.id
+    return
+  }
+  rightTabs.value.push({
+    id: `group_${group}_${Math.random().toString(36).slice(2, 8)}`,
+    kind: 'group',
+    name: group,
+    group,
+    loading: false,
+    subTab: 'overview',
+    topic: '',
+    nodeId: -1,
+    msgPartition: -1,
+    msgMode: 'latest',
+    msgOffset: 0,
+    msgTimestamp: null,
+    msgLimit: 100,
+    msgFilter: '',
+    msgLoading: false,
+    sendOpen: false,
+    sendPartition: -1,
+    sendKey: '',
+    sendValue: '',
+    sendHeaders: '',
+    sending: false,
+  })
+  const tab = rightTabs.value[rightTabs.value.length - 1]
+  activeRightId.value = tab.id
+}
+
+function openBrokerTab(nodeId: number) {
+  const existing = rightTabs.value.find(tb => tb.kind === 'broker' && tb.nodeId === nodeId)
+  if (existing) {
+    activeRightId.value = existing.id
+    return
+  }
+  rightTabs.value.push({
+    id: `broker_${nodeId}_${Math.random().toString(36).slice(2, 8)}`,
+    kind: 'broker',
+    name: t('kafka.brokerConfigTitle', { id: nodeId }),
+    nodeId,
+    loading: false,
+    subTab: 'overview',
+    topic: '',
+    group: '',
+    msgPartition: -1,
+    msgMode: 'latest',
+    msgOffset: 0,
+    msgTimestamp: null,
+    msgLimit: 100,
+    msgFilter: '',
+    msgLoading: false,
+    sendOpen: false,
+    sendPartition: -1,
+    sendKey: '',
+    sendValue: '',
+    sendHeaders: '',
+    sending: false,
+  })
+  const tab = rightTabs.value[rightTabs.value.length - 1]
+  activeRightId.value = tab.id
+  loadBrokerConfig(tab)
+}
+
+async function loadBrokerConfig(tab: KafkaRightTab) {
+  if (tab.nodeId == null || tab.nodeId < 0) return
+  tab.loading = true
+  try {
+    tab.configs = (await KafkaGetBrokerConfig(props.sessionId, tab.nodeId)) ?? []
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  } finally {
+    tab.loading = false
+  }
 }
 
 async function onSearch() {
@@ -659,6 +826,77 @@ watch(
   },
   { immediate: true },
 )
+
+// ---------- management operations (phase 6) ----------
+
+const createOpen = ref(false)
+
+// Closes every right tab matching the predicate, preferring `prefer` as the
+// tab to fall back to (the Pulsar panel's dropTabs behavior).
+function dropTabs(pred: (tb: KafkaRightTab) => boolean, prefer?: string) {
+  for (let i = rightTabs.value.length - 1; i >= 0; i--) {
+    if (pred(rightTabs.value[i])) closeRightTab(rightTabs.value[i].id)
+  }
+  if (prefer && !rightTabs.value.some(tb => tb.id === prefer)) {
+    const fallback = rightTabs.value.find(tb => tb.id === prefer)
+    if (fallback) activeRightId.value = fallback.id
+  }
+  if (activeRightId.value === '') {
+    activeRightId.value = rightTabs.value[rightTabs.value.length - 1]?.id ?? ''
+  }
+}
+
+function onTopicCreated(topic: string) {
+  void onSearch()
+  openTopicTab(topic)
+}
+
+function onTopicDeleted(topic: string) {
+  dropTabs(tb => tb.kind === 'topic' && tb.topic === topic)
+  void onSearch()
+}
+
+function onGroupDeleted(tab: KafkaRightTab) {
+  const group = tab.group ?? ''
+  dropTabs(tb => tb.kind === 'group' && tb.group === group)
+  const groupsTab = rightTabs.value.find(tb => tb.kind === 'groups')
+  if (groupsTab) void loadGroups(groupsTab)
+}
+
+async function confirmBox(message: string, title: string, danger = true): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(message, title, {
+      type: 'warning',
+      confirmButtonText: t('common.confirm'),
+      cancelButtonText: t('common.cancel'),
+      confirmButtonClass: danger ? 'el-button--danger' : '',
+    })
+    return true
+  } catch (_) {
+    return false
+  }
+}
+
+// Truncates the row's partition through the row's offset (records below
+// offset+1 are deleted; the row itself and everything before it go away).
+async function truncateBefore(tab: KafkaRightTab, row: KafkaMessageView & { view: string }) {
+  if (!tab.topic || tab.msgLoading) return
+  const ok = await confirmBox(
+    t('kafka.ops.truncateConfirm', { topic: tab.topic, p: row.partition, o: Number(row.offset).toLocaleString() }),
+    t('kafka.ops.truncate'),
+  )
+  if (!ok) return
+  tab.msgLoading = true
+  try {
+    await KafkaDeleteRecords(props.sessionId, tab.topic, row.partition, row.offset + 1)
+    msg.success(t('kafka.ops.truncateDone'))
+    await fetchMessages(tab)
+  } catch (e) {
+    msg.error(String((e as any)?.message || e))
+  } finally {
+    tab.msgLoading = false
+  }
+}
 </script>
 
 <style scoped>
@@ -1118,6 +1356,29 @@ watch(
 .send-result {
   font-size: 12px;
   color: var(--success, #67c23a);
+}
+
+.group-link {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.group-link:hover {
+  text-decoration: underline;
+}
+
+.config-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.broker-config-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* Narrow-screen overlay tree (mirrors the Redis panel's mobile behavior) */

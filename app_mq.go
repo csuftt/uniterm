@@ -161,6 +161,121 @@ func (a *App) KafkaProduceMessage(sessionID string, topic string, partition int3
 	return &session.KafkaProduceResult{Partition: p, Offset: o}, nil
 }
 
+// ---------- Kafka: management operations ----------
+// Like the Pulsar management bindings, the backend applies an operation
+// unconditionally; the frontend owns the confirmation step.
+
+// KafkaCreateTopic creates a topic with the given partition count,
+// replication factor and initial config overrides (retention.ms,
+// cleanup.policy, ...).
+func (a *App) KafkaCreateTopic(sessionID string, name string, partitions int32, replicationFactor int16, configs map[string]string) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.CreateTopic(name, partitions, replicationFactor, configs)
+}
+
+// KafkaAlterTopicConfig incrementally alters a topic config: `set` entries
+// are overwritten, `unset` names revert to the inherited default.
+func (a *App) KafkaAlterTopicConfig(sessionID string, topic string, set map[string]string, unset []string) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.AlterTopicConfig(topic, set, unset)
+}
+
+// KafkaCreatePartitions grows a topic to `total` partitions (Kafka can only
+// add partitions, never remove them).
+func (a *App) KafkaCreatePartitions(sessionID string, topic string, total int32) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.CreatePartitions(topic, total)
+}
+
+// KafkaDeleteTopic deletes a topic.
+func (a *App) KafkaDeleteTopic(sessionID string, topic string) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.DeleteTopic(topic)
+}
+
+// KafkaRecreateTopic deletes and re-creates a topic with its original layout
+// and config overrides — the immediate way to reclaim disk space.
+func (a *App) KafkaRecreateTopic(sessionID string, topic string) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.RecreateTopic(topic)
+}
+
+// KafkaPurgeRecords truncates every partition of a topic to its end offset
+// (drops all currently existing messages, keeps the topic and its config).
+func (a *App) KafkaPurgeRecords(sessionID string, topic string) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.PurgeRecords(topic)
+}
+
+// KafkaDeleteRecords truncates one partition: records with an offset below
+// `at` are deleted.
+func (a *App) KafkaDeleteRecords(sessionID string, topic string, partition int32, at int64) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.DeleteRecords(topic, partition, at)
+}
+
+// KafkaGetConsumerGroupDetail describes a consumer group: members plus the
+// per-partition committed/log-end/lag table.
+func (a *App) KafkaGetConsumerGroupDetail(sessionID string, group string) (*session.KafkaGroupDetail, error) {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return ks.ConsumerGroupDetail(group)
+}
+
+// KafkaResetConsumerGroupOffsets moves a group's committed offsets. strategy
+// is "earliest" | "latest" | "timestamp" (first offset at/after timestampMs)
+// | "offset" (commit `target` everywhere). topics empty = all committed
+// topics. The refreshed group detail comes back.
+func (a *App) KafkaResetConsumerGroupOffsets(sessionID string, group string, topics []string, strategy string, timestampMs int64, target int64) (*session.KafkaGroupDetail, error) {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return ks.ResetConsumerGroupOffsets(group, topics, strategy, timestampMs, target)
+}
+
+// KafkaDeleteConsumerGroups removes consumer groups (brokers only allow
+// deleting groups without active members).
+func (a *App) KafkaDeleteConsumerGroups(sessionID string, groups []string) error {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ks.DeleteConsumerGroups(groups)
+}
+
+// KafkaGetBrokerConfig returns one broker's effective configuration entries.
+func (a *App) KafkaGetBrokerConfig(sessionID string, nodeID int32) ([]session.KafkaConfigEntry, error) {
+	ks, err := a.kafkaSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return ks.BrokerConfig(nodeID)
+}
+
 // ---------- Pulsar ----------
 
 // PulsarListClusters lists the replication clusters registered on the target.
