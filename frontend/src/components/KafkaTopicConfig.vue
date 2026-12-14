@@ -15,19 +15,14 @@
           <el-table-column min-width="180">
             <template #header><span class="mono">{{ t('kafka.configValue') }}</span></template>
             <template #default="{ row }">
-              <el-input
-                v-if="editing === row.name"
-                v-model="editValue"
-                size="small"
-                class="mono"
-                @keyup.enter="saveEdit(row.name)"
-                @keyup.esc="cancelEdit"
-              >
-                <template #append>
-                  <el-button size="small" link @click="saveEdit(row.name)">{{ t('common.save') }}</el-button>
-                  <el-button size="small" link @click="cancelEdit">{{ t('common.cancel') }}</el-button>
-                </template>
-              </el-input>
+              <!-- Save/cancel sit next to the input, NOT in its append slot:
+                   the global .el-button padding rule crushes buttons inside
+                   el-input-group__append and they stop lining up. -->
+              <div v-if="editing === row.name" class="ktc-edit">
+                <el-input v-model="editValue" size="small" class="mono" @keyup.enter="saveEdit(row.name)" @keyup.esc="cancelEdit" />
+                <button class="btn btn-primary btn-sm" :disabled="busy !== ''" @click="saveEdit(row.name)">{{ t('common.save') }}</button>
+                <button class="btn btn-default btn-sm" @click="cancelEdit">{{ t('common.cancel') }}</button>
+              </div>
               <span v-else class="mono">{{ row.value }}</span>
             </template>
           </el-table-column>
@@ -396,12 +391,22 @@ defineExpose({ load })
 
 .ktc-danger-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
 }
 
-.ktc-danger-row .el-button {
-  align-self: flex-start;
+.ktc-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ktc-edit .el-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ktc-edit .btn {
   flex-shrink: 0;
 }
 
