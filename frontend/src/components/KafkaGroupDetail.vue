@@ -102,6 +102,8 @@
     <!-- Reset offsets dialog: scope (whole group / checked topics) + strategy -->
     <el-dialog v-model="resetOpen" :title="t('kafka.group.reset')" width="440px" append-to-body>
       <div class="kgd-reset">
+        <!-- Brokers reject offset commits for a group that still has members. -->
+        <div v-if="resetBlocked" class="kgd-blocked">{{ t('kafka.group.resetBlockedHint', { state: detail?.state ?? '' }) }}</div>
         <div class="kgd-field">
           <span class="kgd-label">{{ t('kafka.group.resetScope') }}</span>
           <el-radio-group v-model="resetScope" size="small">
@@ -137,7 +139,7 @@
           <span v-if="resetError" class="kgd-error-inline">{{ resetError }}</span>
           <span style="flex: 1" />
           <el-button size="small" :disabled="resetting" @click="resetOpen = false">{{ t('common.cancel') }}</el-button>
-          <el-button size="small" type="danger" :loading="resetting" @click="submitReset">{{ t('kafka.group.reset') }}</el-button>
+          <el-button size="small" type="danger" :loading="resetting" :disabled="resetBlocked" @click="submitReset">{{ t('kafka.group.reset') }}</el-button>
         </div>
       </template>
     </el-dialog>
@@ -189,6 +191,14 @@ const resetTopics = computed(() => {
   const topics = new Set<string>()
   for (const row of checkedOffsets.value) topics.add(row.topic)
   return [...topics].sort()
+})
+
+// A group with active members cannot be reset: the broker refuses admin
+// offset commits for it (UNKNOWN_MEMBER_ID), so the dialog blocks the submit
+// up front instead of surfacing a protocol error after the fact.
+const resetBlocked = computed(() => {
+  const state = detail.value?.state ?? ''
+  return state !== '' && state !== 'Empty' && state !== 'Dead'
 })
 
 interface MemberRow extends KafkaGroupMember {
@@ -315,6 +325,14 @@ defineExpose({ load })
 .kgd-error-inline {
   font-size: 12px;
   color: var(--error);
+}
+
+.kgd-blocked {
+  font-size: 12px;
+  color: var(--error);
+  padding: 6px 8px;
+  border: 1px solid var(--error);
+  border-radius: 4px;
 }
 
 .metrics-row {

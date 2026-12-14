@@ -26,7 +26,7 @@ vi.mock('../services/message', () => ({ msg: { error: vi.fn(), warning: vi.fn(),
 
 const DETAIL = {
   group: 'order-consumer',
-  state: 'Stable',
+  state: 'Empty',
   coordinator: 2,
   assignor: 'range',
   members: [
@@ -103,7 +103,7 @@ describe('KafkaGroupDetail', () => {
   it('renders members, assignments and the offsets table', async () => {
     await flush()
     expect(mocks.KafkaGetConsumerGroupDetail).toHaveBeenCalledWith(`grp-${sessionSeq}`, 'order-consumer')
-    expect(text(root)).toContain('Stable')
+    expect(text(root)).toContain('Empty')
     expect(rows()).toHaveLength(3) // 1 member + 2 offset partitions
     const memberRow = text(rows()[0])
     expect(memberRow).toContain('m-1')
@@ -122,6 +122,25 @@ describe('KafkaGroupDetail', () => {
     click(button('kafka.group.reset', dialog()!.querySelector('.el-dialog__footer')!))
     await flush()
     expect(mocks.KafkaResetConsumerGroupOffsets).toHaveBeenCalledWith(`grp-${sessionSeq}`, 'order-consumer', [], 'earliest', 0, 0)
+  })
+
+  it('blocks the reset for a group that still has members', async () => {
+    // Reload with an active (Stable) group via the header refresh button.
+    mocks.KafkaGetConsumerGroupDetail.mockResolvedValue({ ...DETAIL, state: 'Stable' })
+    await flush()
+    const refresh = [...root.querySelectorAll('button')].find(b => b.getAttribute('title') === 'common.refresh')!
+    click(refresh)
+    await flush()
+
+    click(button('kafka.group.reset'))
+    await flush()
+    expect(dialog()).toBeTruthy()
+    expect(text(dialog())).toContain('kafka.group.resetBlockedHint')
+    const submit = button('kafka.group.reset', dialog()!.querySelector('.el-dialog__footer')!) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    submit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    await flush()
+    expect(mocks.KafkaResetConsumerGroupOffsets).not.toHaveBeenCalled()
   })
 
   it('deletes the group only after confirmation and reports to the parent', async () => {

@@ -501,6 +501,16 @@ func (s *KafkaSession) ResetConsumerGroupOffsets(group string, topics []string, 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	// The broker rejects admin offset commits for a group that still has
+	// members (UNKNOWN_MEMBER_ID — the same constraint as the CLI's
+	// --reset-offsets). Fail with that explanation up front.
+	described, err := admin.DescribeGroups(ctx, group)
+	if err == nil {
+		if dg, ok := described[group]; ok && dg.Err == nil && dg.State != "Empty" && dg.State != "Dead" {
+			return nil, fmt.Errorf("kafka group %s is %s with %d active member(s): stop its consumers before resetting offsets", group, dg.State, len(dg.Members))
+		}
+	}
+
 	committed, err := admin.FetchOffsets(ctx, group)
 	if err != nil {
 		return nil, fmt.Errorf("kafka group offsets: %w", err)
