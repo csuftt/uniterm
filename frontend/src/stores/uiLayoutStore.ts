@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { useLocalStateStore } from './localStateStore'
 import { useSettingsStore } from './settingsStore'
+import { useTabStore } from './tabStore'
+import { usePanelStore } from './panelStore'
 import { PANEL_LOCATION_DEFAULTS, SIDEBAR_TAB_ORDER } from '../types/settings'
 
 // Dock position of a sidebar view: left sidebar, right rail or bottom panel.
@@ -33,6 +35,16 @@ export const DOCK_MIN_SIZE = 180
 // widens). Matches the app's existing 640px stacking breakpoint.
 export const NARROW_LAYOUT_MAX_WIDTH = 640
 
+// Panel types whose session is an interactive terminal. Only these use the
+// bottom-docked views: quick commands / command send write to the active
+// terminal session, the files view follows ssh/wsl/container-exec/local
+// panels and the monitor view follows ssh. Database, remote-desktop, web and
+// management tabs never touch them, so the bottom panel auto-collapses while
+// such a tab is frontmost (see bottomPanelVisible below).
+const TERMINAL_PANEL_TYPES: ReadonlySet<string> = new Set([
+  'ssh', 'telnet', 'mosh', 'local', 'wsl', 'serial', 'tcp', 'container-exec',
+])
+
 // UI layout state shared by the left sidebar and the bottom panel: which
 // view is active, where each view is docked and in what tab order (persisted
 // in AppSettings.panelLocations/panelOrder, next to the sidebarTabs
@@ -41,6 +53,8 @@ export const NARROW_LAYOUT_MAX_WIDTH = 640
 export const useUiLayoutStore = defineStore('uiLayout', () => {
   const settingsStore = useSettingsStore()
   const localState = useLocalStateStore()
+  const tabStore = useTabStore()
+  const panelStore = usePanelStore()
 
   // Each dock keeps its OWN active view, so the docks can show content
   // simultaneously (like VS Code's sidebar + panel + secondary sidebar).
@@ -70,7 +84,34 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
   // aiSidebarVisible/aiSidebarWidth local-state fields (aiSidebarVisible
   // tracked the old AI sidebar's open state, so existing devices keep
   // whatever they last had; fresh devices start with the rail closed).
-  const bottomPanelVisible = computed(() => localState.state.bottomPanelVisible ?? true)
+  // Whether the frontmost panel is a terminal — the gate for the bottom
+  // panel below.
+  const activePanelIsTerminal = computed(() => {
+    const pid = tabStore.getActivePanelId()
+    if (!pid) return false
+    return TERMINAL_PANEL_TYPES.has(panelStore.getPanel(pid)?.type ?? '')
+  })
+  // Manual re-open on a non-terminal tab (the auto-collapse below must not
+  // trap the user: they can still expand the dock there). In-memory only —
+  // reset on every active-panel change, never persisted.
+  const bottomPanelManuallyOpened = ref(false)
+  // Effective bottom-panel visibility. On a terminal-type panel the
+  // persisted device-local toggle applies as before. On any other tab
+  // (database, remote desktop, start page, …) the dock auto-collapses on
+  // activation — WITHOUT touching the persisted value, so switching back to
+  // a terminal tab restores whatever the user last chose while on a
+  // terminal tab. bottomPanelManuallyOpened lets the user re-expand the dock
+  // on such a tab until they switch away.
+  const bottomPanelVisible = computed(() => {
+    if (activePanelIsTerminal.value) return localState.state.bottomPanelVisible ?? true
+    return bottomPanelManuallyOpened.value
+  })
+  // The auto-collapse is per activation: switching tabs (or the active
+  // panel inside a workspace) starts non-terminal tabs collapsed again,
+  // even if the user had re-expanded the dock on the previous one.
+  watch(() => tabStore.getActivePanelId(), () => {
+    bottomPanelManuallyOpened.value = false
+  })
   const bottomPanelHeight = computed(() => {
     const h = localState.state.bottomPanelHeight
     return h > 0 ? h : 220
@@ -161,7 +202,11 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
     const loc = effectiveLocation(view)
     if (loc === 'bottom') {
       bottomActiveView.value = view
-      localState.update({ bottomPanelVisible: true })
+      // Persisted only on terminal tabs; elsewhere the dock auto-collapses
+      // per activation, so an explicit open just lifts that transient
+      // collapse (never persisted — see bottomPanelVisible).
+      if (activePanelIsTerminal.value) localState.update({ bottomPanelVisible: true })
+      else bottomPanelManuallyOpened.value = true
     } else if (loc === 'right') {
       rightActiveView.value = view
       localState.update({ aiSidebarVisible: true })
@@ -209,7 +254,10 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
       // Activate the view in its new dock and open that dock.
       if (location === 'bottom') {
         bottomActiveView.value = view as SidebarView
-        localState.update({ bottomPanelVisible: true })
+        // Same split as showView: persist the dock opening on terminal tabs,
+        // lift the transient auto-collapse elsewhere.
+        if (activePanelIsTerminal.value) localState.update({ bottomPanelVisible: true })
+        else bottomPanelManuallyOpened.value = true
       } else if (location === 'right') {
         rightActiveView.value = view as SidebarView
         localState.update({ aiSidebarVisible: true })
@@ -259,6 +307,13 @@ export const useUiLayoutStore = defineStore('uiLayout', () => {
   }
 
   function setBottomPanelVisible(v: boolean) {
+    // On non-terminal tabs the toggle works on the in-memory override only —
+    // the persisted state stays reserved for terminal tabs (the dock
+    // auto-collapses again on the next activation of a non-terminal tab).
+    if (!activePanelIsTerminal.value) {
+      bottomPanelManuallyOpened.value = v
+      return
+    }
     localState.update({ bottomPanelVisible: v })
   }
 
