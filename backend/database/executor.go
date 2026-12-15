@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"strings"
@@ -44,11 +45,16 @@ type ExecResult struct {
 const defaultResultLimit = 100
 
 func ExecuteQuery(p Provider, db *sql.DB, dbName, sqlStr string) (*QueryResult, error) {
-	maxRows := 0
-	if !hasLimitClause(sqlStr) {
-		maxRows = defaultResultLimit
+	return executeQueryArgs(p, db, dbName, sqlStr, nil, autoLimit(sqlStr))
+}
+
+// autoLimit is the row cap a query runs under: defaultResultLimit unless the
+// statement limits itself (see hasLimitClause); 0 = uncapped.
+func autoLimit(sqlStr string) int {
+	if hasLimitClause(sqlStr) {
+		return 0
 	}
-	return executeQueryArgs(p, db, dbName, sqlStr, nil, maxRows)
+	return defaultResultLimit
 }
 
 // ExecuteQuerySorted runs a SELECT re-sorted by one result column
@@ -79,6 +85,13 @@ func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any,
 		return nil, err
 	}
 
+	return queryConn(ctx, conn, sqlStr, args, maxRows)
+}
+
+// queryConn runs one statement on a prepared connection and reads up to
+// maxRows (0 = all). Shared by ExecuteQuery and the per-statement queries of
+// ExecuteScript, which holds the connection for the whole script.
+func queryConn(ctx context.Context, conn *sql.Conn, sqlStr string, args []any, maxRows int) (*QueryResult, error) {
 	rows, err := conn.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -183,19 +196,52 @@ func QueryResultToJSON(qr *QueryResult) ([]byte, error) {
 	return json.Marshal(qr)
 }
 
+// ScriptQueryResult is the result set of one query-type statement (SELECT,
+// SHOW, …) inside a script: a multi-statement run shows each in its own
+// result tab, the way DataGrip does.
+type ScriptQueryResult struct {
+	Index      int                 `json:"index"` // 0-based position among the script's statements
+	Line       int                 `json:"line"`  // 1-based line of the statement
+	SQL        string              `json:"sql"`   // the statement as executed (comments stripped)
+	Title      string              `json:"title"` // comment above the statement, else its first FROM table; "" when neither
+	Columns    []QueryResultColumn `json:"columns"`
+	Rows       []map[string]any    `json:"rows"`
+	HasMore    bool                `json:"hasMore,omitempty"`
+	DurationMs int64               `json:"durationMs"`
+}
+
 // ScriptResult is the outcome of running a multi-statement SQL script.
 type ScriptResult struct {
-	Executed      int    `json:"executed"`      // statements that ran successfully
-	FailedLine    int    `json:"failedLine"`    // 1-based line of the failing statement; 0 if all ok
-	FailedSQL     string `json:"failedSql"`     // the failing statement (truncated for display)
-	Error         string `json:"error"`         // failure message
-	AffectedTotal int64  `json:"affectedTotal"` // sum of rows affected across statements
+	Executed      int                 `json:"executed"`          // statements that ran successfully
+	FailedLine    int                 `json:"failedLine"`        // 1-based line of the failing statement; 0 if all ok
+	FailedSQL     string              `json:"failedSql"`         // the failing statement (truncated for display)
+	Error         string              `json:"error"`             // failure message
+	AffectedTotal int64               `json:"affectedTotal"`     // sum of rows affected across statements
+	Results       []ScriptQueryResult `json:"results,omitempty"` // result sets of the query statements, in execution order
+}
+
+// queryVerbs are the leading keywords of statements that return a result set.
+var queryVerbs = map[string]bool{
+	"select": true, "with": true, "show": true, "describe": true, "desc": true,
+	"explain": true, "pragma": true,
+}
+
+// isQueryStatement reports whether a statement (comment-free, as SplitScript
+// emits it) returns rows. The leading keyword decides: the repo has no SQL
+// parser, and this is the same list the query console uses to pick between
+// its query and update bindings.
+func isQueryStatement(sqlStr string) bool {
+	words := sqlWords(sqlStr)
+	return len(words) > 0 && queryVerbs[words[0].text]
 }
 
 // ExecuteScript splits a SQL script and runs each statement sequentially on a
 // single connection. It stops at the first error and reports the failing
 // statement's line. Routines defined via DELIMITER are supported because the
-// splitter already merged their bodies into a single statement.
+// splitter already merged their bodies into a single statement. Statements
+// that return rows (SELECT, SHOW, …) are read instead of merely executed, so
+// each one's result set comes back in ScriptResult.Results — capped by the
+// same auto limit as ExecuteQuery.
 func ExecuteScript(p Provider, db *sql.DB, dbName, script string) (*ScriptResult, error) {
 	stmts := SplitScript(script)
 	res := &ScriptResult{}
@@ -213,22 +259,43 @@ func ExecuteScript(p Provider, db *sql.DB, dbName, script string) (*ScriptResult
 		return nil, err
 	}
 
-	for _, st := range stmts {
+	for idx, st := range stmts {
 		// per-statement deadline so one runaway statement cannot consume the
 		// whole script budget (background context on dm — see dbCtx)
 		sctx, scancel := dbCtx(db, queryTimeout)
-		r, err := conn.ExecContext(sctx, st.SQL)
-		scancel()
+		var err error
+		if isQueryStatement(st.SQL) {
+			started := time.Now()
+			var qr *QueryResult
+			qr, err = queryConn(sctx, conn, st.SQL, nil, autoLimit(st.SQL))
+			scancel()
+			if err == nil {
+				res.Results = append(res.Results, ScriptQueryResult{
+					Index:      idx,
+					Line:       st.Line,
+					SQL:        st.SQL,
+					Title:      statementTitle(st),
+					Columns:    qr.Columns,
+					Rows:       qr.Rows,
+					HasMore:    qr.HasMore,
+					DurationMs: time.Since(started).Milliseconds(),
+				})
+			}
+		} else {
+			var r sql.Result
+			r, err = conn.ExecContext(sctx, st.SQL)
+			scancel()
+			if err == nil && r != nil {
+				if n, e := r.RowsAffected(); e == nil {
+					res.AffectedTotal += n
+				}
+			}
+		}
 		if err != nil {
 			res.FailedLine = st.Line
 			res.FailedSQL = truncate(st.SQL, 500)
 			res.Error = err.Error()
 			return res, nil
-		}
-		if r != nil {
-			if n, e := r.RowsAffected(); e == nil {
-				res.AffectedTotal += n
-			}
 		}
 		res.Executed++
 	}

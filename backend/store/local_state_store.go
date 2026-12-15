@@ -28,8 +28,8 @@ type LocalState struct {
 	PanelToggleLayout string `json:"panelToggleLayout"`
 	// Sidebar widths in px. Local-only UI state, never synced; 0 means an
 	// older config without the key and keeps the component default.
-	SidebarWidth      int      `json:"sidebarWidth"`
-	AISidebarWidth    int      `json:"aiSidebarWidth"`
+	SidebarWidth   int `json:"sidebarWidth"`
+	AISidebarWidth int `json:"aiSidebarWidth"`
 	// RedisTreeWidth is the Redis tab's key-tree panel width in px. Local-only
 	// UI state, never synced; 0 means an older config and keeps the default.
 	RedisTreeWidth int `json:"redisTreeWidth"`
@@ -37,6 +37,10 @@ type LocalState struct {
 	// bottom-panel layout). Local-only UI state, never synced; 0 means an
 	// older config and keeps the component default.
 	NotesListWidth int `json:"notesListWidth"`
+	// DBConsoleEditorHeight is the query console's SQL editor height in px,
+	// as last dragged. Local-only UI state, never synced; 0 means an older
+	// config and keeps the component default.
+	DBConsoleEditorHeight int `json:"dbConsoleEditorHeight"`
 	// NotesPreviewMode starts the notes editor in markdown-preview mode
 	// instead of editing. Local-only UI preference, never synced.
 	NotesPreviewMode bool `json:"notesPreviewMode"`
@@ -52,11 +56,11 @@ type LocalState struct {
 	// group at a time behind a top tab bar. Local-only UI preference, never
 	// synced.
 	QuickCommandsGroupStyle string `json:"quickCommandsGroupStyle,omitempty"`
-	WindowX                       int      `json:"windowX"`
-	WindowY                       int      `json:"windowY"`
-	WindowWidth                   int      `json:"windowWidth"`
-	WindowHeight                  int      `json:"windowHeight"`
-	WindowMaximised               bool     `json:"windowMaximised"`
+	WindowX                 int    `json:"windowX"`
+	WindowY                 int    `json:"windowY"`
+	WindowWidth             int    `json:"windowWidth"`
+	WindowHeight            int    `json:"windowHeight"`
+	WindowMaximised         bool   `json:"windowMaximised"`
 	// Background image — local-only appearance, never synced.
 	BackgroundEnabled bool   `json:"backgroundEnabled"`
 	BackgroundImage   string `json:"backgroundImage"`

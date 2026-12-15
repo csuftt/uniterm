@@ -2326,6 +2326,7 @@
   "db.scriptExecuted": "已执行 {n} 条语句",
   "db.scriptFailedLine": "第 {line} 行执行失败",
   "db.affectedRowsTotal": "累计影响行数",
+  "db.resultTab": "结果 {n}",
   "db.exportSQL": "导出 SQL",
   "db.exportStructure": "结构",
   "db.exportData": "数据",

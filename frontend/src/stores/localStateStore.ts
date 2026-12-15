@@ -20,6 +20,9 @@ interface LocalState {
   redisTreeWidth: number
   // Notes panel list-column width in px (0 = keep the component default).
   notesListWidth: number
+  // Query console's SQL editor height in px as last dragged
+  // (0 = keep the component default).
+  dbConsoleEditorHeight: number
   // Notes editor starts in markdown-preview mode instead of editing.
   notesPreviewMode: boolean
   // Notes category chip row collapsed to a single line.
@@ -107,6 +110,7 @@ const DEFAULT: LocalState = {
   aiSidebarWidth: 360,
   redisTreeWidth: 0,
   notesListWidth: 0,
+  dbConsoleEditorHeight: 0,
   notesPreviewMode: false,
   notesCategoriesCollapsed: false,
   collapsedGroupIds: [],

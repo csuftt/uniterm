@@ -124,6 +124,20 @@
           <span class="script-affected">{{ t('db.affectedRowsTotal') }}: {{ scriptResult.affectedTotal }}</span>
         </template>
       </div>
+      <!-- Result tabs of a multi-statement run: one per query statement,
+           titled by the comment above it or by its first FROM table. -->
+      <div v-if="resultTabs.length > 0" class="result-tabs">
+        <button
+          v-for="(tab, i) in resultTabs"
+          :key="i"
+          class="result-tab"
+          :class="{ active: i === activeTabIndex }"
+          :title="tab.title"
+          @click="switchResultTab(i)"
+        >
+          <span class="result-tab-label">{{ tab.title }}</span>
+        </button>
+      </div>
       <div v-if="execResult" class="result-info">
         {{ t('db.affectedRows') }}: {{ execResult.affected }}
         <span v-if="lastDurationMs != null" class="result-duration"> · {{ lastDurationMs }}ms</span>
@@ -361,6 +375,7 @@ import { MariaSQL, MSSQL, MySQL, PLSQL, PostgreSQL, SQLite, type SQLDialect } fr
 import DBResultGrid from './DBResultGrid.vue'
 import DbClauseInput from './DbClauseInput.vue'
 import { fmtCellValue } from '../utils/dbCellValue'
+import { firstSqlStatement, hasMultipleStatements, isQuerySql } from '../utils/sqlStatements'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'
@@ -370,8 +385,9 @@ import { msg } from '../services/message'
 import { isWebServerMode, pickAndStageLocalFileInBrowser, pickBrowserFiles, readBrowserFileAsText, saveBase64InWebServerMode } from '../services/webSftpBridge'
 import { Clipboard } from '@wailsio/runtime'
 import { loadSqlHistory, pushSqlHistory } from '../composables/useDbSqlHistory'
+import { useLocalStateStore } from '../stores/localStateStore'
 import type { QueryResult, ExecResult, ColumnInfo, HistoryEntry } from '../types/database'
-import { ScriptResult } from '../../bindings/github.com/ys-ll/uniterm/backend/database/models'
+import { ScriptResult, type ScriptQueryResult } from '../../bindings/github.com/ys-ll/uniterm/backend/database/models'
 import { tryAndroidSave } from '../utils/androidSave'
 
 const { t } = useI18n()
@@ -1003,48 +1019,6 @@ function applyHistory(item: HistoryEntry) {
   historyOpen.value = false
 }
 
-function firstStatement(text: string): string {
-  const trimmed = text.trim()
-  if (!trimmed) return ''
-  const parts = trimmed.split(';').map(s => s.trim()).filter(Boolean)
-  return parts[0] || trimmed
-}
-
-function isQuerySql(text: string): boolean {
-  const stmt = firstStatement(text)
-  return /^\s*(WITH|SELECT|SHOW|DESCRIBE|DESC|EXPLAIN|PRAGMA)\b/i.test(stmt)
-}
-
-function hasMultipleStatements(text: string): boolean {
-  return SplitScriptLike(text).length > 1
-}
-
-// Lightweight statement count: respects quotes and line comments so a `;`
-// inside a literal doesn't count as a separator. Block comments/DELIMITER
-// don't matter for the >1 check in practice.
-function SplitScriptLike(text: string): string[] {
-  const parts: string[] = []
-  let cur = ''
-  let inSingle = false
-  let inDouble = false
-  let inBacktick = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    const prev = i > 0 ? text[i - 1] : ''
-    if (c === "'" && !inDouble && !inBacktick && prev !== '\\') inSingle = !inSingle
-    else if (c === '"' && !inSingle && !inBacktick && prev !== '\\') inDouble = !inDouble
-    else if (c === '`' && !inSingle && !inDouble) inBacktick = !inBacktick
-    else if (c === ';' && !inSingle && !inDouble && !inBacktick) {
-      if (cur.trim()) parts.push(cur)
-      cur = ''
-      continue
-    }
-    cur += c
-  }
-  if (cur.trim()) parts.push(cur)
-  return parts
-}
-
 function normalizeSql(s: string): string {
   return s.replace(/\s+/g, ' ').trim()
 }
@@ -1200,6 +1174,8 @@ async function onExecute() {
   queryResult.value = null
   execResult.value = null
   scriptResult.value = null
+  resultTabs.value = []
+  activeTabIndex.value = 0
   loading.value = true
   cancelled = false
   resultFilter.value = ''
@@ -1213,14 +1189,16 @@ async function onExecute() {
   try {
     // Multi-statement scripts must run as a script: ExecuteQuery/Statement
     // would only send the first statement (multiStatements is off in the DSN).
+    // Every query statement's rows come back as its own result tab.
     if (hasMultipleStatements(toRun)) {
       const result = await ExecuteSQLScript(props.sessionId, activeDb.value, toRun)
       if (!cancelled) {
         scriptResult.value = result
+        showScriptResults(result)
         if (result?.failedLine) emit('cellUpdated')
       }
     } else if (isQuerySql(toRun)) {
-      const statement = firstStatement(toRun)
+      const statement = firstSqlStatement(toRun)
       const result = await ExecuteQuery(props.sessionId, activeDb.value, statement)
       if (!cancelled) {
         queryResult.value = result
@@ -1270,6 +1248,64 @@ function onCancelQuery() {
 
 const scriptResult = shallowRef<ScriptResult | null>(null)
 
+// ── Result tabs (multi-statement runs, DataGrip style) ──
+// One tab per query statement of a script run, titled by the comment above
+// it or by its first FROM table (backend database.statementTitle). The grid,
+// toolbar and footer only ever see the active tab's rows — they all read
+// queryResult — so switching tabs swaps that reference and the per-tab sort
+// state. A single-statement run never creates tabs and looks as before.
+interface ResultTab {
+  title: string
+  result: QueryResult
+  // The statement as executed: a header click sorts exactly this text.
+  sql: string
+  sortColumn: string
+  sortDesc: boolean
+  durationMs: number | null
+}
+const resultTabs = shallowRef<ResultTab[]>([])
+const activeTabIndex = ref(0)
+
+function showScriptResults(result: ScriptResult | null) {
+  resultTabs.value = (result?.results || []).map((r: ScriptQueryResult, i: number) => ({
+    title: r.title || t('db.resultTab', { n: i + 1 }),
+    result: { columns: r.columns || [], rows: r.rows || [], hasMore: r.hasMore },
+    sql: r.sql,
+    sortColumn: '',
+    sortDesc: false,
+    durationMs: r.durationMs,
+  }))
+  activeTabIndex.value = 0
+  applyResultTab(resultTabs.value[0])
+}
+
+// Puts a tab on screen (undefined = nothing to show).
+function applyResultTab(tab: ResultTab | undefined) {
+  resultFilter.value = ''
+  sortColumn.value = tab?.sortColumn ?? ''
+  sortDesc.value = tab?.sortDesc ?? false
+  lastExecutedSql.value = tab?.sql ?? ''
+  lastDurationMs.value = tab?.durationMs ?? null
+  queryResult.value = tab?.result ?? null
+}
+
+function switchResultTab(i: number) {
+  const current = resultTabs.value[activeTabIndex.value]
+  if (!current || i === activeTabIndex.value) return
+  current.sortColumn = sortColumn.value
+  current.sortDesc = sortDesc.value
+  current.durationMs = lastDurationMs.value
+  activeTabIndex.value = i
+  applyResultTab(resultTabs.value[i])
+}
+
+// A result replaced in place (header-click sort re-run, row edits) belongs to
+// the active tab: keep the tab in step so switching back shows it.
+watch(queryResult, (qr) => {
+  const tab = resultTabs.value[activeTabIndex.value]
+  if (qr && tab && tab.result !== qr) tab.result = qr
+})
+
 // Wails v3 rejects the picker promise with "cancelled by user" when the
 // dialog is dismissed, instead of resolving with an empty path.
 function isDialogCancel(e: unknown): boolean {
@@ -1303,12 +1339,15 @@ async function onOpenScriptFile() {
     queryResult.value = null
     execResult.value = null
     scriptResult.value = null
+    resultTabs.value = []
+    activeTabIndex.value = 0
     if (text.length <= sqlFileEditorLimit) sql.value = text
     loading.value = true
     cancelled = false
     const result = await ExecuteSQLScript(props.sessionId, activeDb.value, text)
     if (!cancelled) {
       scriptResult.value = result
+      showScriptResults(result)
       if (result?.failedLine) emit('cellUpdated')
     }
   } catch (e: any) {
@@ -1496,6 +1535,12 @@ const rootRef = ref<HTMLElement | null>(null)
 // get the toggle button.
 const editorCollapsed = ref(isNarrowScreen.value)
 const topHeight = ref(isNarrowScreen.value ? 90 : 130)
+const localState = useLocalStateStore()
+void localState.init().then(() => {
+  // Restore the height the user dragged it to (0 = old config, default).
+  const saved = localState.state.dbConsoleEditorHeight
+  if (saved > 0) topHeight.value = Math.max(60, saved)
+})
 let resizeStartY = 0
 let resizeStartHeight = 0
 
@@ -1519,6 +1564,9 @@ function onResizeMove(e: MouseEvent) {
 function onResizeEnd() {
   document.removeEventListener('mousemove', onResizeMove)
   document.removeEventListener('mouseup', onResizeEnd)
+  // Remember the dragged height for the next console — one write per
+  // completed drag, serialized by the store's save queue.
+  void localState.update({ dbConsoleEditorHeight: Math.round(topHeight.value) })
 }
 
 async function onDeleteRow(rowIndex: number) {
@@ -1973,6 +2021,40 @@ function onEditRowCancel() {
   overflow: auto;
 }
 .result-duration { color: var(--text-muted); }
+/* Result tabs of a multi-statement run: same underline-tab look as the table
+   doc's data / structure / DDL sub-tabs (DBTabContent). */
+.result-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2rem;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.result-tabs::-webkit-scrollbar { display: none; }
+.result-tab {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 22rem;
+  padding: 0.375rem 0.75rem;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.8125rem;
+  border-bottom: 0.125rem solid transparent;
+  transition: all 0.15s ease;
+}
+.result-tab-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.result-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
+.result-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); }
 .result-toolbar {
   display: flex;
   flex-wrap: wrap;

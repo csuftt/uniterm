@@ -2326,6 +2326,7 @@
   "db.scriptExecuted": "{n} statements executed",
   "db.scriptFailedLine": "Error at line {line}",
   "db.affectedRowsTotal": "Total affected rows",
+  "db.resultTab": "Result {n}",
   "db.exportSQL": "Export SQL",
   "db.exportStructure": "Structure",
   "db.exportData": "Data",
