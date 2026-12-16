@@ -318,12 +318,14 @@
                   </MenuItem>
                 </MenuSubmenu>
                 <MenuDivider />
-                <MenuItem iconic :icon="Plus" @click="onModelSelect('__add_model__')">
-                  {{ t('settings.addModel') }}
-                </MenuItem>
-                <MenuItem iconic :icon="RefreshCw" @click="onModelSelect('__refresh_models__')">
-                  {{ t('settings.refreshModels') }}
-                </MenuItem>
+                <div class="menu-split-row">
+                  <MenuItem iconic :icon="RefreshCw" @click="onModelSelect('__refresh_models__')">
+                    {{ t('settings.refreshModels') }}
+                  </MenuItem>
+                  <MenuItem iconic :icon="Settings" class="split-cell-end" @click="onModelSelect('__add_model__')">
+                    {{ t('ai.openManage') }}
+                  </MenuItem>
+                </div>
               </Menu>
             </template>
             <button v-else class="ghost-btn model-btn add-model-btn" @click="onModelChange('__add_model__')">
@@ -369,7 +371,7 @@
 
 <script setup lang="ts">
 import { ref, nextTick, computed, watch, onMounted, onUnmounted } from 'vue'
-import { X, Trash2, History, MessageSquarePlus, Search, ChevronDown, ChevronUp, ArrowUp, Square, Plus, BookOpen, Terminal, Pencil, Paperclip, FileText, Hash, SquareSlash, RefreshCw } from '@lucide/vue'
+import { X, Trash2, History, MessageSquarePlus, Search, ChevronDown, ChevronUp, ArrowUp, Square, Plus, BookOpen, Terminal, Pencil, Paperclip, FileText, Hash, SquareSlash, RefreshCw, Settings } from '@lucide/vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAIStore } from '../stores/aiStore'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -3066,5 +3068,24 @@ defineExpose({ focusInput })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Model menu bottom row: refresh + manage side by side (Cherry-Studio
+   style split cells). Scoped attrs travel with teleported menu content,
+   so the wrapper styles here still apply. */
+.menu-split-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+  margin: 0 0.25rem 0.25rem;
+}
+.menu-split-row :deep(.menu-item) {
+  flex: 1;
+  justify-content: center;
+}
+.menu-split-row :deep(.menu-item.split-cell-end) {
+  border-left: 1px solid var(--border-primary, var(--bg-hover));
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 </style>

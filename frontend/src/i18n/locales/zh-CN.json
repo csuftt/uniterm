@@ -3503,5 +3503,6 @@
   "conn.restoredToast": "已恢复 {n} 个连接",
   "conn.noRecentDeleted": "暂无删除记录",
   "settings.refreshModels": "刷新模型",
-  "settings.refreshedModels": "模型列表已刷新"
+  "settings.refreshedModels": "模型列表已刷新",
+  "ai.openManage": "前往管理"
 }
