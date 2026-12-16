@@ -20,6 +20,14 @@ const svg = computed(() => dbVendorSvg(props.dbType, props.type))
 const badge = computed(() => dbVendorBadge(props.dbType, props.type))
 const fallback = computed(() => connectionTypeIcon({ type: props.type || '' } as any))
 const badgeFontSize = computed(() => `calc(${dim.value} * 0.42)`)
+// Upstream registry brand marks (BrandDameng, BrandKingbase, …): used when we
+// don't ship our own SVG for the vendor — keeps the sidebar in step with the
+// new-connection form cards.
+const brand = computed(() => {
+  if (!props.dbType) return undefined
+  const hit = connectionTypeIcon({ type: props.type || '', dbType: props.dbType } as any)
+  return hit && hit !== fallback.value ? hit : undefined
+})
 </script>
 
 <template>
@@ -30,6 +38,12 @@ const badgeFontSize = computed(() => `calc(${dim.value} * 0.42)`)
     :title="dbType || type"
     v-html="svg"
   />
+  <span
+    v-else-if="brand"
+    class="db-type-icon db-type-svg"
+    :style="{ width: dim, height: dim }"
+    :title="dbType || type"
+  ><component :is="brand" /></span>
   <span
     v-else-if="badge"
     class="db-type-icon db-type-badge"

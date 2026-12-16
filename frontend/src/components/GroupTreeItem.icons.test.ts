@@ -104,4 +104,18 @@ describe('GroupTreeItem 行图标（DbTypeIcon 回归）', () => {
     expect(root.querySelector('.conn-icon .db-type-svg svg')).toBeTruthy()
     root.remove()
   })
+
+  it('达梦 DM 行渲染上游品牌图标（非字母徽标）', () => {
+    const root = mountTree([makeConn({ id: 'd1', name: '地保正式数据库', type: 'database', dbType: 'dm' })])
+    const icon = root.querySelector('.conn-icon')
+    expect(icon!.querySelector('.db-type-svg svg')).toBeTruthy()
+    expect(icon!.querySelector('.db-type-badge')).toBeNull()
+    root.remove()
+  })
+
+  it('金仓 KingbaseES 行渲染上游品牌图标', () => {
+    const root = mountTree([makeConn({ id: 'kb1', name: 'kb', type: 'database', dbType: 'kingbase' })])
+    expect(root.querySelector('.conn-icon .db-type-svg svg')).toBeTruthy()
+    root.remove()
+  })
 })
