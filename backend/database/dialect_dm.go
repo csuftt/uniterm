@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -8,7 +9,7 @@ import (
 // dmDialect assembles SQL for DM (达梦) and DM-dialect JDBC plugins.
 // Double-quoted identifiers, "?" placeholders, LIMIT/OFFSET paging. Tables
 // stay unqualified: DM stores one database per instance (Oracle-like) and
-// the tree's database level is the schema, resolved by PrepareExec.
+// the tree's database level is the schema, resolved by PrepareConn.
 type dmDialect struct{}
 
 var dmDialectInstance dmDialect = dmDialect{}
@@ -22,7 +23,31 @@ func (d dmDialect) Placeholder(index int) string {
 }
 
 func (d dmDialect) PrepareConn(db execer, dbName string) error {
-	return nil
+	if dbName == "" {
+		return nil
+	}
+	// dbName is the tree's schema node. Only switch when the name really
+	// exists as a schema; otherwise keep the session on the login user's
+	// default schema instead of failing every query on a non-existent one
+	// (same guard as the Oracle dialect).
+	rows, err := db.QueryContext(context.Background(),
+		"SELECT COUNT(*) FROM SYS.SYSOBJECTS WHERE TYPE$ = 'SCH' AND NAME = ?", strings.ToUpper(dbName))
+	if err != nil {
+		// The catalog probe itself should never block user SQL; on failure
+		// just try the switch and let it fail there if the schema is bogus.
+	} else {
+		var n int
+		if rows.Next() {
+			_ = rows.Scan(&n)
+		}
+		rows.Close()
+		if n == 0 {
+			return nil
+		}
+	}
+	_, err = db.ExecContext(context.Background(),
+		fmt.Sprintf("SET SCHEMA %s", d.Quote(strings.ToUpper(dbName))))
+	return err
 }
 
 func (d dmDialect) Quote(name string) string {
