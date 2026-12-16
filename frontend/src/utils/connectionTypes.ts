@@ -14,7 +14,7 @@ import {
   Activity, AppWindow, ArrowLeftRight, Bot, Box, Boxes, Cable, Cloud, Database,
   DatabaseZap, FileBox, FileUp, Folder, FolderOpen, FolderUp, Folders, Globe, HardDrive, Laptop,
   LaptopMinimal, LayoutDashboard, MessagesSquare, Monitor, MonitorCloud, MonitorSmartphone,
-  MoreHorizontal, RadioTower, Settings, SquarePlus, SquareTerminal, Terminal, Wrench, Zap,
+  MoreHorizontal, Settings, SquarePlus, SquareTerminal, Terminal, Wrench, Zap,
 } from '@lucide/vue'
 
 export type ConnectionCategory = 'terminal' | 'filetransfer' | 'remote' | 'sql' | 'nosql' | 'mq' | 'container' | 'group' | 'other'
@@ -114,8 +114,8 @@ export const CONNECTION_TYPES: ConnectionTypeInfo[] = [
   { type: 'opensearch', label: 'OpenSearch', icon: BrandOpensearch, category: 'nosql', defaultPort: 9200, connectMenuKey: 'sidebar.connectElasticsearch' },
   // Message queues: Kafka (bootstrap-server SASL/TLS) and Pulsar (admin-URL
   // REST management plane)
-  { type: 'kafka', label: 'Kafka', icon: Cable, category: 'mq', defaultPort: 9092, connectMenuKey: 'sidebar.connectKafka' },
-  { type: 'pulsar', label: 'Pulsar', icon: RadioTower, category: 'mq', defaultPort: 8080, connectMenuKey: 'sidebar.connectPulsar' },
+  { type: 'kafka', label: 'Kafka', icon: BrandKafka, category: 'mq', defaultPort: 9092, connectMenuKey: 'sidebar.connectKafka' },
+  { type: 'pulsar', label: 'Pulsar', icon: BrandPulsar, category: 'mq', defaultPort: 8080, connectMenuKey: 'sidebar.connectPulsar' },
   // Containers
   { type: 'k8s', label: 'Kubernetes', icon: BrandKubernetes, category: 'container', connectMenuKey: 'sidebar.connectK8s' },
   { type: 'container', containerRuntime: 'docker', label: 'Docker', icon: BrandDocker, category: 'container', connectMenuKey: 'sidebar.connectContainer' },
@@ -334,6 +334,8 @@ import BrandTidb from '../components/icons/brand/BrandTidb.vue'
 import BrandUbuntu from '../components/icons/brand/BrandUbuntu.vue'
 import BrandUos from '../components/icons/brand/BrandUos.vue'
 import BrandValkey from '../components/icons/brand/BrandValkey.vue'
+import BrandKafka from '../components/icons/brand/BrandKafka.vue'
+import BrandPulsar from '../components/icons/brand/BrandPulsar.vue'
 import BrandVastbase from '../components/icons/brand/BrandVastbase.vue'
 import BrandWindows11 from '../components/icons/brand/BrandWindows11.vue'
 import BrandYugabytedb from '../components/icons/brand/BrandYugabytedb.vue'
