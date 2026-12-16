@@ -3495,5 +3495,11 @@
   "passwordPrompt.savedNone": "No match",
   "passwordPrompt.reasonSecretPrompt": "This prompt is for another secret (database, passphrase), not your login — pick a saved credential",
   "settings.jdbcJavaRuntime": "Java Runtime",
-  "settings.jdbcUrlTemplatePlaceholder": "e.g. jdbc:mysql://{host}:{port}/{db}"
+  "settings.jdbcUrlTemplatePlaceholder": "e.g. jdbc:mysql://{host}:{port}/{db}",
+  "common.clear": "Clear",
+  "conn.recentDeleted": "Recently deleted",
+  "conn.restore": "Restore",
+  "conn.deletedToast": "Deleted {n} connection(s)",
+  "conn.restoredToast": "Restored {n} connection(s)",
+  "conn.noRecentDeleted": "No recently deleted connections"
 }

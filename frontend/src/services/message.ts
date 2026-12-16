@@ -1,4 +1,6 @@
+import { h } from 'vue'
 import { ElMessage } from 'element-plus'
+import { t } from '../i18n'
 
 const CLOSABLE = { showClose: true, duration: 5000, offset: 50 }
 
@@ -10,6 +12,22 @@ const msgKind =
     ElMessage[kind]({ message: m, ...CLOSABLE })
 
 export const msg = {
+  // Toast with an inline undo action (connection delete undo). The no-drag
+  // span wrapper is load-bearing on macOS frameless windows (see copyable).
+  undoable(m: string, undo: () => void) {
+    ElMessage({
+      message: h('span', { style: 'display:inline-flex;align-items:center;gap:0.75rem;--wails-draggable:no-drag' }, [
+        h('span', null, m),
+        h('button', {
+          style: 'border:none;background:transparent;color:var(--accent);cursor:pointer;padding:0;font-size:inherit',
+          onClick: undo,
+        }, t('common.undo')),
+      ]),
+      showClose: true,
+      duration: 6000,
+      offset: 50,
+    })
+  },
   success: msgKind('success'),
   error: msgKind('error'),
   warning: msgKind('warning'),

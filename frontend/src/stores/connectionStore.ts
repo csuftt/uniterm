@@ -18,6 +18,14 @@ export interface GroupTreeNode {
   children: GroupTreeNode[]
 }
 
+// One entry in the recently-deleted list: the config as it was, plus when
+// it went away. Group reattachment happens at restore time (the group may
+// have been deleted after the connection).
+export interface DeletedConnectionEntry {
+  config: ConnectionConfig
+  deletedAt: number
+}
+
 export interface GroupedConnections {
   roots: GroupTreeNode[]
   ungrouped: ConnectionConfig[]
@@ -120,13 +128,77 @@ export const useConnectionStore = defineStore('connection', () => {
     update(id, { detectedOS: os })
   }
 
+  // ── Recently-deleted (undo support) ──
+  // Deleted connections land here (config + timestamp) so the delete can be
+  // undone from the toast or the "recently deleted" dialog. Persisted in
+  // localStorage so records survive a restart; capped at 50 entries.
+  const TRASH_KEY = 'uniterm.recentlyDeleted'
+  const TRASH_CAP = 50
+
+  function loadRecentlyDeleted(): DeletedConnectionEntry[] {
+    try {
+      const raw = localStorage.getItem(TRASH_KEY)
+      const list = raw ? JSON.parse(raw) : []
+      return Array.isArray(list) ? list.slice(0, TRASH_CAP) : []
+    } catch {
+      return []
+    }
+  }
+
+  const recentlyDeleted = ref<DeletedConnectionEntry[]>(loadRecentlyDeleted())
+
+  function persistRecentlyDeleted() {
+    try {
+      localStorage.setItem(TRASH_KEY, JSON.stringify(recentlyDeleted.value))
+    } catch {
+      // localStorage full/unavailable — the in-memory list still works.
+    }
+  }
+
+  function recordDeletions(configs: ConnectionConfig[]) {
+    if (!configs.length) return
+    const now = Date.now()
+    recentlyDeleted.value = [
+      ...configs.map(c => ({ config: c, deletedAt: now })),
+      ...recentlyDeleted.value,
+    ].slice(0, TRASH_CAP)
+    persistRecentlyDeleted()
+  }
+
+  async function undoDelete(entries: DeletedConnectionEntry[]): Promise<number> {
+    const existing = new Set(connections.value.map(c => c.id))
+    const restored = entries
+      .filter(e => !existing.has(e.config.id))
+      .map(e => {
+        const c = { ...e.config }
+        // The group may have been deleted after the connection was — drop
+        // the stale reference instead of resurrecting an orphan grouping.
+        if (c.groupId && !groups.value.some(g => g.id === c.groupId)) c.groupId = undefined
+        return c
+      })
+    if (!restored.length) return 0
+    connections.value = [...connections.value, ...restored]
+    const ids = new Set(entries.map(e => e.config.id))
+    recentlyDeleted.value = recentlyDeleted.value.filter(e => !ids.has(e.config.id))
+    persistRecentlyDeleted()
+    await save()
+    return restored.length
+  }
+
+  function clearRecentlyDeleted() {
+    recentlyDeleted.value = []
+    persistRecentlyDeleted()
+  }
+
   async function remove(id: string) {
+    recordDeletions(connections.value.filter(c => c.id === id))
     connections.value = connections.value.filter(c => c.id !== id)
     await save()
   }
 
   async function removeMany(ids: string[]) {
     const set = new Set(ids)
+    recordDeletions(connections.value.filter(c => set.has(c.id)))
     connections.value = connections.value.filter(c => !set.has(c.id))
     await save()
   }
@@ -196,6 +268,7 @@ export const useConnectionStore = defineStore('connection', () => {
 
     // Handle connections
     if (connAction === 'delete-connections') {
+      recordDeletions(connections.value.filter(c => c.groupId === id))
       connections.value = connections.value.filter(c => c.groupId !== id)
     } else {
       for (const c of connections.value) {
@@ -449,6 +522,9 @@ export const useConnectionStore = defineStore('connection', () => {
     applyDetectedOS,
     remove,
     removeMany,
+    recentlyDeleted,
+    undoDelete,
+    clearRecentlyDeleted,
     addGroup,
     renameGroup,
     deleteGroup,

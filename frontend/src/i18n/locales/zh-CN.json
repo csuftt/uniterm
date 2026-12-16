@@ -3495,5 +3495,11 @@
   "passwordPrompt.savedNone": "无匹配项",
   "passwordPrompt.reasonSecretPrompt": "此提示需要其他密钥（数据库、密码短语），而不是登录密码 — 请选择已保存的凭据",
   "settings.jdbcJavaRuntime": "Java 运行时",
-  "settings.jdbcUrlTemplatePlaceholder": "如：jdbc:mysql://{host}:{port}/{db}"
+  "settings.jdbcUrlTemplatePlaceholder": "如：jdbc:mysql://{host}:{port}/{db}",
+  "common.clear": "清空",
+  "conn.recentDeleted": "最近删除",
+  "conn.restore": "恢复",
+  "conn.deletedToast": "已删除 {n} 个连接",
+  "conn.restoredToast": "已恢复 {n} 个连接",
+  "conn.noRecentDeleted": "暂无删除记录"
 }

@@ -375,6 +375,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import Menu from './Menu.vue'
 import ConnHoverTip from './ConnHoverTip.vue'
 import { useConnHoverTip, hideConnTip } from '../composables/useConnHoverTip'
+import { msg } from '../services/message'
 import TypeFilterMenu from './TypeFilterMenu.vue'
 import ConnectionContextMenu from './ConnectionContextMenu.vue'
 import GroupContextMenu from './GroupContextMenu.vue'
@@ -1213,6 +1214,14 @@ function onCtxChangeGroup(targets: ConnectionConfig[]) {
 function onCtxDelete(targets: ConnectionConfig[]) {
   connectionStore.removeMany(targets.map(c => c.id))
   selectedIds.value = new Set()
+  if (targets.length) {
+    msg.undoable(t('conn.deletedToast', { n: targets.length }), () => {
+      const entries = connectionStore.recentlyDeleted.slice(0, targets.length)
+      connectionStore.undoDelete(entries).then((n) => {
+        if (n > 0) msg.success(t('conn.restoredToast', { n }))
+      })
+    })
+  }
 }
 
 function onRenameGroupConfirm(name: string) {

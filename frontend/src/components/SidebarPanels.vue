@@ -43,6 +43,8 @@
           <MenuDivider />
           <MenuItem @click="onNewConnSelect('import')">{{ t('importExport.import') }}</MenuItem>
           <MenuItem @click="onNewConnSelect('export')">{{ t('importExport.export') }}</MenuItem>
+          <MenuDivider />
+          <MenuItem @click="openRecentDeleted">{{ t('conn.recentDeleted') }}</MenuItem>
         </Menu>
       </div>
 
@@ -448,6 +450,22 @@
 
     <NewGroupDialog v-model:visible="showNewGroupDialog" :parent-id="newGroupParentId" @confirm="confirmNewGroup" />
 
+    <!-- Recently-deleted connections: undo records -->
+    <el-dialog append-to-body v-model="showRecentDeleted" :title="t('conn.recentDeleted')" width="30rem">
+      <div v-if="connectionStore.recentlyDeleted.length === 0" class="recent-deleted-empty">{{ t('conn.noRecentDeleted') }}</div>
+      <div v-else class="recent-deleted-list">
+        <div v-for="e in connectionStore.recentlyDeleted" :key="e.config.id + '-' + e.deletedAt" class="recent-deleted-row">
+          <span class="recent-deleted-name" :title="e.config.host || e.config.name">{{ e.config.name }}</span>
+          <span class="recent-deleted-time">{{ formatDeletedTime(e.deletedAt) }}</span>
+          <button class="btn btn-ghost btn-sm" @click="restoreOne(e)">{{ t('conn.restore') }}</button>
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn btn-default btn-sm" :disabled="connectionStore.recentlyDeleted.length === 0" @click="connectionStore.clearRecentlyDeleted()">{{ t('common.clear') }}</button>
+        <button class="btn btn-primary btn-sm" @click="showRecentDeleted = false">{{ t('common.close') }}</button>
+      </template>
+    </el-dialog>
+
     <NewGroupDialog v-model:visible="showChangeNewGroupDialog" :parent-id="changeNewGroupParentId" @confirm="confirmChangeNewGroup" />
 
     <!-- Hover details tooltip for connection rows (issue #1732), shared with
@@ -461,6 +479,8 @@
 import { ref, onMounted, onUnmounted, computed, watch, nextTick, provide } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ElMessageBox } from 'element-plus'
+import { msg } from '../services/message'
+import type { DeletedConnectionEntry } from '../stores/connectionStore'
 import { ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, Filter, Plus, SquareTerminal, Pencil, MoreHorizontal, Star, Lock } from '@lucide/vue'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { useConnectionStore } from '../stores/connectionStore'
@@ -1495,6 +1515,31 @@ function onCtxCreateWorkspace(targets: ConnectionConfig[]) {
 function onCtxDelete(targets: ConnectionConfig[]) {
   connectionStore.removeMany(targets.map(c => c.id))
   selectedIds.value = new Set()
+  if (targets.length) {
+    msg.undoable(t('conn.deletedToast', { n: targets.length }), () => {
+      const entries = connectionStore.recentlyDeleted.slice(0, targets.length)
+      connectionStore.undoDelete(entries).then((n) => {
+        if (n > 0) msg.success(t('conn.restoredToast', { n }))
+      })
+    })
+  }
+}
+
+// ── Recently-deleted connections (undo support) ──
+const showRecentDeleted = ref(false)
+
+function openRecentDeleted() {
+  showRecentDeleted.value = true
+}
+
+async function restoreOne(entry: DeletedConnectionEntry) {
+  const n = await connectionStore.undoDelete([entry])
+  if (n > 0) msg.success(t('conn.restoredToast', { n }))
+}
+
+function formatDeletedTime(ts: number) {
+  const d = new Date(ts)
+  return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
 function doEdit(config: ConnectionConfig) {
@@ -2441,5 +2486,35 @@ defineExpose({
   flex: 1;
   height: 1px;
   background: var(--border-subtle);
+}
+
+.recent-deleted-empty {
+  color: var(--text-muted);
+  padding: 1rem 0;
+  text-align: center;
+  font-size: 0.8125rem;
+}
+.recent-deleted-list {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+.recent-deleted-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.125rem;
+  border-bottom: 1px solid var(--border-primary, var(--bg-hover));
+}
+.recent-deleted-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+}
+.recent-deleted-time {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  flex-shrink: 0;
 }
 </style>
