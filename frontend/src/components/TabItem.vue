@@ -181,8 +181,8 @@
         {{ t('common.close') }}
       </MenuItem>
       <MenuItem @click="closeOther">{{ t('tab.closeOther') }}</MenuItem>
-      <MenuItem @click="closeRight">{{ t('tab.closeRight') }}</MenuItem>
       <MenuItem @click="closeLeft">{{ t('tab.closeLeft') }}</MenuItem>
+      <MenuItem @click="closeRight">{{ t('tab.closeRight') }}</MenuItem>
     </Menu>
   </div>
 </template>
