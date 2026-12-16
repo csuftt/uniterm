@@ -11,6 +11,9 @@
       >
         <div class="search-wrap">
           <input v-model="treeSearchQuery" class="search-input" :placeholder="t('es.searchIndices')" />
+          <button v-if="treeSearchQuery" class="inline-clear-btn" :title="t('common.clear')" @click="treeSearchQuery = ''">
+            <X :size="'0.75rem'" />
+          </button>
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadIndices">
             <RefreshCw :size="'0.875rem'" />
           </button>
@@ -306,7 +309,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { RefreshCw, Layers, MoreHorizontal, ChevronRight, ChevronDown, Database, Plus, Trash2, PanelLeft } from '@lucide/vue'
+import { RefreshCw, Layers, MoreHorizontal, ChevronRight, ChevronDown, Database, Plus, Trash2, PanelLeft, X } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'

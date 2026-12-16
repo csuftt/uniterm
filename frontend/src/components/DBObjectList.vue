@@ -14,6 +14,9 @@
         class="object-search"
         :placeholder="t('db.searchTables')"
       />
+      <button v-if="search" class="inline-clear-btn" :title="t('common.clear')" @click="search = ''">
+        <X :size="'0.75rem'" />
+      </button>
       <button class="btn btn-default btn-sm" @click="openNewTable">
         <Plus :size="'0.875rem'" /> {{ t('db.newTable') }}
       </button>
@@ -109,7 +112,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
-import { Table, Eye, Eraser, Trash2, Plus, ChevronLeft, ChevronRight } from '@lucide/vue'
+import { Table, Eye, Eraser, Trash2, Plus, ChevronLeft, ChevronRight, X } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import { GetTables, GetTablePage, GetSchemas, GetDBCapabilities, CreateTable, DropTable, DropView, TruncateTable } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { msg } from '../services/message'

@@ -13,6 +13,7 @@
           <el-input
             v-model="topicSearch"
             size="small"
+            clearable
             :placeholder="t('kafka.searchPlaceholder')"
             style="flex: 1; min-width: 5rem"
             @keyup.enter="onSearch"

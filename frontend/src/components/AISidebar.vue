@@ -61,6 +61,9 @@
         @keydown.shift.enter.prevent="onSearchPrev"
         @keydown.escape="closeSearch"
       />
+      <button v-if="searchText" class="inline-clear-btn" :title="t('common.clear')" @click="searchText = ''">
+        <X :size="'0.75rem'" />
+      </button>
       <span class="search-count" v-if="searchText">{{ currentMatchIndex + 1 }}/{{ totalMatchCount || 0 }}</span>
       <button class="search-btn" @click="onSearchPrev" :title="t('terminal.searchPrev')">
         <ChevronUp :size="'0.875rem'" />

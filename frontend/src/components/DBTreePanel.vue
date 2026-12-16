@@ -8,6 +8,9 @@
         class="search-input"
         :placeholder="t('db.searchTables')"
       />
+      <button v-if="searchQuery" class="inline-clear-btn" :title="t('common.clear')" @click="searchQuery = ''">
+        <X :size="'0.75rem'" />
+      </button>
       <button
         class="btn btn-ghost btn-icon btn-sm"
         :title="allDbsExpanded ? t('db.collapseAll') : t('db.expandAll')"
@@ -250,7 +253,7 @@
 
 <script setup lang="ts">
 import { ref, watch, computed, nextTick, h } from 'vue'
-import { Database, Table, Eye, FolderOpen, ChevronRight, ChevronDown, ChevronsUpDown, ChevronsDownUp, RefreshCw, MoreHorizontal } from '@lucide/vue'
+import { Database, Table, Eye, FolderOpen, ChevronRight, ChevronDown, ChevronsUpDown, ChevronsDownUp, RefreshCw, MoreHorizontal, X } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import { ElMessageBox } from 'element-plus'
 import { GetDatabases, GetSchemas, GetTablePage, CreateDatabase, DropDatabase, DropSchema, CreateTable, DropTable, DropView, TruncateTable, CopyTable, GetDBCapabilities, DumpTable, SaveFileDialogFiltered, WriteFileBase64, OpenFileDialogFiltered, ReadFileBase64, ExecuteSQLScript } from '../../bindings/github.com/ys-ll/uniterm/app'

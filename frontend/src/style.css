@@ -1921,3 +1921,25 @@ button:disabled,
 .redis-value-preview .tok-number { color: #fc1e70; }
 .redis-value-preview .tok-key { color: #ebebec; }
 [data-theme="light"] .redis-value-preview .tok-key { color: #111111; }
+
+/* Small inline clear (×) button for raw search inputs (DB tree/objects,
+   MongoDB collections, ES indices, terminal/AI find bars) — mirrors the
+   el-input clearable suffix for inputs that don't use el-input. */
+.inline-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.inline-clear-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}

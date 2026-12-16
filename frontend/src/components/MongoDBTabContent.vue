@@ -15,6 +15,9 @@
             class="search-input"
             :placeholder="t('db.searchTables')"
           />
+          <button v-if="treeSearchQuery" class="inline-clear-btn" :title="t('common.clear')" @click="treeSearchQuery = ''">
+            <X :size="'0.75rem'" />
+          </button>
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="refreshDatabases">
             <RefreshCw :size="'0.875rem'" />
           </button>
@@ -153,6 +156,9 @@
                   class="object-search"
                   :placeholder="t('db.searchTables')"
                 />
+                <button v-if="objectsSearch" class="inline-clear-btn" :title="t('common.clear')" @click="objectsSearch = ''">
+                  <X :size="'0.75rem'" />
+                </button>
                 <button class="btn btn-default btn-sm" @click="onObjectsNewCollection(tab.dbName)">
                   <Plus :size="'0.875rem'" /> {{ t('mongodb.newCollection') }}
                 </button>
@@ -287,7 +293,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
-import { Database, Layers, ChevronRight, ChevronDown, RefreshCw, MoreHorizontal, Plus, Trash2, PanelLeft } from '@lucide/vue'
+import { Database, Layers, ChevronRight, ChevronDown, RefreshCw, MoreHorizontal, Plus, Trash2, PanelLeft, X } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
