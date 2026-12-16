@@ -90,7 +90,7 @@
             @dblclick="onItemDblClick(conn)"
             @contextmenu.prevent="onContextMenu($event, conn)"
           >
-            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><el-icon size="0.875rem"><component :is="connIcon(conn)" /></el-icon><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
+            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><DbTypeIcon :type="conn.type" :db-type="conn.dbType" size="0.875rem" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
             <div class="conn-details">
               <RenameInput v-if="renamingConnId === conn.id" class="name" :initial="conn.name" @commit="applyConnRename(conn, $event)" @cancel="renamingConnId = null" />
               <span v-else class="name">{{ conn.name }}</span>
@@ -156,7 +156,7 @@
             @dblclick="onItemDblClick(conn)"
             @contextmenu.prevent="onContextMenu($event, conn)"
           >
-            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><el-icon size="0.875rem"><component :is="connIcon(conn)" /></el-icon><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
+            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><DbTypeIcon :type="conn.type" :db-type="conn.dbType" size="0.875rem" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
             <div class="conn-details">
               <RenameInput v-if="renamingConnId === conn.id" class="name" :initial="conn.name" @commit="applyConnRename(conn, $event)" @cancel="renamingConnId = null" />
               <span v-else class="name">{{ conn.name }}</span>
@@ -192,7 +192,7 @@
           @dblclick="onItemDblClick(conn)"
           @contextmenu.prevent="onContextMenu($event, conn)"
         >
-          <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><el-icon size="0.875rem"><component :is="connIcon(conn)" /></el-icon><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
+          <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><DbTypeIcon :type="conn.type" :db-type="conn.dbType" size="0.875rem" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
           <div class="conn-details">
             <RenameInput v-if="renamingConnId === conn.id" class="name" :initial="conn.name" @commit="applyConnRename(conn, $event)" @cancel="renamingConnId = null" />
             <span v-else class="name">{{ conn.name }}</span>
@@ -498,6 +498,7 @@ import { matchesSearchText } from '../utils/pinyinSearch'
 import ConnectionContextMenu from './ConnectionContextMenu.vue'
 import { connectionTypeIcon, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon, connectionDisplayIcon } from '../utils/connectionTypes'
 import RenameInput from './RenameInput.vue'
+import DbTypeIcon from './icons/DbTypeIcon.vue'
 import { isWorkspaceHostType } from '../composables/createWorkspace'
 import { createEmptyWorkspaceRecord } from '../composables/savedWorkspace'
 import { openWorkspaceNameDialog } from '../composables/workspaceNameDialog'
@@ -1934,6 +1935,7 @@ provide('groupHandlers', {
   onConnMoreClick,
 })
 provide('utils', {
+  connIcon,
   getSubtitle,
   t,
 })

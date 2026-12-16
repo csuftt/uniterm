@@ -70,7 +70,7 @@
       @dblclick="onItemDblClick(conn)"
       @contextmenu.prevent="onConnCtxMenu($event, conn)"
     >
-      <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><el-icon size="0.875rem"><component :is="connIcon(conn)" /></el-icon><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
+      <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><DbTypeIcon :type="conn.type" :db-type="conn.dbType" size="0.875rem" /><span v-if="conn.dbReadonly" class="conn-readonly-badge" :title="t('conn.dbReadonly')"><Lock :size="6" /></span></span>
       <div class="conn-details">
         <RenameInput
           v-if="groupRename?.isRenamingConn(conn.id)"
@@ -102,6 +102,7 @@
 
 <script setup lang="ts">
 import { inject, computed, type Ref } from 'vue'
+import DbTypeIcon from './icons/DbTypeIcon.vue'
 import { ChevronDown, ChevronRight, MoreHorizontal, Star, Lock } from '@lucide/vue'
 import type { ConnectionConfig, ConnectionGroup } from '../types/session'
 import type { GroupTreeNode } from '../stores/connectionStore'
@@ -138,7 +139,7 @@ const utils = inject<any>('utils')!
 // Inline-rename state + commit handlers, provided by SidebarPanels (#1732).
 const groupRename = inject<any>('connRename', null)
 
-const { connIcon, getSubtitle, t } = utils
+const { getSubtitle, t } = utils
 
 const favoriteStore = useFavoriteStore()
 const settingsStore = useSettingsStore()
