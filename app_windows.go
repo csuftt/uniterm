@@ -4,19 +4,15 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"image"
 	"image/png"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -486,7 +482,19 @@ const (
 	oaifAllowRegistration   = 0x00000001 // offer the "always use this app" checkbox
 	oaifExec                = 0x00000004 // execute the picked application
 	coinitApartmentThreaded = 0x2        // COINIT_APARTMENTTHREADED
+	hresultCanceled         = uintptr(0x800704C7) // HRESULT_FROM_WIN32(ERROR_CANCELLED)
 )
+
+// openWithDialogResult interprets the HRESULT returned by SHOpenWithDialog.
+// SUCCEEDED(hr) covers S_OK and S_FALSE; a user cancelling the dialog is also
+// a normal outcome. The syscall wrapper always supplies a non-nil callErr
+// (Errno(0) on S_OK), so it must not be wrapped into an error message.
+func openWithDialogResult(hr uintptr) error {
+	if int32(uint32(hr)) >= 0 || uint32(hr) == uint32(hresultCanceled) {
+		return nil
+	}
+	return fmt.Errorf("open-with dialog failed: HRESULT 0x%08X", uint32(hr))
+}
 
 // openWithSystem pops the system "open with" dialog for the file and executes
 // the application the user picks (owned by the main window, so it stays on
@@ -509,15 +517,10 @@ func (a *App) openWithSystem(p string) error {
 	}
 	info := openAsInfo{file: uintptr(unsafe.Pointer(p16)), flags: oaifAllowRegistration | oaifExec}
 	shell32 := windows.NewLazySystemDLL("shell32.dll")
-	r1, _, callErr := shell32.NewProc("SHOpenWithDialog").Call(a.ensureMainWindowHwnd(), uintptr(unsafe.Pointer(&info)))
-	if r1 != 0 {
-		return nil
-	}
-	// User closed the dialog without choosing an app — not an error.
-	if errno, ok := callErr.(windows.Errno); ok && errno == windows.ERROR_CANCELLED {
-		return nil
-	}
-	return fmt.Errorf("open-with dialog failed: %w", callErr)
+	// SHOpenWithDialog returns an HRESULT directly; the syscall wrapper's
+	// callErr is not meaningful here (Errno(0) even on S_OK).
+	r1, _, _ := shell32.NewProc("SHOpenWithDialog").Call(a.ensureMainWindowHwnd(), uintptr(unsafe.Pointer(&info)))
+	return openWithDialogResult(r1)
 }
 
 // detectExternalEditors scans for text editors installed on this Windows host
@@ -878,99 +881,8 @@ func (a *App) setClipboardFiles(paths []string) error {
 	return nil
 }
 
-var (
-	clipboardFilesMu    sync.Mutex
-	clipboardFilesPaths []string // full paths of the last advertised list, indexed by lindex
-	clipboardFilesByID  = make(map[string]string)
-)
-
-// ClipboardGetFiles returns the files currently on the clipboard (CF_HDROP)
-// and remembers their full paths for ClipboardReadFileChunk. Directories are
-// skipped in v1.
-func (a *App) ClipboardGetFiles() []ClipboardFileInfo {
-	clipboardFilesMu.Lock()
-	defer clipboardFilesMu.Unlock()
-
-	paths, err := readClipboardHDROP()
-	if err != nil {
-		// Most common case: the clipboard holds no file list (or another
-		// process holds it open). Not worth logging at volume.
-		return []ClipboardFileInfo{}
-	}
-
-	out := make([]ClipboardFileInfo, 0, len(paths))
-	var advertisedPaths []string
-	for _, p := range paths {
-		st, err := os.Stat(p)
-		if err != nil || st.IsDir() {
-			continue
-		}
-		out = append(out, ClipboardFileInfo{
-			ID:           fmt.Sprintf("%x", sha256.Sum256([]byte(p))),
-			Name:         filepath.Base(p),
-			Size:         st.Size(),
-			LastModified: st.ModTime().UnixMilli(),
-		})
-		advertisedPaths = append(advertisedPaths, p)
-		clipboardFilesByID[out[len(out)-1].ID] = p
-	}
-	clipboardFilesPaths = advertisedPaths
-	return out
-}
-
-// ClipboardReadFileChunk reads up to `size` bytes of the advertised file at
-// `index` starting at `offset` (the remote's FileContentsRequest flow) and
-// returns it base64-encoded.
-func (a *App) ClipboardReadFileChunk(index int, offset int64, size int) (string, error) {
-	clipboardFilesMu.Lock()
-	if index < 0 || index >= len(clipboardFilesPaths) {
-		count := len(clipboardFilesPaths)
-		clipboardFilesMu.Unlock()
-		return "", fmt.Errorf("clipboard file index %d out of range (%d advertised)", index, count)
-	}
-	path := clipboardFilesPaths[index]
-	clipboardFilesMu.Unlock()
-	return readClipboardFileChunk(path, offset, size)
-}
-
-// ClipboardReadFileChunkByID keeps an advertised file bound to its original
-// path even when polling discovers a new CF_HDROP list during a transfer.
-func (a *App) ClipboardReadFileChunkByID(id string, offset int64, size int) (string, error) {
-	clipboardFilesMu.Lock()
-	path, ok := clipboardFilesByID[id]
-	clipboardFilesMu.Unlock()
-	if !ok {
-		return "", fmt.Errorf("unknown clipboard file")
-	}
-	return readClipboardFileChunk(path, offset, size)
-}
-
-func readClipboardFileChunk(path string, offset int64, size int) (string, error) {
-	if offset < 0 || size < 0 || size > 8*1024*1024 {
-		return "", fmt.Errorf("invalid clipboard file range")
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("open clipboard file: %w", err)
-	}
-	defer f.Close()
-
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return "", fmt.Errorf("seek clipboard file: %w", err)
-		}
-	}
-	buf := make([]byte, size)
-	n, err := io.ReadFull(f, buf)
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
-		buf = buf[:n]
-	} else if err != nil {
-		return "", fmt.Errorf("read clipboard file: %w", err)
-	} else {
-		buf = buf[:n]
-	}
-	return base64.StdEncoding.EncodeToString(buf), nil
+func readClipboardFiles() ([]string, error) {
+	return readClipboardHDROP()
 }
 
 // readClipboardHDROP enumerates the CF_HDROP file list on the clipboard.

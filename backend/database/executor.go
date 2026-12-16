@@ -81,7 +81,7 @@ func executeQueryArgs(p Provider, db *sql.DB, dbName, sqlStr string, args []any,
 	}
 	defer conn.Close()
 
-	if err := p.PrepareExec(conn, dbName); err != nil {
+	if err := p.Dialect().PrepareConn(conn, dbName); err != nil {
 		return nil, err
 	}
 
@@ -176,7 +176,7 @@ func ExecuteStatement(p Provider, db *sql.DB, dbName, sqlStr string) (*ExecResul
 	}
 	defer conn.Close()
 
-	if err := p.PrepareExec(conn, dbName); err != nil {
+	if err := p.Dialect().PrepareConn(conn, dbName); err != nil {
 		return nil, err
 	}
 
@@ -255,7 +255,7 @@ func ExecuteScript(p Provider, db *sql.DB, dbName, script string) (*ScriptResult
 	}
 	defer conn.Close()
 
-	if err := p.PrepareExec(conn, dbName); err != nil {
+	if err := p.Dialect().PrepareConn(conn, dbName); err != nil {
 		return nil, err
 	}
 

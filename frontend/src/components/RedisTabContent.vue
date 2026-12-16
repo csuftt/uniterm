@@ -11,7 +11,7 @@
       >
         <!-- Controls row -->
         <div class="redis-toolbar">
-          <el-select v-model="currentDb" size="small" style="width: 8rem; flex-shrink: 0" @change="onSwitchDB">
+          <el-select v-model="currentDb" size="small" filterable style="width: 8rem; flex-shrink: 0" @change="onSwitchDB">
             <el-option v-for="n in dbCount" :key="n-1" :label="`${n-1} (${dbSizes[n-1] ?? '?'})`" :value="n-1" />
           </el-select>
           <el-input ref="searchInputRef" v-model="scanPattern" size="small" :placeholder="t('redis.searchPlaceholder')" style="flex: 1; min-width: 5.0rem" @keyup.enter="onScan" />
@@ -1371,19 +1371,6 @@ watch(() => props.sessionId, async (newId) => {
   flex-shrink: 0;
   transition: background 0.15s ease;
 }
-.redis-resizer:hover::after,
-.redis-resizer.hint::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  margin-inline: auto;
-  width: 0.25rem;
-  background: var(--accent);
-  box-shadow: 0 0 0.375rem var(--accent-glow);
-}
 .redis-right {
   background: var(--bg-base);
 
@@ -1482,7 +1469,14 @@ watch(() => props.sessionId, async (newId) => {
   transition: background 0.12s ease;
 }
 .table-item:hover { background: var(--bg-hover); }
-.table-item.selected { background: var(--bg-hover); }
+.table-item.selected {
+  background: var(--bg-hover);
+}
+/* Selected ring only in background-image mode: the translucent wash reads
+   faintly over the wallpaper, so the frame carries the selection there. */
+.app-container.has-bg .table-item.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .table-icon-spacer {
   /* Equal to the folder row's .db-arrow width so a leaf key's icon sits in
      the same column as its folder's arrow/icon — indentation is then purely

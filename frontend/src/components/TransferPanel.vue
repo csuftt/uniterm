@@ -14,7 +14,7 @@
           class="filter-icon-btn"
           :title="collapsed ? t('sftp.transferPanel.show') : t('sftp.transferPanel.hide')"
           @click.stop="emit('update:collapsed', !collapsed)"
-        ><el-icon><ChevronDown v-if="!collapsed" :size="'0.875rem'" /><ChevronUp v-else :size="'0.875rem'" /></el-icon></button>
+        ><el-icon size="0.875rem"><ChevronDown v-if="!collapsed" /><ChevronUp v-else /></el-icon></button>
         <span v-if="title" class="transfer-panel-title">{{ title }}</span>
       </div>
       <div class="transfer-panel-actions">
@@ -24,13 +24,13 @@
           :disabled="!hasFinished"
           :title="t('companion.clearTransfers')"
           @click.stop="emit('clearCompleted')"
-        ><el-icon><BrushCleaning :size="'0.875rem'" /></el-icon></button>
+        ><el-icon size="0.875rem"><BrushCleaning /></el-icon></button>
         <slot name="actions-end" />
       </div>
     </div>
     <div v-if="!collapsed && !tasks.length" class="transfer-empty">{{ t('companion.noTransfers') }}</div>
     <div v-else-if="!collapsed" class="transfer-progress-bar">
-      <div v-for="task in tasks" :key="task.id" class="transfer-task-wrap">
+      <div v-for="task in orderedTasks" :key="task.id" class="transfer-task-wrap">
         <div class="transfer-task">
           <span class="task-type"><ArrowUp v-if="task.type === 'upload'" :size="'0.75rem'" /><ArrowDown v-else :size="'0.75rem'" /></span>
           <span
@@ -83,7 +83,7 @@
           :title="t('sftp.fileProgress')"
         >
           <div
-            v-for="f in task.files.slice(-200)"
+            v-for="f in recentFiles(task)"
             :key="f.path"
             class="task-file"
             :class="'f-' + f.status"
@@ -149,6 +149,16 @@ const hasFinished = computed(() =>
   props.tasks.some(t => t.status === 'done' || t.status === 'error' || t.status === 'cancelled')
 )
 
+// Tasks are appended in arrival order; render newest first so a just-started
+// transfer is visible without scrolling to the bottom of the panel.
+const orderedTasks = computed(() => [...props.tasks].reverse())
+
+// Same for expanded per-file detail: keep the newest 200 files, but show them
+// newest-first. The store keeps insertion order for event bookkeeping.
+function recentFiles(task: TransferTaskUI) {
+  return [...task.files].slice(-200).reverse()
+}
+
 function onResizeStart(e: MouseEvent) {
   // Block the mousedown default action so the drag cannot promote into a text
   // selection / native drag (see AISidebar.onResizeStart for the full story).
@@ -191,10 +201,7 @@ function onResizeStart(e: MouseEvent) {
   cursor: ns-resize;
   flex-shrink: 0;
   background: transparent;
-}
-.transfer-panel-resize:hover {
-  background: var(--accent);
-  opacity: 0.5;
+  position: relative;
 }
 .transfer-panel-head {
   display: flex;

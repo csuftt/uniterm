@@ -144,7 +144,7 @@ import { installVncCursor } from '../utils/vncCursor'
 import { captureVncPreview, installVncDisplays, type DesktopDisplayState, type DesktopPreview, type DesktopRegion, type DesktopView } from '../utils/vncDisplays'
 import { deleteDesktopRegion, saveDesktopRegion, suggestedDesktopRegion } from '../utils/desktopRegions'
 import { msg } from '../services/message'
-import { VncNativeKeyboard } from '../utils/vncKeyboard'
+import { VncModifierSync, VncNativeKeyboard } from '../utils/vncKeyboard'
 import { queueRemoteKeyboardChange } from '../utils/remoteKeyboard'
 import { charToKeysym, CODE_KEYSYMS } from '../utils/remoteCharInput'
 import type { NativeRdpKey } from '../utils/remoteKeyboard'
@@ -165,16 +165,17 @@ const props = defineProps<{
   sessionId: string | null
 }>()
 
-// The VNC protocol runs in the webview's noVNC client, which reads the
-// password straight off the panel config — the backend's identity
-// materialization never reaches it. Resolve an identity reference here
-// (password-type identities only; VNC has no username concept).
-// The store may not be loaded yet on a fresh window; refresh it lazily.
+// noVNC runs in the webview, so resolve the password and optional account
+// username here rather than relying on the backend's materialized config.
 identityStore.load()
-const effectivePassword = computed(() => {
-  if (!props.config) return ''
-  return resolveIdentityCredentials(props.config, identityStore.identities)?.password
-    ?? props.config.password ?? ''
+type VNCCredentials = { username?: string; password: string }
+const effectiveCredentials = computed<VNCCredentials>(() => {
+  const config = props.config
+  const identity = config && resolveIdentityCredentials(config, identityStore.identities)
+  return {
+    username: (identity?.user ?? config?.user) || undefined,
+    password: identity?.password ?? config?.password ?? '',
+  }
 })
 
 const status = ref<'connecting' | 'connected' | 'disconnected' | 'error'>('disconnected')
@@ -183,7 +184,7 @@ const currentSessionId = ref<string | null>(props.sessionId)
 const container = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
 const vncContainer = ref<HTMLDivElement | null>(null)
-const savedPassword = ref<string>('')
+const savedCredentials = ref<VNCCredentials>({ password: '' })
 const { zoom, scaleViewport, viewOnly, showDotCursor } = useRemoteDesktopPreferences(() => props.config)
 const displayState = ref<DesktopDisplayState>({ displays: [], width: 0, height: 0, view: { selected: 'all' } })
 let displayController: ReturnType<typeof installVncDisplays> | null = null
@@ -239,6 +240,7 @@ let keyboardHeartbeat: ReturnType<typeof setInterval> | null = null
 let clipboardPoll: ReturnType<typeof setInterval> | null = null
 let clipboardSync: RdpClipboardSync | null = null
 let nativeKeyboard: VncNativeKeyboard | null = null
+let modifierSync: VncModifierSync | null = null
 let restoreDesktopInput: (() => void) | null = null
 let unsubKeyboard: (() => void) | null = null
 const inputKeys = new Set<string>()
@@ -271,6 +273,8 @@ function watchThemeBackground() {
 let rfb: any = null
 let unsubStatus: (() => void) | null = null
 let isIniting = false
+let disposed = false
+let rfb33RetryTimer: ReturnType<typeof setTimeout> | null = null
 let restorePixelScaling: (() => void) | null = null
 let restoreCursor: (() => void) | null = null
 let pixelRatioQuery: MediaQueryList | null = null
@@ -289,12 +293,16 @@ let everConnected = false
 let rfb33Retried = false
 
 async function connect() {
-  if (!props.config) return
+  if (disposed || !props.config) return
   if (status.value === 'connecting' || status.value === 'connected') return
   status.value = 'connecting'
   lastError.value = ''
   try {
     const info = await CreateSession('vnc', props.config)
+    if (disposed) {
+      try { await CloseSession(info.id) } catch (_) {}
+      return
+    }
     currentSessionId.value = info.id
     // Bind the session to the panel so tab-close cleanup and later
     // session:status events resolve to this id. The proxy address comes
@@ -306,9 +314,9 @@ async function connect() {
     sessionStore.initSession(info.id)
     if (info.proxyAddr) {
       panelStore.setProxyAddr(props.panelId, info.proxyAddr)
-      savedPassword.value = effectivePassword.value
+      savedCredentials.value = effectiveCredentials.value
 
-      initRFB(info.proxyAddr, savedPassword.value)
+      initRFB(info.proxyAddr, savedCredentials.value)
     }
   } catch (e: any) {
     console.error('VNC connect error:', e)
@@ -339,7 +347,7 @@ async function reconnect() {
   await connect()
 }
 
-function initRFB(proxyAddr: string, password: string, forceRfb33 = false) {
+function initRFB(proxyAddr: string, credentials: VNCCredentials, forceRfb33 = false) {
   if (isIniting) return
   isIniting = true
   onFocusOut()
@@ -370,14 +378,14 @@ function initRFB(proxyAddr: string, password: string, forceRfb33 = false) {
 
   const RFB = (window as any).__novnc_RFB
   if (RFB) {
-    createRFB(RFB, proxyAddr, password, forceRfb33)
+    createRFB(RFB, proxyAddr, credentials, forceRfb33)
     return
   }
 
   import('@novnc/novnc').then((module: any) => {
     const LoadedRFB = module.default || module
     ;(window as any).__novnc_RFB = LoadedRFB
-    createRFB(LoadedRFB, proxyAddr, password, forceRfb33)
+    createRFB(LoadedRFB, proxyAddr, credentials, forceRfb33)
   }).catch((e: any) => {
     console.error('Failed to load noVNC module:', e)
     lastError.value = e?.message || String(e)
@@ -409,7 +417,24 @@ function ownsRemoteKeyboard(): boolean {
 }
 
 function onLocalKey(event: KeyboardEvent) {
-  if (event.code === 'F12') event.stopPropagation()
+  if (event.code === 'F12') {
+    event.stopPropagation()
+    return
+  }
+  if (!ownsRemoteKeyboard() || !modifierSync) return
+  if (event.type === 'keydown') {
+    modifierSync.beforeKeyDown(event)
+  } else if (event.type === 'keyup') {
+    if (modifierSync.isModifierCode(event.code)) {
+      modifierSync.afterKeyUp(event)
+    } else {
+      const snapshot = { code: event.code, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey }
+      const sync = modifierSync
+      queueMicrotask(() => {
+        if (modifierSync === sync) sync.afterKeyUp(snapshot)
+      })
+    }
+  }
 }
 
 function syncLocalClipboard(text?: string): Promise<void> {
@@ -450,6 +475,10 @@ function setupDesktopInput() {
   nativeKeyboard = new VncNativeKeyboard((keysym, code, down) => {
     queueVncKey(keysym, code, down, () => target.sendKey(keysym, code, down))
   })
+  modifierSync = new VncModifierSync(
+    code => inputKeys.has(code),
+    (keysym, code, down) => queueVncKey(keysym, code, down, () => target.sendKey(keysym, code, down)),
+  )
   const keyboard = target._keyboard
   const original = keyboard.onkeyevent
   const handler = (keysym: number, code: string, down: boolean, numlock: boolean, capslock: boolean) => {
@@ -471,6 +500,8 @@ function setupDesktopInput() {
     if (keyboard.onkeyevent === handler) keyboard.onkeyevent = original
     inputQueue.clear()
     nativeKeyboard = null
+    modifierSync?.reset()
+    modifierSync = null
     clipboardSync = null
     inputKeys.clear()
     sentKeys.clear()
@@ -517,6 +548,7 @@ function onFocusOut() {
   }
   inputQueue.clear()
   nativeKeyboard?.release()
+  modifierSync?.reset()
   for (const [code, keysym] of Array.from(sentKeys).reverse()) rfb?.sendKey(keysym, code, false)
   sentKeys.clear()
   inputKeys.clear()
@@ -574,7 +606,7 @@ function onVisibilityChange() {
   else onFocusIn()
 }
 
-function createRFB(RFB: any, proxyAddr: string, password: string, forceRfb33 = false) {
+function createRFB(RFB: any, proxyAddr: string, credentials: VNCCredentials, forceRfb33 = false) {
   if (!vncContainer.value || vncContainer.value.childElementCount > 0) {
     isIniting = false
     return
@@ -582,7 +614,7 @@ function createRFB(RFB: any, proxyAddr: string, password: string, forceRfb33 = f
 
   try {
     rfb = new RFB(vncContainer.value, toWebSocketURL(proxyAddr), {
-      credentials: { password: password || '' },
+      credentials: { ...credentials },
       shared: props.config?.vncShared ?? true,
       repeaterID: props.config?.vncRepeaterID || '',
     })
@@ -650,13 +682,16 @@ function createRFB(RFB: any, proxyAddr: string, password: string, forceRfb33 = f
   // legacy server that refuses modern viewers), rebuild once under
   // RFB 3.3 before surfacing the error to the user.
   rfb.addEventListener('disconnect', (e: any) => {
+    if (disposed) return
     if (!e.detail.clean && !everConnected && !rfb33Retried && currentProxyAddr) {
       rfb33Retried = true
       status.value = 'connecting'
       // Give the backend VNCProxy a beat to release the previous
       // WebSocket/TCP pair before reconnecting through it.
-      setTimeout(() => {
-        initRFB(currentProxyAddr!, savedPassword.value, true)
+      rfb33RetryTimer = setTimeout(() => {
+        rfb33RetryTimer = null
+        if (disposed) return
+        initRFB(currentProxyAddr!, savedCredentials.value, true)
       }, 500)
       return
     }
@@ -688,6 +723,11 @@ function onPaste(e: ClipboardEvent) {
 function onReconnectEvent(e: Event) {
   const panelId = (e as CustomEvent)?.detail?.panelId
   if (panelId && panelId === props.panelId) reconnect()
+}
+
+function onCloseEvent(e: Event) {
+  const panelId = (e as CustomEvent)?.detail?.panelId
+  if (panelId && panelId === props.panelId) disposeComponent()
 }
 
 function focusDesktop() {
@@ -765,7 +805,9 @@ onMounted(() => {
   // Register event listener BEFORE connect() — with synchronous VNC/SPICE
   // connect the session:status event is emitted during CreateSession and
   // would arrive before the listener if we registered it after.
-  unsubStatus = Events.On('session:status', (ev) => { const data: any = ev.data; 
+  unsubStatus = Events.On('session:status', (ev) => {
+    if (disposed) return
+    const data: any = ev.data; 
     if (data.id !== currentSessionId.value) return
     switch (data.status) {
       case 'connected':
@@ -773,14 +815,14 @@ onMounted(() => {
           panelStore.setProxyAddr(props.panelId, data.proxyAddr)
         }
         if (props.config) {
-          savedPassword.value = effectivePassword.value
+          savedCredentials.value = effectiveCredentials.value
         }
         if (data.proxyAddr && props.config) {
-          initRFB(data.proxyAddr, effectivePassword.value)
+          initRFB(data.proxyAddr, effectiveCredentials.value)
         } else {
           const proxy = panelStore.getProxyAddr(props.panelId)
           if (proxy) {
-            initRFB(proxy, savedPassword.value)
+            initRFB(proxy, savedCredentials.value)
           }
         }
         break
@@ -796,8 +838,8 @@ onMounted(() => {
 
   const storedProxy = panelStore.getProxyAddr(props.panelId)
   if (storedProxy && props.config) {
-    savedPassword.value = effectivePassword.value
-    initRFB(storedProxy, savedPassword.value)
+    savedCredentials.value = effectiveCredentials.value
+    initRFB(storedProxy, savedCredentials.value)
   } else {
     connect()
   }
@@ -806,15 +848,21 @@ onMounted(() => {
 
   // Tab right-click 「重连」(Reconnect) menu → forced reconnect of this panel.
   window.addEventListener('panel:reconnect', onReconnectEvent)
+  window.addEventListener('panel:close', onCloseEvent)
 })
 
-onBeforeUnmount(() => {
+function cleanupListeners() {
   onFocusOut()
   restoreDesktopInput?.()
   restoreDesktopInput = null
   unsubKeyboard?.()
+  unsubKeyboard = null
   if (clipboardPoll !== null) clearInterval(clipboardPoll)
   clipboardPoll = null
+  if (rfb33RetryTimer !== null) {
+    clearTimeout(rfb33RetryTimer)
+    rfb33RetryTimer = null
+  }
   window.removeEventListener('blur', onFocusOut)
   window.removeEventListener('focus', onFocusIn)
   document.removeEventListener('visibilitychange', onVisibilityChange)
@@ -831,7 +879,24 @@ onBeforeUnmount(() => {
   themeObserver?.disconnect()
   themeObserver = null
   unsubStatus?.()
+  unsubStatus = null
   window.removeEventListener('panel:reconnect', onReconnectEvent)
+  window.removeEventListener('panel:close', onCloseEvent)
+}
+
+function disposeComponent() {
+  if (disposed) return
+  disposed = true
+  cleanupListeners()
+  if (rfb) {
+    try { rfb.disconnect() } catch (_) {}
+    rfb = null
+  }
+}
+
+onBeforeUnmount(() => {
+  cleanupListeners()
+  if (disposed) return
 
   if (rfb && vncContainer.value && vncContainer.value.childElementCount > 0) {
     const container = document.createElement('div')

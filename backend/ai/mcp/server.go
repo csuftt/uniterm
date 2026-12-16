@@ -197,6 +197,11 @@ const (
 // RiskClass is the coarse command classification used by the policy engine.
 type RiskClass int
 
+// String implements fmt.Stringer via riskLabel, so string conversions and
+// %v formatting yield the stable frontend label ("read"/"write"/"dangerous")
+// instead of a rune of the int value.
+func (r RiskClass) String() string { return riskLabel(r) }
+
 const (
 	RiskRead RiskClass = iota
 	RiskWrite
@@ -210,6 +215,11 @@ type ApprovalRequest struct {
 	Connection string `json:"connection"`
 	Command    string `json:"command"`
 	Cwd        string `json:"cwd,omitempty"`
+	// Purpose is the agent's own explanation of why it wants to run this.
+	// It is informational only — the risk class below is always computed
+	// locally from the command, never from this text.
+	Purpose    string `json:"purpose,omitempty"`
+	Risk       string `json:"risk,omitempty"` // read | write | dangerous; empty for connect
 	Timeout    int    `json:"timeout"`
 	CreatedAt  int64  `json:"createdAt"`
 }

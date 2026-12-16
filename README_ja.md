@@ -101,8 +101,8 @@
 | リモートデスクトップ | VNC | Linux サーバーのリモート操作 |
 | リモートデスクトップ | SPICE | KVM/QEMU の仮想マシンの管理 |
 | リモートデスクトップ | X11 | X Window のフォワーディング |
-| データベース | MySQL | MySQL プロトコル：MySQL、MariaDB、TiDB など |
-| データベース | PostgreSQL | PostgreSQL プロトコル：PostgreSQL、CockroachDB など |
+| データベース | MySQL | MySQL プロトコル：MySQL、MariaDB、TiDB、OceanBase、Doris、StarRocks、GBase 8a、GreatSQL、GoldenDB |
+| データベース | PostgreSQL | PostgreSQL プロトコル：PostgreSQL、CockroachDB、KingbaseES、openGauss、Greenplum、GBase 8c、Vastbase、HighGo、Cloudberry、YugabyteDB |
 | データベース | Oracle Database | 純粋な Go のドライバーによる Oracle Database への接続 |
 | データベース | SQL Server | 純粋な Go のドライバーによる SQL Server への接続 |
 | データベース | SQLite | 組み込みのローカルデータベース。データベースのファイルを開いて接続します |
@@ -110,6 +110,7 @@
 | データベース | rqlite | Raft の合意アルゴリズムを使い、SQLite の上に構築された軽量な分散 DB |
 | データベース | DM (達夢) | 純粋な Go のドライバーによる DM8 への接続 |
 | データベース | GBase 8s | 純粋な Go のドライバーによる GBase 8s への接続 |
+| データベース | JDBC データベースプラグイン | JDBC ドライバー対応の任意のデータベースに接続、主要データベースのテンプレートを内蔵 |
 | データベース | Redis | キーの閲覧と編集を視覚的に行えるインメモリーのキーバリューストア |
 | データベース | MongoDB | ツリーでの閲覧、クエリエディター、インラインでの編集に対応したドキュメントデータベース |
 | データベース | Elasticsearch | インデックスとドキュメントの管理に対応した分散型の検索・分析エンジン |
@@ -379,6 +380,11 @@ Issue、提案、フィードバックは [GitHub Issues](https://github.com/ys-
     <td align="center"><a href="https://github.com/hshloveyy">@hshloveyy</a></td>
     <td align="center"><a href="https://github.com/Munchkin5819">@Munchkin5819</a></td>
     <td align="center"><a href="https://github.com/hehuang139">@hehuang139</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
   </tr>
 </table>
 

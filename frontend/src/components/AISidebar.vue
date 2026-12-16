@@ -24,10 +24,10 @@
       >
       <div class="ai-actions">
         <button class="ai-action-btn" @click="onNewSession" :title="t('ai.newSession')">
-          <el-icon><MessageSquarePlus :size="'0.875rem'" /></el-icon>
+          <el-icon size="0.875rem"><MessageSquarePlus /></el-icon>
         </button>
         <button v-if="aiStore.sessions.length > 0" class="ai-action-btn" :title="t('ai.recentSessions')" @click.stop="sessionMenuRef?.toggle($event.currentTarget)" >
-          <el-icon><History :size="'0.875rem'" /></el-icon>
+          <el-icon size="0.875rem"><History /></el-icon>
         </button>
         <Menu ref="sessionMenuRef" v-model:visible="sessionMenuVisible">
           <MenuItem
@@ -39,13 +39,13 @@
             <span class="session-item-name">{{ s.name }}</span>
             <span class="session-time">{{ formatRelativeTime(s.updatedAt) }}</span>
             <template #trailing>
-              <el-icon class="session-delete" :title="t('ai.renameSession')" @click.stop="onSessionRename(s.id)"><Pencil :size="'0.875rem'" /></el-icon>
-              <el-icon class="session-delete" :title="t('common.delete')" @click.stop="aiStore.deleteSession(s.id)"><Trash2 :size="'0.875rem'" /></el-icon>
+              <el-icon size="0.875rem" class="session-delete" :title="t('ai.renameSession')" @click.stop="onSessionRename(s.id)"><Pencil /></el-icon>
+              <el-icon size="0.875rem" class="session-delete" :title="t('common.delete')" @click.stop="aiStore.deleteSession(s.id)"><Trash2 /></el-icon>
             </template>
           </MenuItem>
         </Menu>
         <button class="ai-action-btn" @click="searchVisible = !searchVisible" :title="t('ai.search')">
-          <el-icon><Search :size="'0.875rem'" /></el-icon>
+          <el-icon size="0.875rem"><Search /></el-icon>
         </button>
       </div>
     </div>
@@ -69,7 +69,7 @@
         <ChevronDown :size="'0.875rem'" />
       </button>
       <button class="search-btn" @click="closeSearch" :title="t('common.close')">
-        <el-icon><X :size="'0.75rem'" /></el-icon>
+        <el-icon size="0.75rem"><X /></el-icon>
       </button>
     </div>
 
@@ -89,8 +89,21 @@
         <div v-if="msgIndex === contextRecordIndex" class="ai-context-notice" :class="{ 'ai-context-record-failed': aiStore.contextRecord?.failed }" role="status">{{ aiStore.contextRecord?.text }}</div>
       </template>
       <div v-if="aiStore.contextRecord && contextRecordIndex < 0" class="ai-context-notice" :class="{ 'ai-context-record-failed': aiStore.contextRecord.failed }" role="status">{{ aiStore.contextRecord.text }}</div>
-      <div v-if="aiStore.pendingCommand || aiStore.pendingQuestion || (aiStore.isRunning && !liveThinkingInBubble)" class="ai-thinking">
-        <div class="thinking-row" :class="{ clickable: thinkingToggleVisible }" :title="thinkingToggleVisible ? t('ai.thinkingToggleHint') : undefined" @click="thinkingToggleVisible && toggleThinking()">
+      <div v-if="aiStore.failedRequest && !busy" class="ai-context-notice" role="status">
+        <span>{{ t(aiStore.failedRequest.exhausted ? 'ai.retriesExhausted' : 'ai.requestFailed') }}</span>
+        <button class="ai-context-btn" @click="onRetryFailed">{{ t('ai.retryRequest') }}</button>
+        <button class="ai-context-btn" @click="aiStore.clearFailedRequest()">{{ t('ai.stop') }}</button>
+      </div>
+      <!-- Retry context kept alive after Stop: what had failed and how far
+           the retries got, dismissible until the next run or session switch. -->
+      <div v-if="aiStore.interruptedRetry && !aiStore.isRunning" class="ai-context-notice" role="status">
+        <span>{{ interruptedRetryLabel }}</span>
+        <button class="ai-context-btn" @click="aiStore.clearInterruptedRetry()">{{ t('common.close') }}</button>
+      </div>
+      <div v-if="aiStore.pendingCommand || aiStore.pendingQuestion || (aiStore.isRunning && !liveThinkingInBubble)" class="ai-thinking" role="status" aria-live="polite">
+        <!-- The failure that triggered the current auto-retry, shown above
+             the retry status line so the reason is visible while waiting. -->
+        <div v-if="aiStore.retryStatus?.error" class="retry-error-line">{{ aiStore.retryStatus.error }}</div>        <div class="thinking-row" :class="{ clickable: thinkingToggleVisible }" :title="thinkingToggleVisible ? t('ai.thinkingToggleHint') : undefined" @click="thinkingToggleVisible && toggleThinking()">
           <div class="thinking-text">{{ statusText }}</div>
           <span v-if="liveThinkingElapsed" class="thinking-panel-time">{{ liveThinkingElapsed }}</span>
           <span v-if="liveCompactionElapsed" class="thinking-panel-time">{{ liveCompactionElapsed }}</span>
@@ -110,6 +123,13 @@
           <div v-else class="thinking-empty">{{ t('ai.noThinkingContent') }}</div>
         </div>
       </div>
+      <!-- Queued user input: pinned to the very bottom of the transcript,
+           below the running command and the status row. -->
+      <template v-for="msg in pendingSendMessages" :key="msg.id">
+        <div @contextmenu.stop.prevent="onMessageContextMenu($event, msg.id)">
+          <AIMessage :message="msg" :search-text="searchText" />
+        </div>
+      </template>
     </div>
 
     <!-- AI messages context menu -->
@@ -153,10 +173,10 @@
               class="panel-tag"
             >
               {{ getPanelDisplayName(pid) }}
-              <button class="panel-tag-close" @click="onRemovePanelTag(pid)">&times;</button>
+              <button class="panel-tag-close" @click="onRemovePanelTag(pid)"><X :size="10" /></button>
             </span>
           </template>
-          <button class="panel-tag-add-btn" :title="t('ai.addTerminal')" @click.stop="addTagMenuRef?.toggle($event.currentTarget)">+</button>
+          <button class="panel-tag-add-btn" :title="t('ai.addTerminal')" @click.stop="addTagMenuRef?.toggle($event.currentTarget)"><Plus :size="12" /></button>
             <Menu ref="addTagMenuRef" v-model:visible="addTagMenuVisible">
               <MenuItem
                 v-for="p in availableTerminalPanels"
@@ -220,14 +240,6 @@
           </div>
         </div>
 
-        <div v-if="aiStore.queuedMessages.length" class="queued-area">
-          <div v-for="q in aiStore.queuedMessages" :key="q.id" class="queued-chip">
-            <span class="queued-text">{{ q.content }}</span>
-            <button class="queued-remove" :title="t('ai.queueRemove')" @click="aiStore.removeQueuedMessage(q.id)">
-              <X :size="'0.75rem'" />
-            </button>
-          </div>
-        </div>
         <div v-if="attachments.length" class="attachments-row">
           <div v-for="att in attachments" :key="att.id" class="attachment-chip" :title="`${att.name} · ${formatBytes(att.size)}`">
             <img v-if="att.kind === 'image'" class="attachment-thumb" :src="attachmentPreviewUrl(att)" :alt="att.name" />
@@ -361,8 +373,8 @@ import { useCommandStore } from '../stores/commandStore'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useI18n } from '../i18n'
-import { runAgent, approveTool, rejectTool, continueAgent, answerQuestion, dismissQuestion } from '../services/agent'
-import { CancelChatStream, CancelAICompaction, SaveFileDialogFiltered, WriteFileBase64, ReadLocalAttachmentFile, ClipboardGetFiles, ClipboardReadFileChunkByID } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { runAgent, compactConversation, approveTool, rejectTool, continueAgent, answerQuestion, dismissQuestion } from '../services/agent'
+import { CancelAIRequest, CancelAICompaction, SaveFileDialogFiltered, WriteFileBase64, ReadLocalAttachmentFile, ClipboardGetFiles, ClipboardReadFileChunkByID } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { AIAttachment, ExecutionMode, AIReasoningPreference, AIReasoningEffort } from '../types/ai'
 import { REASONING_EFFORTS, normalizeReasoning } from '../services/aiReasoning'
 import {
@@ -924,6 +936,10 @@ function focusInput() {
 
 const visibleMessages = computed(() => {
   return aiStore.messages.filter(m => {
+    // Pending-send bubbles render in their own block after the thinking
+    // indicator so they stay at the very bottom of the transcript, below the
+    // running command / status row (see pendingSendMessages).
+    if (m.pendingSend) return false
     if (m.role === 'tool' && m.tool_call_id) return false
     if (m.role === 'tool' && !m.tool_call_id) return true
     if (m.role !== 'assistant') return true
@@ -933,6 +949,10 @@ const visibleMessages = computed(() => {
     return m.content || m.thinking || m.tool_calls?.length || hasPending || m.needsContinue
   })
 })
+
+// Queued user input shown at the bottom of the transcript while the agent is
+// busy: after the running command and the thinking/status row, never above them.
+const pendingSendMessages = computed(() => aiStore.queuedMessages)
 
 // Index in visibleMessages after which the compaction record renders:
 // the message the last summary attempt split the history at, not the
@@ -1009,9 +1029,24 @@ function closeSearch() {
 watch(() => [searchText.value, visibleMessages.value.length], () => {
   if (searchText.value) highlightMatches()
 })
+// Notice-bar text for a retry that was interrupted by Stop: the progress
+// (N/M) plus the error that triggered it, if one was captured.
+const interruptedRetryLabel = computed(() => {
+  const r = aiStore.interruptedRetry
+  if (!r) return ''
+  const progress = t('ai.retryAttempt', { current: r.retryNumber, total: r.maxRetries })
+  return r.error ? `${progress} ${r.error}` : progress
+})
+
 const statusText = computed(() => {
   if (aiStore.pendingCommand) return t('ai.confirming')
   if (aiStore.pendingQuestion) return t('ai.awaitingAnswer')
+  if (aiStore.retryStatus) {
+    const status = aiStore.retryStatus
+    return t(status.delaySeconds > 0 ? 'ai.retryWaiting' : 'ai.retryAttempt', {
+      seconds: status.delaySeconds, current: status.retryNumber, total: status.maxRetries,
+    })
+  }
   const key = `ai.${aiStore.status}` as any
   return t(key) || t('ai.thinking')
 })
@@ -1407,13 +1442,14 @@ const hashMatchingPanels = computed(() => {
 // `/` 补全的查询串可能带参数（如 `review 修复 bug`）：首段是名字用于匹配。
 const skillNameToken = computed(() => skillQuery.value.trimStart().split(/\s+/)[0] || '')
 
-type SlashItem = { kind: 'skill' | 'command'; name: string; description: string; argumentHint?: string }
+type SlashItem = { kind: 'skill' | 'command' | 'builtin'; name: string; description: string; argumentHint?: string }
 
 const skillMatchingItems = computed<SlashItem[]>(() => {
   const q = skillNameToken.value.toLowerCase()
   const commands: SlashItem[] = commandStore.enabledCommands.map(c => ({ kind: 'command', name: c.name, description: c.description, argumentHint: c.argumentHint }))
   const skills: SlashItem[] = skillStore.enabledSkills.map(s => ({ kind: 'skill', name: s.name, description: s.description }))
-  let list = [...commands, ...skills]
+  let list: SlashItem[] = [{ kind: 'builtin', name: 'compact', description: t('ai.compactDescription') },
+    ...commands.filter(c => c.name !== 'compact'), ...skills.filter(s => s.name !== 'compact')]
   if (q) list = list.filter(i => i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q))
   return list.slice(0, 8)
 })
@@ -2066,6 +2102,22 @@ async function onSend() {
   const cmd = extractCommandFromInput()
   // F5: 显式调用 skill —— 输入框里挂了 skill tag 则注入其 L2 正文
   const skillName = extractSkillFromInput()
+  if (text === '/compact' || cmd?.name === 'compact') {
+    if (busy.value || pending.length || skillName || (cmd && cmd.args.trim())) {
+      ElMessage.info(t('ai.compactUnavailable'))
+      return
+    }
+    const originalInput = editableRef.value?.innerHTML
+    try {
+      const outcome = await compactConversation()
+      if (outcome === 'busy') { ElMessage.info(t('ai.compactUnavailable')); return }
+      if (outcome === 'noop') ElMessage.info(t('ai.compactNoop'))
+      if ((outcome === 'compacted' || outcome === 'noop') && editableRef.value?.innerHTML === originalInput) clearInput()
+    } catch (error) {
+      if (!aiStore.stopRequested) ElMessage.error(error instanceof Error ? error.message : String(error))
+    }
+    return
+  }
   if (!text && !skillName && !cmd && pending.length === 0) return
   let skillBody = ''
   if (skillName) {
@@ -2099,9 +2151,11 @@ async function onSend() {
 
   if (busy.value) {
     if (cmd) aiStore.addCommandCard(cmd.name, cmd.args)
+    if (skillName) aiStore.addSkillCard(skillName, 'explicit')
     aiStore.enqueueMessage(cmd ? '' : final, skillName || undefined, skillBody || undefined, cmd ? final : undefined, pending)
     clearInput()
     clearAttachments()
+    scrollToBottom()
     return
   }
   clearInput()
@@ -2109,6 +2163,19 @@ async function onSend() {
   scrollToBottom()
   if (cmd) aiStore.addCommandCard(cmd.name, cmd.args)
   await runAgent(cmd ? '' : final, skillName || undefined, skillBody, cmd ? final : undefined, pending)
+  scrollToBottom()
+}
+
+async function onRetryFailed() {
+  const failed = aiStore.failedRequest
+  if (!failed || busy.value) return
+  if (failed.partialOutput) {
+    try {
+      await ElMessageBox.confirm(t('ai.retryPartialWarning'), t('ai.retryRequest'), { type: 'warning' })
+    } catch { return }
+  }
+  if (aiStore.failedRequest !== failed || busy.value) return
+  await failed.retry()
   scrollToBottom()
 }
 
@@ -2122,15 +2189,13 @@ function onStop() {
       content: 'User cancelled this command.',
       tool_call_id: cmd.toolId
     })
-    aiStore.clearQueue()
     return
   }
   if (aiStore.pendingQuestion) {
     dismissQuestion()
-    aiStore.clearQueue()
     return
   }
-  CancelChatStream().catch(() => { /* ignore */ })
+  if (aiStore.activeRequestId) CancelAIRequest(aiStore.activeRequestId).catch(() => { /* ignore */ })
   if (aiStore.compactionRequestId) CancelAICompaction(aiStore.compactionRequestId).catch(() => { /* ignore */ })
   aiStore.stop()
 }
@@ -2388,10 +2453,30 @@ defineExpose({ focusInput })
   -webkit-user-select: text;
 }
 .ai-context-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
   padding: 0.5rem 0.75rem;
   color: var(--text-muted);
   font-size: 0.75rem;
   line-height: 1.5;
+}
+/* Text button for notices: .ai-action-btn is a fixed 26x26 icon button and
+   squeezes label text into a one-character column. */
+.ai-context-btn {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  padding: 0.0625rem 0.5rem;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ai-context-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 .ai-context-record-failed {
   color: var(--el-color-warning);
@@ -2401,6 +2486,15 @@ defineExpose({ focusInput })
   display: flex;
   flex-direction: column;
   padding: 0.625rem 0.875rem;
+}
+.retry-error-line {
+  /* The error that triggered the auto-retry, one compact line above the
+     retry status; wraps for long SDK/network messages. */
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--error);
+  word-break: break-all;
+  padding-bottom: 0.25rem;
 }
 .thinking-row {
   display: flex;
@@ -2490,7 +2584,7 @@ defineExpose({ focusInput })
 .ai-input {
   /* Margin (not padding) so the element box hugs the tag strip + input frame
      exactly and the focus glow traces that border, no gap around it */
-  margin: 0.75rem 0.625rem;
+  margin: 0.75rem 0.625rem 0.75rem;
   flex-shrink: 0;
   position: relative;
   border-radius: var(--radius-sm);
@@ -2501,6 +2595,9 @@ defineExpose({ focusInput })
 }
 .input-container {
   border: 1px solid var(--border-subtle);
+  /* No top edge: the tag strip sits flush on top with the same background,
+     so an internal border would draw a stray line across the composer. */
+  border-top: none;
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   /* Match the plain input background (--bg-base) so the composer reads the
      same as every other input field */
@@ -2603,7 +2700,9 @@ defineExpose({ focusInput })
   display: none;
 }
 .ai-editable {
-  padding: 0.75rem 0.625rem;
+  /* Slimmer top pad: closes the gap to the panel-tag strip above; bottom pad
+     keeps the text off the action row. */
+  padding: 0.375rem 0.625rem 0.75rem;
   font-size: 0.75rem;
   font-family: var(--font-ui);
   color: var(--text-primary);
@@ -2778,8 +2877,12 @@ defineExpose({ focusInput })
 }
 
 .ai-panel-tags {
-  padding: 0.25rem 0.75rem;
-  background: var(--bg-overlay);
+  /* Taller top pad: the tag chips sat glued to the strip's top border; the
+     bottom pad stays slim so the chips don't drift from the input below. */
+  padding: 0.5rem 0.75rem 0.25rem;
+  /* Same base as the composer body (--bg-base): the tag strip and the input
+     read as one continuous surface, separated only by the shared border. */
+  background: var(--bg-base);
   /* Top/left/right frame matching the composer below; the shared edge stays
      seamless and the whole strip+composer lights up together on focus */
   border: 1px solid var(--border-subtle);
@@ -2820,8 +2923,8 @@ defineExpose({ focusInput })
   background: none;
   border: none;
   padding: 0;
-  font-size: 0.8125rem;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
   color: var(--text-muted);
   transition: color 0.15s;
 }
@@ -2953,43 +3056,5 @@ defineExpose({ focusInput })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* Skill chip */
-.queued-area {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.5rem 0.5rem 0 0.5rem;
-}
-.queued-chip {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.25rem 0.5rem;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
-  font-family: var(--font-ui);
-  color: var(--text-secondary);
-}
-.queued-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.queued-remove {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  padding: 0;
-}
-.queued-remove:hover {
-  color: var(--text-primary);
 }
 </style>

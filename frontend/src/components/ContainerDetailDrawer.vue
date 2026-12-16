@@ -4,7 +4,7 @@
     <div class="drawer-resizer" @mousedown="onResizeStart"></div>
     <div class="detail-drawer-header">
       <span class="detail-drawer-title">{{ target?.name || '' }}</span>
-      <el-button link @click="$emit('close')"><el-icon><Close :size="'1rem'" /></el-icon></el-button>
+      <el-button link @click="$emit('close')"><el-icon size="1rem"><Close /></el-icon></el-button>
     </div>
 
     <template v-if="mode === 'detail'">
@@ -307,11 +307,6 @@ onBeforeUnmount(stopLogs)
   background: transparent;
   transition: background 0.15s ease;
 }
-.drawer-resizer:hover,
-.drawer-resizer.hint {
-  background: var(--accent, #4096ff);
-}
-
 .detail-drawer-header {
   display: flex;
   align-items: center;

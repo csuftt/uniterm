@@ -101,8 +101,8 @@ Bağlantı yönetimi, bölünmüş bölmeler, bulut eşitleme, temalar ve çoklu
 | Uzak Masaüstü | VNC | Linux sunucu uzaktan kontrolü |
 | Uzak Masaüstü | SPICE | KVM/QEMU sanal makine yönetimi |
 | Uzak Masaüstü | X11 | X Window yönlendirme |
-| Veritabanı | MySQL | MySQL protokolü: MySQL, MariaDB, TiDB ve daha fazlası |
-| Veritabanı | PostgreSQL | PostgreSQL protokolü: PostgreSQL, CockroachDB ve daha fazlası |
+| Veritabanı | MySQL | MySQL protokolü: MySQL, MariaDB, TiDB, OceanBase, Doris, StarRocks, GBase 8a, GreatSQL, GoldenDB |
+| Veritabanı | PostgreSQL | PostgreSQL protokolü: PostgreSQL, CockroachDB, KingbaseES, openGauss, Greenplum, GBase 8c, Vastbase, HighGo, Cloudberry, YugabyteDB |
 | Veritabanı | Oracle Database | Saf Go sürücüsü üzerinden Oracle Database bağlantıları |
 | Veritabanı | SQL Server | Saf Go sürücüsü üzerinden SQL Server bağlantıları |
 | Veritabanı | SQLite | Gömülü yerel veritabanı, veritabanı dosyasını açarak bağlanın |
@@ -110,6 +110,7 @@ Bağlantı yönetimi, bölünmüş bölmeler, bulut eşitleme, temalar ve çoklu
 | Veritabanı | rqlite | Raft mutabakatı ile SQLite üzerine kurulu hafif dağıtık veritabanı |
 | Veritabanı | DM (Dameng) | Saf Go sürücüsü üzerinden DM8 bağlantıları |
 | Veritabanı | GBase 8s | Saf Go sürücüsü üzerinden GBase 8s bağlantıları |
+| Veritabanı | JDBC veritabanı eklentisi | JDBC sürücüsü olan herhangi bir veritabanına bağlanın, yaygın veritabanları için yerleşik şablonlar |
 | Veritabanı | Redis | Görsel anahtar tarama ve düzenleme ile bellek içi anahtar-değer deposu |
 | Veritabanı | MongoDB | Ağaç görünümü, sorgu düzenleyici ve satır içi düzenleme ile belge veritabanı |
 | Veritabanı | Elasticsearch | Dizin ve belge yönetimli dağıtık arama ve analitik motoru |
@@ -379,6 +380,11 @@ Kod ve iyileştirme katkısında bulunan aşağıdaki kişilere ve sorun bildiri
     <td align="center"><a href="https://github.com/hshloveyy">@hshloveyy</a></td>
     <td align="center"><a href="https://github.com/Munchkin5819">@Munchkin5819</a></td>
     <td align="center"><a href="https://github.com/hehuang139">@hehuang139</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
   </tr>
 </table>
 

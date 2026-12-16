@@ -86,8 +86,15 @@ func TestCompletionCommandGBKFilter(t *testing.T) {
 	if err != nil {
 		t.Skip("bash unavailable")
 	}
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("perl unavailable: filter degrades to passthrough")
+	}
 	const token = "fg-test-gbk"
-	command := "printf 'GBK中文测试\n' | iconv -f utf-8 -t gbk; echo 中文直出"
+	// Emit raw GBK bytes via printf \xHH escapes (\xB2\xE2\xCA\xD4 is GBK for
+	// "测试") instead of shelling out to iconv, which is not shipped with Git
+	// Bash and broke the test on Windows. The filter must re-encode the invalid
+	// UTF-8 line from cp936, while the UTF-8 echo passes through untouched.
+	command := `printf '\xB2\xE2\xCA\xD4\n'; echo 中文直出`
 	wrapped, _, ok := CompletionCommand(command, "bash", "cp936", token, "\n")
 	if !ok {
 		t.Fatal("supported shell rejected")
@@ -101,7 +108,7 @@ func TestCompletionCommandGBKFilter(t *testing.T) {
 	if !done || code != 0 {
 		t.Fatalf("missing completion: %q", cleaned)
 	}
-	if !strings.Contains(string(cleaned), "GBK中文测试") || !strings.Contains(string(cleaned), "中文直出") {
+	if !strings.Contains(string(cleaned), "测试") || !strings.Contains(string(cleaned), "中文直出") {
 		t.Fatalf("filter output wrong: %q", cleaned)
 	}
 }
@@ -142,22 +149,24 @@ func TestTimeoutKeepsPartialLineAndOriginalSessionLock(t *testing.T) {
 }
 
 // The echo fallback for shells outside the known list: the acknowledgement is
-// two bare echo lines after the command. Detection must anchor on line start
-// so the terminal echo of the typed marker line (preceded by "echo ") can
-// never impersonate it, must tolerate the command's own output ending without
-// a trailing newline (the filler echo guarantees the marker's leading
-// newline), and reports no exit code.
+// two echo lines after the command (`echo ""` + `echo __UT_<token>__`). Passing
+// an explicit empty string instead of a bare `echo` avoids PowerShell's
+// interactive `Write-Output` `InputObject[0]:` prompt (#1852). Detection must
+// anchor on line start so the terminal echo of the typed marker line (preceded
+// by "echo ") can never impersonate it, must tolerate the command's own output
+// ending without a trailing newline (the filler echo guarantees the marker's
+// leading newline), and reports no exit code.
 func TestEchoFallbackCompletionForUnknownShell(t *testing.T) {
 	wire, sc, ok := CompletionCommand("uname -a", "", "", "fg-x", "\n")
 	if !ok || sc == nil || !sc.plain {
 		t.Fatalf("unknown shell must get the plain echo fallback: ok=%v sc=%v", ok, sc)
 	}
-	if want := "uname -a\necho\necho __UT_fg-x__"; wire != want {
+	if want := "uname -a\necho \"\"\necho __UT_fg-x__"; wire != want {
 		t.Fatalf("wire=%q want %q", wire, want)
 	}
 
 	// The terminal echo of the typed lines must not complete the job.
-	if _, _, done := sc.feed([]byte("$ uname -a\r\necho\r\necho __UT_fg-x__\r\n")); done {
+	if _, _, done := sc.feed([]byte("$ uname -a\r\necho \"\"\r\necho __UT_fg-x__\r\n")); done {
 		t.Fatal("typed echo impersonated the acknowledgement")
 	}
 	// A marker appearing directly after a newline is indistinguishable from a
@@ -171,13 +180,13 @@ func TestEchoFallbackCompletionForUnknownShell(t *testing.T) {
 	if done {
 		t.Fatal("completed on keep-back chunk")
 	}
-	b, code, done := sc.feed([]byte(" output\r\nECHO is on.\r\n__UT_fg-x__\r\n$ "))
+	b, code, done := sc.feed([]byte(" output\r\n\"\"\r\n__UT_fg-x__\r\n$ "))
 	cleaned = append(cleaned, b...)
 	if !done || code != -1 {
 		t.Fatalf("done=%v code=%d", done, code)
 	}
 	// The next prompt after the marker is intentionally not part of the result.
-	if string(cleaned) != "partial output\r\nECHO is on.\r\n" {
+	if string(cleaned) != "partial output\r\n\"\"\r\n" {
 		t.Fatalf("marker not stripped from output: %q", cleaned)
 	}
 
@@ -194,6 +203,46 @@ func TestEchoFallbackCompletionForUnknownShell(t *testing.T) {
 		if !done || code != -1 || string(a) != "out\r\n\n" {
 			t.Fatalf("split %d: %q %d %v", split, a, code, done)
 		}
+	}
+}
+
+// Exercises the unknown-shell echo fallback against real shells (POSIX + PowerShell
+// when installed), including a command whose output omits a trailing newline.
+// In PowerShell, a bare `echo` would prompt for InputObject[0] and fail/hang.
+func TestEchoFallbackInRealShells(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bin     string
+		args    []string
+		command string
+	}{
+		{"sh", "sh", []string{"-s"}, `printf 'partial-out'`},
+		{"bash", "bash", []string{"--noprofile", "--norc", "-s"}, `printf 'partial-out'`},
+		{"zsh", "zsh", []string{"-f", "-s"}, `printf 'partial-out'`},
+		{"powershell", "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "-"}, `[Console]::Write('partial-out')`},
+		{"pwsh", "pwsh", []string{"-NoProfile", "-NonInteractive", "-Command", "-"}, `[Console]::Write('partial-out')`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, err := exec.LookPath(tc.bin)
+			if err != nil {
+				t.Skipf("%s unavailable", tc.bin)
+			}
+			const token = "fg-fallback-real"
+			wire, sc, ok := CompletionCommand(tc.command, "", "", token, "\n")
+			if !ok || sc == nil || !sc.plain {
+				t.Fatalf("expected plain echo fallback: ok=%v sc=%v", ok, sc)
+			}
+			cmd := exec.Command(path, tc.args...)
+			cmd.Stdin = strings.NewReader(wire + "\n")
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("fallback failed in %s: %v out=%q", tc.name, err, out)
+			}
+			cleaned, code, done := sc.feed(out)
+			if !done || code != -1 || !strings.Contains(string(cleaned), "partial-out") {
+				t.Fatalf("unexpected fallback result in %s: out=%q cleaned=%q code=%d done=%v", tc.name, out, cleaned, code, done)
+			}
+		})
 	}
 }
 

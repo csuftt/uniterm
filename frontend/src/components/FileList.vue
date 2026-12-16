@@ -17,18 +17,18 @@
       <!-- History navigation: toolbar buttons in the flat (dual-pane) layout,
            menu entries in the compact (sidebar) layout. -->
       <button v-if="flatToolbar" class="filter-icon-btn" :disabled="!canBack" @click="emit('back')" :title="t('sftp.back')">
-        <el-icon><ChevronLeft :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><ChevronLeft /></el-icon>
       </button>
       <button v-if="flatToolbar" class="filter-icon-btn" :disabled="!canForward" @click="emit('forward')" :title="t('sftp.forward')">
-        <el-icon><ChevronRight :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><ChevronRight /></el-icon>
       </button>
       <button v-if="flatToolbar" class="filter-icon-btn" @click="emit('up')" :title="t('sftp.goUp')">
-        <el-icon><CornerLeftUp :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><CornerLeftUp /></el-icon>
       </button>
       <!-- View group: refresh + hidden-files visibility. -->
       <span v-if="flatToolbar" class="toolbar-divider" />
       <button class="filter-icon-btn" @click="emit('refresh')" :title="t('common.refresh')">
-        <el-icon><RefreshCw :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><RefreshCw /></el-icon>
       </button>
       <button
         v-if="flatToolbar"
@@ -37,7 +37,7 @@
         @click="toggleShowHidden"
         :title="showHidden ? t('sftp.hideHidden') : t('sftp.showHidden')"
       >
-        <el-icon><Eye :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><Eye /></el-icon>
       </button>
       <button
         v-if="flatToolbar"
@@ -50,25 +50,25 @@
       <!-- Transfer group: upload. -->
       <span v-if="flatToolbar && mode === 'remote'" class="toolbar-divider" />
       <button v-if="mode === 'remote'" class="filter-icon-btn" @click="emit('upload')" :title="t('sftp.upload')">
-        <el-icon><Upload :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><Upload /></el-icon>
       </button>
       <!-- Create group: new file / directory / link. Flat keeps every action
            on the bar, so there is no more-menu in this layout. -->
       <span v-if="flatToolbar" class="toolbar-divider" />
       <button v-if="flatToolbar" class="filter-icon-btn" @click="doNewFile" :title="t('sftp.newFile')">
-        <el-icon><FilePlus2 :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><FilePlus2 /></el-icon>
       </button>
       <button v-if="flatToolbar" class="filter-icon-btn" @click="doMkdir" :title="t('sftp.newDirectory')">
-        <el-icon><FolderPlus :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><FolderPlus /></el-icon>
       </button>
       <button v-if="flatToolbar && supportsSymlink" class="filter-icon-btn" @click="doSymlink" :title="t('sftp.newLink')">
-        <el-icon><Link :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><Link /></el-icon>
       </button>
       <!-- Host-specific toolbar actions (e.g. the files sidebar's tree-view
            toggle). The dual-pane tab passes nothing. -->
       <slot name="toolbar-extra" />
       <button v-if="!flatToolbar" class="filter-icon-btn" @click.stop="moreMenuRef?.toggle($event.currentTarget as HTMLElement)" :title="t('common.more')">
-        <el-icon><MoreHorizontal :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><MoreHorizontal /></el-icon>
       </button>
     </div>
     <PathBreadcrumb
@@ -129,18 +129,17 @@
       <el-table-column prop="name" :label="t('sftp.name')" :min-width="uiPx(nameColMinWidth)" sortable="custom" show-overflow-tooltip>
         <template #default="{ row }">
           <div class="name-cell" :draggable="true" @dragstart="onDragStart($event, row)">
-            <el-icon v-if="isSymlink(row)" class="name-icon link"><Link :size="'0.875rem'" /></el-icon>
-            <el-icon v-else-if="row.isDir" class="name-icon dir"><Folder :size="'0.875rem'" /></el-icon>
-            <el-icon v-else class="name-icon file"><File :size="'0.875rem'" /></el-icon>
+            <el-icon size="0.875rem" v-if="isSymlink(row)" class="name-icon link"><Link /></el-icon>
+            <el-icon size="0.875rem" v-else class="name-icon" :class="{ dir: row.isDir }" :style="{ color: rowTypeVisual(row).color }"><component :is="rowTypeVisual(row).icon" /></el-icon>
             <div class="name-info">
               <span class="file-name" :class="{ selected: isSelected(row) }">{{ row.name }}</span>
             </div>
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-if="columnVisible('type')" prop="type" :label="t('sftp.type')" :width="uiPx(70)" sortable="custom" show-overflow-tooltip>
+      <el-table-column v-if="columnVisible('size')" prop="size" :label="t('sftp.size')" :width="uiPx(70)" align="right" sortable="custom" show-overflow-tooltip>
         <template #default="{ row }">
-          <span class="cell-secondary">{{ fileTypeLabel(row) }}</span>
+          <span class="cell-secondary">{{ row.isDir ? '-' : formatSize(row.size) }}</span>
         </template>
       </el-table-column>
       <el-table-column v-if="columnVisible('modTime')" prop="modTime" :label="t('sftp.modified')" :width="uiPx(150)" sortable="custom" show-overflow-tooltip>
@@ -148,9 +147,9 @@
           <span class="cell-secondary">{{ formatDate(row.modTime) }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="columnVisible('size')" prop="size" :label="t('sftp.size')" :width="uiPx(70)" align="right" sortable="custom" show-overflow-tooltip>
+      <el-table-column v-if="columnVisible('type')" prop="type" :label="t('sftp.type')" :width="uiPx(70)" sortable="custom" show-overflow-tooltip>
         <template #default="{ row }">
-          <span class="cell-secondary">{{ row.isDir ? '-' : formatSize(row.size) }}</span>
+          <span class="cell-secondary">{{ fileTypeLabel(row) }}</span>
         </template>
       </el-table-column>
       <el-table-column v-if="columnVisible('permission')" :label="t('sftp.permission')" :width="uiPx(95)" show-overflow-tooltip>
@@ -208,6 +207,9 @@
             <MenuItem @click="doCopyPath">{{ t('sftp.copyPath') }}</MenuItem>
             <MenuItem v-if="showCopyPathToTerminal" @click="doCopyPathToTerminal">{{ t('sftp.copyPathToTerminal') }}</MenuItem>
           </MenuSubmenu>
+          <!-- Share link: only for backends with presigned-URL semantics (S3)
+               and only for files — directories are key prefixes, not objects. -->
+          <MenuItem v-if="supportsShareLink" @click="doShareLink">{{ t('sftp.shareLink') }}</MenuItem>
           <MenuDivider />
           <MenuItem @click="doRename">{{ t('sftp.rename') }}</MenuItem>
           <MenuItem @click="doDelete">{{ t('common.delete') }}</MenuItem>
@@ -310,7 +312,7 @@
       </MenuSubmenu>
       <MenuDivider />
       <MenuItem class="iconic" :class="{ active: showHidden }" @click="toggleShowHidden">
-        <el-icon><Eye :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><Eye /></el-icon>
         {{ showHidden ? t('sftp.hideHidden') : t('sftp.showHidden') }}
       </MenuItem>
     </Menu>
@@ -342,7 +344,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { isWebServerMode } from '../services/webSftpBridge'
-import { Folder, File, Link, RefreshCw, Eye, Upload, FilePlus2, FolderPlus, MoreHorizontal, ChevronLeft, ChevronRight, CornerLeftUp, Rows3 } from '@lucide/vue'
+import { Link, RefreshCw, Eye, Upload, FilePlus2, FolderPlus, MoreHorizontal, ChevronLeft, ChevronRight, CornerLeftUp, Rows3 } from '@lucide/vue'
+import { rowTypeVisual } from '../utils/fileTypeIcons'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
 import { joinPath } from '../composables/useFilePanel'
@@ -383,6 +386,9 @@ const props = withDefaults(defineProps<{
   /** Show the "copy path to terminal" context-menu entry — sidebar hosts only:
    *  the dual-pane tab has no terminal beside it to receive the path. */
   showCopyPathToTerminal?: boolean
+  /** Show the "share link" context-menu entry (single files only) — only for
+   *  backends that can mint presigned URLs (S3). */
+  supportsShareLink?: boolean
   breadcrumbMode?: 'local' | 'remote'
   breadcrumbPath?: string
   breadcrumbSavedPaths?: string[]
@@ -437,6 +443,7 @@ const emit = defineEmits<{
   forward: []
   up: []
   copyPathToTerminal: [text: string]
+  shareLink: [item: FileItem]
 }>()
 
 const { t, locale } = useI18n()
@@ -855,7 +862,15 @@ function isSymlink(row: FileItem): boolean {
 function formatDate(ts: string): string {
   if (!ts) return '-'
   const d = new Date(ts)
-  return d.toLocaleString()
+  // Minute precision — seconds are noise in a directory listing
+  return d.toLocaleString(undefined, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
 }
 
 function formatSize(bytes: number): string {
@@ -985,6 +1000,7 @@ async function doCopyPathToTerminal() {
 function doRename() { emit('rename', selectedItems.value[0]); ctxMenuVisible.value = false }
 function doDelete() { emit('delete', [...selectedItems.value]); ctxMenuVisible.value = false }
 function doChmod() { emit('chmod', selectedItems.value[0]); ctxMenuVisible.value = false }
+function doShareLink() { emit('shareLink', selectedItems.value[0]); ctxMenuVisible.value = false }
 function doEdit() { emit('edit', selectedItems.value[0]); ctxMenuVisible.value = false }
 function doEditExternal() { emit('editExternal', selectedItems.value[0]); ctxMenuVisible.value = false }
 function doOpenWithSystem() { emit('openWithSystem', selectedItems.value[0]); ctxMenuVisible.value = false }
@@ -1437,21 +1453,18 @@ function applyBandSelection(baseRect: DOMRect) {
   display: flex;
   flex-direction: column;
 }
-/* Entry-kind icon coloring (names stay neutral — Finder/Explorer style):
-   the folder icon renders as a filled Finder-like light-blue glyph, symlinks
-   violet, plain files muted. Text keeps --text-primary; only selection tints. */
-.name-icon.dir {
-  color: var(--info);
-}
+/* Entry-kind icon coloring (names stay neutral — Finder/Explorer style).
+   Glyph + color come from rowTypeVisual() (utils/fileTypeIcons): amber
+   folder, per-type glyphs for files. The dir fill follows the inline color
+   via currentColor so the folder renders as a translucent-filled glyph;
+   symlinks keep the violet link glyph. Text keeps --text-primary; only
+   selection tints. */
 .name-icon.dir :deep(svg) {
-  fill: var(--info);
+  fill: currentColor;
   fill-opacity: 0.35;
 }
 .name-icon.link {
   color: var(--chart-4);
-}
-.name-icon.file {
-  color: var(--text-muted);
 }
 .file-name {
   color: var(--text-primary);

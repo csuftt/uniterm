@@ -100,7 +100,7 @@
                   :db-readonly="getPanelConfig(activeTab.panelId)?.dbReadonly ?? false"
                 />
                 <RedisTabContent
-                  v-else-if="activeTab.type === 'redis'"
+                  v-else-if="activeTab.type === 'redis' || activeTab.type === 'valkey'"
                   :key="activeTab.id"
                   :session-id="getPanelSessionId(activeTab.panelId) || ''"
                   :key-separator="getPanelConfig(activeTab.panelId)?.redisKeySeparator ?? ''"
@@ -190,8 +190,7 @@
                (active view + companion sessions); collapse hides the dock. -->
           <Sidebar dock="bottom" body-id="bottom-panel-body" @collapse="uiLayout.setBottomPanelVisible(false)" />
           </div>
-          <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" />
-        </div>
+          <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" />        </div>
       </div>
     </div>
     <!-- Universal ＋ junctions: four-way grips wherever a vertical drag bar
@@ -401,7 +400,7 @@ const webBrowserTabs = computed(() => tabStore.tabs.filter(t => t.type === 'web'
 /* Tabs whose content draws its own island panels (left tree + right pane,
    or a multi-panel workspace grid): the tab-area frame would be a second
    ring around them, so it hides. */
-const FRAMELESS_TAB_TYPES = new Set(['database', 'elasticsearch', 'opensearch', 'mongodb', 'redis', 'kafka', 'pulsar', 'k8s', 'container', 'sftp'])
+const FRAMELESS_TAB_TYPES = new Set(['database', 'elasticsearch', 'opensearch', 'mongodb', 'redis', 'valkey', 'kafka', 'pulsar', 'k8s', 'container', 'sftp'])
 const tabAreaFrameless = computed(() => {
   const tab = activeTab.value
   if (!tab) return false
@@ -995,7 +994,11 @@ function onPlatformSystemShortcut(e: KeyboardEvent) {
   modPairBroken = true
   // F2 opens the active tab's rename box (issue #1336 补充说明). Renaming
   // start/settings/netscan tabs is meaningless but harmless, same as dblclick.
+  // Stand-down for the sidebar connection list (issue #1732): when the focus
+  // is there, F2 renames the selected connection inline instead — the list's
+  // own keydown handler takes it from here.
   if (isTabRenameShortcut(e)) {
+    if ((e.target as HTMLElement | null)?.closest?.('.connection-list, .search-box')) return
     const tab = tabStore.activeTab
     if (!tab) return
     e.preventDefault()
@@ -1058,6 +1061,15 @@ onMounted(async () => {
   features.load()
   connectionStore.load()
   aiStore.init()
+  // Register JDBC plugin display names for filter menus/triggers; idle so it
+  // never delays first paint (the labels are only shown in menus).
+  deferToIdle(async () => {
+    try {
+      const { JdbcGetPlugins } = await import('../bindings/github.com/ys-ll/uniterm/app')
+      const { setJDBCPluginLabels } = await import('./utils/connectionTypes')
+      setJDBCPluginLabels((await JdbcGetPlugins()) || [])
+    } catch { /* older backend without the binding */ }
+  })
   // Update check does an IPC roundtrip (GetAppInfo/isWebServerMode) and
   // schedules network requests — nothing on screen depends on it, so keep it
   // off the startup critical path.
@@ -1624,79 +1636,57 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
       }
     }
   }
-  if (tab && tab.type === 'rdp') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
+
+  // Re-check after confirmation in case the tab was already closed while the dialog was open.
+  const currentTab = tabStore.tabs.find(t => t.id === tabId)
+  if (!currentTab || currentTab.locked) return
+
+  // Tear down remote desktop clients and collect backend session IDs BEFORE
+  // removing the tab/panel so KeepAlive-cached components dispose cleanly and
+  // closing the backend WebSocket proxy can never flash a "connection failed"
+  // error overlay while the tab is closing (#1818).
+  const sessionIdsToClose: string[] = []
+  const collectSession = (pid: string) => {
+    const sid = panelStore.getPanel(pid)?.sessionId
+    if (sid) sessionIdsToClose.push(sid)
   }
-  // Close VNC session
-  if (tab && tab.type === 'vnc') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-    panelStore.disconnectVNCCache(tab.panelId)
-    panelStore.removeVNCCache(tab.panelId)
+
+  if (currentTab.type === 'rdp') {
+    window.dispatchEvent(new CustomEvent('panel:close', { detail: { panelId: currentTab.panelId } }))
+    collectSession(currentTab.panelId)
+  } else if (currentTab.type === 'vnc') {
+    window.dispatchEvent(new CustomEvent('panel:close', { detail: { panelId: currentTab.panelId } }))
+    collectSession(currentTab.panelId)
+    panelStore.disconnectVNCCache(currentTab.panelId)
+    panelStore.removeVNCCache(currentTab.panelId)
+  } else if (currentTab.type === 'spice') {
+    window.dispatchEvent(new CustomEvent('panel:close', { detail: { panelId: currentTab.panelId } }))
+    collectSession(currentTab.panelId)
+    panelStore.disconnectSPICECache(currentTab.panelId)
+    panelStore.removeSPICECache(currentTab.panelId)
+  } else if (currentTab.type === 'container') {
+    // KeepAlive may keep the component mounted, so the poll timer + backend
+    // connection in containerStore must be closed explicitly.
+    containerStore.close(currentTab.id)
+  } else if (currentTab.type === 'workspace') {
+    for (const pid of currentTab.panelIds) {
+      collectSession(pid)    }
+  } else if (
+    currentTab.type === 'database' ||
+    currentTab.type === 'redis' ||
+    currentTab.type === 'mongodb' ||
+    currentTab.type === 'elasticsearch' ||
+    currentTab.type === 'opensearch' ||
+    currentTab.type === 'valkey' ||
+    currentTab.type === 'kafka' ||
+    currentTab.type === 'pulsar' ||
+    currentTab.type === 'monitor' ||
+    currentTab.type === 'terminal' ||
+    currentTab.type === 'x11-desktop'
+  ) {
+    collectSession(currentTab.panelId)
   }
-  // Close SPICE session
-  if (tab && tab.type === 'spice') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-    panelStore.disconnectSPICECache(tab.panelId)
-    panelStore.removeSPICECache(tab.panelId)
-  }
-  // Close database session
-  if (tab && tab.type === 'database') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Close redis session
-  if (tab && (tab.type === 'redis' || tab.type === 'mongodb' || tab.type === 'elasticsearch' || tab.type === 'opensearch' || tab.type === 'kafka' || tab.type === 'pulsar')) {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Close monitor session
-  if (tab && tab.type === 'monitor') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Close container session (KeepAlive may keep the component mounted, so the
-  // poll timer + backend connection in containerStore must be closed explicitly)
-  if (tab && tab.type === 'container') {
-    containerStore.close(tab.id)
-  }
-  // Terminal sessions must be explicitly closed to terminate the connection/shell process
-  if (tab && tab.type === 'terminal') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Workspace: close each panel session
-  if (tab && tab.type === 'workspace') {
-    for (const pid of tab.panelIds) {
-      const p = panelStore.getPanel(pid)
-      if (p?.sessionId) {
-        try { await CloseSession(p.sessionId) } catch (_) {}
-      }
-    }
-  }
-  // X11 desktop session cleanup
-  if (tab && tab.type === 'x11-desktop') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
+
   const panelIds = tabStore.closeTab(tabId)
   // Dispose SSH companion sidebars (sftp/monitor) bound to these panels
   companionStore.disposeForPanels(panelIds).catch(() => {})
@@ -1714,6 +1704,12 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
       tabStore.createStartTab()
     }
   })
+
+  // Close Go-side sessions after the UI tab is gone and clients have torn down,
+  // so backend socket/TLS shutdown never stalls or flashes errors on the tab.
+  for (const sid of sessionIdsToClose) {
+    CloseSession(sid).catch(() => {})
+  }
 }
 
 async function disconnectMcpSession(tabId: string) {
@@ -2041,7 +2037,7 @@ async function reconnectDatabasePanel(panel: { id: string; sessionId: string | n
   if (!cfg) return
   // Standalone NoSQL types carry their session type in config.type; the SQL
   // family stays on the generic 'database' session.
-  const sessionType = cfg.type === 'redis' || cfg.type === 'mongodb' || cfg.type === 'elasticsearch' || cfg.type === 'opensearch' || cfg.type === 'kafka' || cfg.type === 'pulsar'
+  const sessionType = cfg.type === 'redis' || cfg.type === 'mongodb' || cfg.type === 'elasticsearch' || cfg.type === 'opensearch' || cfg.type === 'valkey' || cfg.type === 'kafka' || cfg.type === 'pulsar'
     ? cfg.type
     : 'database'
   try {
@@ -2091,8 +2087,7 @@ async function reconnectSftpPanel(panel: { id: string; sessionId: string | null;
 
 // Panel kinds whose sessions are created in connectionLauncher's database
 // family spec (shared 'database' panel type + own session kind).
-const DB_FAMILY_PANEL_TYPES = ['database', 'redis', 'mongodb', 'elasticsearch', 'opensearch', 'kafka', 'pulsar']
-
+const DB_FAMILY_PANEL_TYPES = ['database', 'redis', 'mongodb', 'elasticsearch', 'opensearch', 'valkey', 'kafka', 'pulsar']
 function onPanelReconnectEvent(e: Event) {
   const panelId = (e as CustomEvent)?.detail?.panelId
   if (!panelId) return

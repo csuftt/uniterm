@@ -80,9 +80,14 @@ export interface TerminalSettings {
   // Ctrl/Cmd + mouse wheel zooms the terminal font. Can be turned off (issue
   // #671) for scroll-sensitive mice; defaults to enabled.
   ctrlWheelZoom?: boolean
+  // Offer to type the connection password when an SSH shell shows a
+  // sudo/su/doas password prompt (always asks first). Defaults to enabled.
+  passwordPromptOffer?: boolean
   maxHistoryLines: number
   smartCompletion: boolean
-  suggestionPopup: boolean
+  // Suggestions stay silent until this many characters are on the line
+  // (issue #576). Undefined reads as 1: the pre-threshold behavior.
+  suggestionMinChars?: number
   inlineHint: boolean
   aiTranscription: boolean
   highlightEnabled: boolean
@@ -194,7 +199,17 @@ export const USER_AGENT_PRESETS: { label: string; value: string }[] = [
   { label: 'ChatGPT Desktop', value: 'ChatGPT-Desktop/1.0' },
 ]
 
+export function normalizeAIRetryCount(value?: number | null): number {
+  return Number.isInteger(value) && value! >= 0 && value! <= 10 ? value! : 5
+}
+
+export function normalizeAIRetryInterval(value?: number | null): number {
+  return Number.isInteger(value) && value! >= 0 && value! <= 3600 ? value! : 2
+}
+
 export interface AISettings {
+  retryCount?: number
+  retryIntervalSeconds?: number
   maxTurns: number
   autoCompact?: boolean
   contextTokenBudget?: number
@@ -389,6 +404,12 @@ export interface AppSettings {
   language: Language
   /** UI design baseline in px; the rem root derives from it (uiFontSize/12*16). */
   uiFontSize: number
+  /** Primary font family for the app interface; '' = built-in default stack. */
+  uiFontFamily: string
+  /** Fallback UI font for glyphs the primary lacks (e.g. CJK); '' = none. */
+  uiFallbackFont: string
+  /** Monospace font for UI code blocks/logs/addresses; '' = built-in default. */
+  uiMonoFontFamily: string
   terminal: TerminalSettings
   ai: AISettings
   keyboard: KeyboardSettings
@@ -542,10 +563,19 @@ export function monitorSectionEnabled(sections: Record<string, boolean> | undefi
 // Windows 12px design size. Mirrors index.html's pre-paint detection.
 export const DEFAULT_UI_FONT_SIZE = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 14 : 12
 
+// Default interface font stack. Must stay in sync with the `--font-ui`
+// definition in style.css (the stylesheet copy is what renders when no
+// custom families are configured).
+export const DEFAULT_UI_FONT_STACK =
+  "-apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', sans-serif"
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   language: 'system',
   uiFontSize: DEFAULT_UI_FONT_SIZE,
+  uiFontFamily: '',
+  uiFallbackFont: '',
+  uiMonoFontFamily: '',
   terminal: {
     theme: FOLLOW_APP_THEME,
     fontFamily: 'JetBrains Mono Variable',
@@ -558,7 +588,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     multilinePaste: 'confirm',
     maxHistoryLines: 2500,
     smartCompletion: true,
-    suggestionPopup: true,
+    suggestionMinChars: 1,
     inlineHint: true,
     aiTranscription: true,
     highlightEnabled: true,

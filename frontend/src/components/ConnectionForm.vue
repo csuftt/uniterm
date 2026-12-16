@@ -29,7 +29,7 @@
             :class="{ active: isSubTypeActive(st) }"
             @click="selectType(st)"
           >
-            <DbTypeIcon :type="st.type" :db-type="st.dbType" size="1.125rem" />
+            <el-icon size="1.125rem"><component :is="st.icon" /></el-icon>
             <span>{{ st.label }}</span>
           </button>
         </div>
@@ -46,7 +46,7 @@
                 :class="{ active: isSubTypeActive(st) }"
                 @click="selectType(st)"
               >
-                <DbTypeIcon :type="st.type" :db-type="st.dbType" size="1.125rem" />
+                <el-icon size="1.125rem"><component :is="st.icon" /></el-icon>
                 <span>{{ st.label }}</span>
               </button>
               <button
@@ -79,10 +79,10 @@
                   v-for="st in sqlMoreSubTypes"
                   :key="'more-' + st.type + (st.dbType || '') + (st.containerRuntime || '')"
                   class="subtype-btn"
-                  :class="{ active: isSubTypeActive(st) }"
-                  @click="selectType(st)"
+                  :class="{ active: st.type !== 'add-database' && isSubTypeActive(st) }"
+                  @click="onSubTypeClick(st)"
                 >
-                  <DbTypeIcon :type="st.type" :db-type="st.dbType" size="1.125rem" />
+                  <el-icon size="1.125rem"><component :is="st.icon" /></el-icon>
                   <span>{{ st.label }}</span>
                 </button>
               </div>
@@ -98,7 +98,7 @@
               <div class="name-group-row">
                 <el-input v-model="form.name" :placeholder="t('conn.namePlaceholder')" class="name-input" />
                 <el-tree-select
-                  v-model="selectedGroupId"
+                  v-model="selectedGroupId" filterable
                   :data="groupTreeData"
                   :render-after-expand="false"
                   check-strictly
@@ -124,7 +124,7 @@
                 </el-select>
               </el-form-item>
             </template>
-            <el-form-item v-if="form.type === 'redis'" :label="t('conn.redisMode')">
+            <el-form-item v-if="form.type === 'redis' || form.type === 'valkey'" :label="t('conn.redisMode')">
               <el-radio-group v-model="form.redisMode">
                 <el-radio-button value="standalone">{{ t('conn.redisModeStandalone') }}</el-radio-button>
                 <el-radio-button value="sentinel">{{ t('conn.redisModeSentinel') }}</el-radio-button>
@@ -239,9 +239,8 @@
                 </el-button>
               </div>
             </el-form-item>
-            <el-form-item v-if="(form.authType !== 'identity' || showsIdentityUserField) && form.type !== 'vnc' && form.type !== 'spice' && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && form.type !== 'pulsar' && !isEsApiKey && (form.type !== 'kafka' || !!form.kafkaMechanism)" :label="form.authType === 'identity' ? t('conn.identityUserOverride') : (form.type === 's3' ? 'Access Key' : t('conn.user'))">
-              <el-input v-model="form.user" :placeholder="form.authType === 'identity' ? t('conn.identityUserOverrideHint') : (form.type === 's3' ? 'Access Key ID' : t('conn.userPlaceholder'))" />
-            </el-form-item>
+            <el-form-item v-if="(form.authType !== 'identity' || showsIdentityUserField) && form.type !== 'spice' && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && form.type !== 'pulsar' && !isEsApiKey && (form.type !== 'kafka' || !!form.kafkaMechanism)" :label="form.authType === 'identity' ? t('conn.identityUserOverride') : (form.type === 's3' ? 'Access Key' : t('conn.user'))">
+              <el-input v-model="form.user" :placeholder="form.authType === 'identity' ? t('conn.identityUserOverrideHint') : (form.type === 's3' ? 'Access Key ID' : (form.type === 'vnc' ? t('conn.vncUserPlaceholder') : t('conn.userPlaceholder')))" />            </el-form-item>
             <el-form-item v-if="form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && form.authType !== 'identity' && ((form.authType === 'password') || form.type === 'vnc' || form.type === 'spice' || form.type === 'database' || form.type === 'telnet' || form.type === 'ftp' || form.type === 'smb' || form.type === 'webdav' || form.type === 's3' || form.type === 'kafka' || isElasticsearch) && (form.type !== 'kafka' || !!form.kafkaMechanism) && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb" :label="form.type === 's3' ? 'Secret Key' : (isEsApiKey ? t('conn.esApiKey') : t('conn.password'))">
               <el-input v-model="form.password" type="password" show-password :key="passwordInputKey" :placeholder="form.type === 's3' ? 'Secret Access Key' : (isEsApiKey ? t('conn.esApiKeyPlaceholder') : '')" />
             </el-form-item>
@@ -277,13 +276,13 @@
                   <div class="key-path-actions">
                     <el-tooltip :content="t('conn.selectKeyFile')" placement="top">
                       <el-button :aria-label="t('conn.selectKeyFile')" @click="selectKeyFile">
-                        <el-icon><FolderOpen :size="'1rem'" /></el-icon>
+                        <el-icon size="1rem"><FolderOpen /></el-icon>
                       </el-button>
                     </el-tooltip>
                     <span class="key-path-divider" aria-hidden="true"></span>
                     <el-tooltip :content="t('conn.useDefaultKey')" placement="top">
                       <el-button :aria-label="t('conn.useDefaultKey')" @click="useDefaultKeyPath">
-                        <el-icon><KeyRound :size="'1rem'" /></el-icon>
+                        <el-icon size="1rem"><KeyRound /></el-icon>
                       </el-button>
                     </el-tooltip>
                   </div>
@@ -293,7 +292,7 @@
             <el-form-item v-if="form.authType === 'keyText' && (form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop')" :label="t('conn.keyContent')">
               <template v-if="!keyContentRevealed">
                 <el-button size="small" @click="keyContentRevealed = true">
-                  <el-icon><Eye :size="'0.875rem'" /></el-icon>
+                  <el-icon size="0.875rem"><Eye /></el-icon>
                   <span style="margin-left: 0.25rem">{{ t('conn.keyTextReveal') }}</span>
                 </el-button>
               </template>
@@ -308,11 +307,11 @@
                 />
                 <div class="key-content-actions">
                   <el-button size="small" @click="keyContentRevealed = false">
-                    <el-icon><EyeOff :size="'0.875rem'" /></el-icon>
+                    <el-icon size="0.875rem"><EyeOff /></el-icon>
                     <span style="margin-left: 0.25rem">{{ t('conn.keyTextHide') }}</span>
                   </el-button>
                   <el-button size="small" @click="importKeyText">
-                    <el-icon><FolderOpen :size="'0.875rem'" /></el-icon>
+                    <el-icon size="0.875rem"><FolderOpen /></el-icon>
                     <span style="margin-left: 0.25rem">{{ t('conn.importFromFile') }}</span>
                   </el-button>
                 </div>
@@ -427,7 +426,7 @@
                 <el-input v-model="form.k8sConfigPath" placeholder="~/.kube/config">
                   <template #append>
                     <el-button @click="pickKubeconfigFile">
-                      <el-icon><FolderOpen :size="'1rem'" /></el-icon>
+                      <el-icon size="1rem"><FolderOpen /></el-icon>
                     </el-button>
                   </template>
                 </el-input>
@@ -436,7 +435,7 @@
               <el-form-item v-else :label="t('conn.k8sConfigInline')">
                 <template v-if="!k8sConfigRevealed">
                   <el-button size="small" @click="k8sConfigRevealed = true">
-                    <el-icon><Eye :size="'0.875rem'" /></el-icon>
+                    <el-icon size="0.875rem"><Eye /></el-icon>
                     <span style="margin-left: 0.25rem">{{ t('conn.k8sConfigReveal') }}</span>
                   </el-button>
                 </template>
@@ -449,11 +448,11 @@
                   />
                   <div class="key-content-actions">
                     <el-button size="small" @click="k8sConfigRevealed = false">
-                      <el-icon><EyeOff :size="'0.875rem'" /></el-icon>
+                      <el-icon size="0.875rem"><EyeOff /></el-icon>
                       <span style="margin-left: 0.25rem">{{ t('conn.k8sConfigHide') }}</span>
                     </el-button>
                     <el-button size="small" @click="importKubeconfigText">
-                      <el-icon><FolderOpen :size="'0.875rem'" /></el-icon>
+                      <el-icon size="0.875rem"><FolderOpen /></el-icon>
                       <span style="margin-left: 0.25rem">{{ t('conn.importFromFile') }}</span>
                     </el-button>
                   </div>
@@ -466,7 +465,7 @@
                     <el-option v-for="c in k8sContexts" :key="c.name" :value="c.name" :label="c.current ? c.name + ' (current)' : c.name" />
                   </el-select>
                   <el-button @click="reloadK8sContexts" :loading="k8sContextsLoading" :title="t('conn.k8sReloadContexts')">
-                    <el-icon><RefreshCw :size="'1rem'" /></el-icon>
+                    <el-icon size="1rem"><RefreshCw /></el-icon>
                   </el-button>
                 </div>
               </el-form-item>
@@ -565,7 +564,7 @@
               </div>
             </el-form-item>
             <div v-if="showAdvancedToggle" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
-              <el-icon class="advanced-arrow" :class="{ expanded: showAdvanced }"><ChevronRight :size="'0.875rem'" /></el-icon>
+              <el-icon size="0.875rem" class="advanced-arrow" :class="{ expanded: showAdvanced }"><ChevronRight /></el-icon>
               <span>{{ t('conn.advanced') }}</span>
             </div>
             <template v-if="showAdvanced">
@@ -683,7 +682,7 @@
                     <span class="field-hint hint-after-switch">{{ t('conn.dbReadonlyHint') }}</span>
                   </div>
                 </el-form-item>
-                <el-form-item v-if="form.type === 'redis'" :label="t('conn.redisKeySeparator')">
+                <el-form-item v-if="form.type === 'redis' || form.type === 'valkey'" :label="t('conn.redisKeySeparator')">
                   <el-input v-model="form.redisKeySeparator" style="width: 100%" />
                 </el-form-item>
                 <el-form-item v-if="isElasticsearch" :label="t('conn.esPathPrefix')">
@@ -952,7 +951,7 @@
       </el-form-item>
       <el-form-item :label="t('conn.parentGroup')">
         <el-tree-select
-          v-model="newGroupParentId"
+          v-model="newGroupParentId" filterable
           :data="groupTreeData"
           :render-after-expand="false"
           check-strictly
@@ -979,6 +978,8 @@
 <script setup lang="ts">
 import { reactive, computed, watch, ref, nextTick, onMounted } from 'vue'
 import { useConnectionStore } from '../stores/connectionStore'
+import { useTabStore } from '../stores/tabStore'
+import { usePanelStore } from '../stores/panelStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useIdentityStore } from '../stores/identityStore'
 import { useProxyStore } from '../stores/proxyStore'
@@ -987,7 +988,7 @@ import type { ConnectionConfig, PostLoginExpectStep, SSHAlgoConfig } from '../ty
 import { OpenFileDialog, OpenFileDialogFiltered, OpenPrivateKeyFile, OpenKubeconfigFile, GetPlatform, ListSerialPorts, TestConnection, GetDefaultSSHKeyPaths } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { ElInput } from 'element-plus'
 import { msg } from '../services/message'
-import { Plus, Trash2, ChevronDown, ChevronRight, ChevronUp, FolderOpen, Eye, EyeOff, RefreshCw, CircleCheck, CircleX, KeyRound, Check } from '@lucide/vue'
+import { Plus, Trash2, ChevronDown, ChevronRight, ChevronUp, FolderOpen, Eye, EyeOff, RefreshCw, CircleCheck, CircleX, KeyRound, Check, Database } from '@lucide/vue'
 import { listContexts } from '../services/k8sClient'
 import SyntaxEditor from './SyntaxEditor.vue'
 import type { K8sContextInfo } from '../types/k8s'
@@ -1004,8 +1005,8 @@ import {
 } from '../services/webSftpBridge'
 import { RDP_RESOLUTION_PRESETS } from '../utils/rdpResolutions'
 import { TAB_COLOR_OPTIONS } from '../utils/tabColors'
-import DbTypeIcon from './icons/DbTypeIcon.vue'
-import { CATEGORY_META, CATEGORY_ORDER, CONNECTION_TYPES, connectionTypeFormLabel, connectionTypeInfo, defaultPortFor } from '../utils/connectionTypes'
+import { CATEGORY_META, CATEGORY_ORDER, CONNECTION_TYPES, connectionTypeFormLabel, connectionTypeInfo, defaultPortFor, setJDBCPluginLabels } from '../utils/connectionTypes'
+import { JdbcGetPlugins } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { backendErrorText } from '../utils/backendError'
 import { isMobilePlatform, supportsLocalTerminal } from '../utils/platform'
@@ -1015,6 +1016,8 @@ import type { Proxy } from '../types/proxy'
 const { t } = useI18n()
 const connectionStore = useConnectionStore()
 const settingsStore = useSettingsStore()
+const tabStore = useTabStore()
+const panelStore = usePanelStore()
 const identityStore = useIdentityStore()
 const proxyStore = useProxyStore()
 
@@ -1065,6 +1068,30 @@ const categories = computed(() => CATEGORY_ORDER.map(key => ({
   icon: CATEGORY_META[key].icon,
 })))
 
+// Configured JDBC plugins register database types at runtime (dbType
+// "jdbc_<id>"); the form appends them to the SQL "more" grid.
+const jdbcPlugins = ref<{ dbType: string; name: string; defaultPort?: number }[]>([])
+// In server mode the form hides plugin management surfaces (jars are
+// provisioned on the host by the operator); pre-configured plugin types above
+// stay selectable. `webServerMode` is declared near the top of setup.
+
+// JDBC plugins are re-fetched every time this dialog opens: the
+// form component stays mounted for the app lifetime, so an onMounted-only
+// fetch would never see plugins configured after launch.
+async function reloadJdbcPlugins() {
+  try {
+    type JdbcPluginInfo = { dbType: string; name: string; defaultPort?: number }
+    const plugins = ((await JdbcGetPlugins()) || []) as JdbcPluginInfo[]
+    jdbcPlugins.value = plugins
+    setJDBCPluginLabels(plugins)
+  } catch (e) {
+    // Web/server deployments or older backends without the binding: skip.
+    console.error('load jdbc plugins:', e)
+  }
+}
+
+onMounted(reloadJdbcPlugins)
+
 const allSubTypes = computed((): Record<string, SubTypeInfo[]> => {
   const groups: Record<string, SubTypeInfo[]> = {}
   for (const cat of CATEGORY_ORDER) groups[cat] = []
@@ -1086,6 +1113,21 @@ const allSubTypes = computed((): Record<string, SubTypeInfo[]> => {
       icon: info.icon,
       pinned: !!info.formPinned,
     })
+  }
+  // Configured JDBC plugins appear as extra SQL subtypes (Database icon, SQL
+  // category) once configured in settings. Mobile skips them entirely: the
+  // JVM bridge child process never runs there, so plugin connections could
+  // never be opened.
+  if (!isMobilePlatform()) {
+    for (const pl of jdbcPlugins.value) {
+      groups.sql.push({
+        type: 'database',
+        dbType: pl.dbType,
+        label: pl.name,
+        icon: Database,
+        pinned: false,
+      })
+    }
   }
   return groups
 })
@@ -1164,10 +1206,23 @@ const sqlMoreSubTypes = computed(() => {
   if (category.value !== 'sql' || !sqlTypesExpanded.value) return []
   const shown = new Set(sqlPinnedRow.value.map(st => st.dbType))
   const q = sqlTypeFilter.value.trim().toLowerCase()
-  return currentSubTypes.value
+  const list = currentSubTypes.value
     .filter(st => !shown.has(st.dbType))
     .filter(st => q === '' || st.label.toLowerCase().includes(q) || (st.dbType || '').toLowerCase().includes(q))
     .sort((a, b) => a.label.localeCompare(b.label))
+  // Sentinel action entry (not a selectable type): opens the database plugin
+  // settings so JDBC-driver-only databases can be added from here. Hidden on
+  // mobile (no JVM bridge) and in server mode — plugin management lives on
+  // the host, not in the UI.
+  if (!isMobilePlatform() && !webServerMode.value) {
+    list.push({
+      type: 'add-database',
+      label: t('db.addDatabase'),
+      icon: Plus,
+      pinned: false,
+    })
+  }
+  return list
 })
 
 function isSubTypeActive(st: SubTypeInfo): boolean {
@@ -1178,6 +1233,31 @@ function isSubTypeActive(st: SubTypeInfo): boolean {
     return form.type === 'container' && form.containerRuntime === st.containerRuntime
   }
   return form.type === st.type
+}
+
+function onSubTypeClick(st: SubTypeInfo) {
+  if (st.type === 'add-database') {
+    // Jump to the plugin settings and close this dialog: the user is leaving
+    // to configure a plugin, not picking a type to fill in.
+    openDatabasePluginSettings()
+    visible.value = false
+    return
+  }
+  selectType(st)
+}
+
+// Jump to settings → 数据库插件 (same tab-reuse logic as App.openSettings).
+function openDatabasePluginSettings() {
+  const existingTab = tabStore.tabs.find(t => t.type === 'settings')
+  if (existingTab) {
+    tabStore.setActiveTab(existingTab.id)
+  } else {
+    const panel = panelStore.createPanel(null, 'settings')
+    panelStore.updateTitle(panel.id, t('settings.title'))
+    const tab = tabStore.createTab('settings', t('settings.title'), panel.id)
+    panelStore.movePanelToTab(panel.id, tab.id)
+  }
+  settingsStore.activeCategory = 'jdbc-plugins'
 }
 
 function selectType(st: SubTypeInfo) {
@@ -1241,7 +1321,7 @@ const showAdvanced = ref(false)
 
 // Connection types that support the "test connection" button (issue #377).
 // local/serial/mosh/vnc/rdp/spice/x11-desktop don't have a non-interactive probe.
-const TESTABLE_TYPES = ['ssh', 'telnet', 'ftp', 'sftp', 'scp', 's3', 'webdav', 'smb', 'database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'kafka', 'pulsar', 'k8s', 'container', 'tcp', 'rdp', 'vnc', 'spice', 'x11-desktop']
+const TESTABLE_TYPES = ['ssh', 'telnet', 'ftp', 'sftp', 'scp', 's3', 'webdav', 'smb', 'database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'valkey', 'kafka', 'pulsar', 'k8s', 'container', 'tcp', 'rdp', 'vnc', 'spice', 'x11-desktop']
 // Test-connection result state: 'checking' shows a spinner; 'success'/'error'
 // keep a colored status icon on the button until the next test or a reopen.
 const testStatus = ref<'idle' | 'checking' | 'success' | 'error'>('idle')
@@ -1298,6 +1378,13 @@ const emit = defineEmits<{
 const visible = computed({
   get: () => props.modelValue,
   set: (v) => emit('update:modelValue', v)
+})
+
+// Re-fetch enabled JDBC plugins on every dialog open: the form component
+// stays mounted for the app lifetime, so an onMounted-only fetch would never
+// see plugins configured after launch.
+watch(visible, (v) => {
+  if (v) reloadJdbcPlugins()
 })
 
 // Dismissal bookkeeping: close routed through save/connect/connectOnly is
@@ -1405,7 +1492,7 @@ const showAdvancedToggle = computed(() =>
 )
 
 const isRedisSentinel = computed(() =>
-  form.type === 'redis' && form.redisMode === 'sentinel'
+  (form.type === 'redis' || form.type === 'valkey') && form.redisMode === 'sentinel'
 )
 const isElasticsearch = computed(() =>
   form.type === 'elasticsearch' || form.type === 'opensearch'
@@ -1557,12 +1644,12 @@ const hasFileStartPaths = computed(() =>
 
 // Identity (密钥库) auth extends beyond the SSH family (issues #1389/#1440):
 // every protocol that authenticates with a username+password pair can
-// reference a password-type identity. VNC/SPICE are password-only protocols
-// (no username concept), so they hide the user-override field. SQLite/rqlite
+// reference a password-type identity. VNC can use a username for macOS account
+// login; SPICE hides the user-override field. SQLite/rqlite
 // carry no credentials at all. Key-type identities only make sense for the
 // SSH family — the identity select filters to password entries elsewhere.
-const IDENTITY_USERLESS_TYPES = ['vnc', 'spice']
-const IDENTITY_EXTRA_TYPES = ['rdp', 'telnet', 'ftp', 'smb', 'webdav', 's3', 'vnc', 'spice', 'redis', 'mongodb', 'elasticsearch', 'opensearch']
+const IDENTITY_USERLESS_TYPES = ['spice']
+const IDENTITY_EXTRA_TYPES = ['rdp', 'telnet', 'ftp', 'smb', 'webdav', 's3', 'vnc', 'spice', 'redis', 'mongodb', 'elasticsearch', 'opensearch', 'valkey']
 const supportsIdentityAuth = computed(() => {
   if (isSSHAlgoType.value) return true
   if (form.type === 'database') return form.dbType !== 'sqlite' && form.dbType !== 'rqlite'
@@ -1587,7 +1674,7 @@ const advGroupNetwork = computed(() =>
   showProxy.value || showTunnel.value
 )
 const advGroupProtocol = computed(() =>
-  ['database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'ftp', 'vnc', 'telnet', 'mosh', 'rdp', 'local', 'wsl',
+  ['database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'valkey', 'ftp', 'vnc', 'telnet', 'mosh', 'rdp', 'local', 'wsl',
    's3', 'smb', 'webdav', 'container', 'local-file', 'wsl-file'].includes(form.type) ||
   isSSHAlgoType.value
 )
@@ -1911,7 +1998,8 @@ watch(() => form.type, (newType) => {
 watch(() => form.dbType, (newType) => {
   if (isEdit.value) return
   const port = defaultPortFor('database', newType)
-  if (port !== undefined) form.port = port
+    ?? jdbcPlugins.value.find(p => p.dbType === newType)?.defaultPort
+  if (port) form.port = port
   // SQLite is file-backed and carries no port or tunnel.
   if (newType === 'sqlite') {
     form.port = 0
@@ -2358,7 +2446,7 @@ function normalizeForm(): ConnectionConfig {
   if (!(normalized.type === 'database' || normalized.type === 'mongodb' || normalized.type === 'redis' || normalized.type === 'elasticsearch' || normalized.type === 'opensearch')) {
     normalized.dbReadonly = false
   }
-  const redisSentinel = normalized.type === 'redis' && normalized.redisMode === 'sentinel'
+  const redisSentinel = (normalized.type === 'redis' || normalized.type === 'valkey') && normalized.redisMode === 'sentinel'
   if (redisSentinel) {
     if (!normalized.redisSentinels?.trim()) throw new Error(t('conn.redisSentinelsRequired'))
     if (!normalized.redisMasterName?.trim()) throw new Error(t('conn.redisMasterNameRequired'))

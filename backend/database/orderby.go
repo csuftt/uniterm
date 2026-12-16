@@ -44,7 +44,7 @@ func InjectOrderBy(p Provider, sqlStr, column string, desc bool) (string, error)
 	if body == "" {
 		return "", fmt.Errorf("nothing to sort: the statement is empty")
 	}
-	quoted := p.Quote(column)
+	quoted := p.Dialect().Quote(column)
 	dir := "ASC"
 	if desc {
 		dir = "DESC"

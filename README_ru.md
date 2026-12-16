@@ -101,8 +101,8 @@
 | Удалённый рабочий стол | VNC | Удалённое управление серверами Linux |
 | Удалённый рабочий стол | SPICE | Управление виртуальными машинами KVM/QEMU |
 | Удалённый рабочий стол | X11 | Проброс X Window |
-| Базы данных | MySQL | Протокол MySQL: MySQL, MariaDB, TiDB и другие |
-| Базы данных | PostgreSQL | Протокол PostgreSQL: PostgreSQL, CockroachDB и другие |
+| Базы данных | MySQL | Протокол MySQL: MySQL, MariaDB, TiDB, OceanBase, Doris, StarRocks, GBase 8a, GreatSQL, GoldenDB |
+| Базы данных | PostgreSQL | Протокол PostgreSQL: PostgreSQL, CockroachDB, KingbaseES, openGauss, Greenplum, GBase 8c, Vastbase, HighGo, Cloudberry, YugabyteDB |
 | Базы данных | Oracle Database | Подключение к Oracle Database через чистый драйвер на Go |
 | Базы данных | SQL Server | Подключение к SQL Server через чистый драйвер на Go |
 | Базы данных | SQLite | Встроенная локальная база данных, подключение путём открытия файла базы данных |
@@ -110,6 +110,7 @@
 | Базы данных | rqlite | Лёгкая распределённая СУБД на основе SQLite с консенсусом Raft |
 | Базы данных | DM (Dameng) | Подключение к DM8 через чистый драйвер на Go |
 | Базы данных | GBase 8s | Подключение к GBase 8s через чистый драйвер на Go |
+| Базы данных | Плагин баз данных JDBC | Подключение к любой базе данных с JDBC-драйвером, встроенные шаблоны для распространённых СУБД |
 | Базы данных | Redis | Хранилище «ключ–значение» в памяти с визуальным просмотром и редактированием ключей |
 | Базы данных | MongoDB | Документная база данных с просмотром в виде дерева, редактором запросов и редактированием на месте |
 | Базы данных | Elasticsearch | Распределённый поисковый и аналитический движок с управлением индексами и документами |
@@ -379,6 +380,11 @@ uniTerm/
     <td align="center"><a href="https://github.com/hshloveyy">@hshloveyy</a></td>
     <td align="center"><a href="https://github.com/Munchkin5819">@Munchkin5819</a></td>
     <td align="center"><a href="https://github.com/hehuang139">@hehuang139</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
   </tr>
 </table>
 

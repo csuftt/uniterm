@@ -31,7 +31,7 @@
         aria-label="uniTerm"
         title="uniTerm"
       >
-        <img src="/favicon.png" alt="" draggable="false" />
+        <img src="/favicon.svg" alt="" draggable="false" />
       </div>
       <button
         v-for="key in stripVisibleKeys"
@@ -48,7 +48,7 @@
         @contextmenu.prevent.stop="onTabContextMenu($event, key)"
         @click="onTabClick(key)"
       >
-        <el-icon><component :is="PANEL_VIEW_ICONS[key]" :size="iconSize" /></el-icon>
+        <el-icon :size="iconSize"><component :is="PANEL_VIEW_ICONS[key]" /></el-icon>
         <span v-if="showTabLabel(key)" class="dock-tab-label">{{ t(tabTitleKey(key)) }}</span>
       </button>
       <span class="dock-strip-spacer" />
@@ -63,7 +63,7 @@
           :title="t('common.more')"
           @click.stop="toggleMoreMenu($event)"
         >
-          <el-icon><MoreHorizontal :size="'0.875rem'" /></el-icon>
+          <el-icon size="0.875rem"><MoreHorizontal /></el-icon>
         </button>
         <Menu ref="moreMenuRef" v-model:visible="moreMenuVisible">
           <!-- ① Folded-out tabs (rule ②③): icon + name, same as clicking
@@ -163,7 +163,7 @@
           <MenuItem iconic @click="hideActivePanel">{{ t('sidebar.hidePanel') }}</MenuItem>
         </Menu>
         <button class="icon-btn" @click="emit('collapse')" :title="t('common.collapse')">
-          <el-icon><X :size="'0.875rem'" /></el-icon>
+          <el-icon size="0.875rem"><X /></el-icon>
         </button>
       </div>
     </div>
@@ -184,7 +184,7 @@
             class="empty-chip"
             @click="uiLayout.movePanel(key, dock, Number.MAX_SAFE_INTEGER)"
           >
-            <el-icon><component :is="PANEL_VIEW_ICONS[key]" :size="'0.75rem'" /></el-icon>
+            <el-icon size="0.75rem"><component :is="PANEL_VIEW_ICONS[key]" /></el-icon>
             {{ t(tabTitleKey(key)) }}
           </button>
         </div>
@@ -204,7 +204,7 @@
             class="empty-chip"
             @click="uiLayout.movePanel(key, dock, Number.MAX_SAFE_INTEGER)"
           >
-            <el-icon><component :is="PANEL_VIEW_ICONS[key]" :size="'0.75rem'" /></el-icon>
+            <el-icon size="0.75rem"><component :is="PANEL_VIEW_ICONS[key]" /></el-icon>
             {{ t(tabTitleKey(key)) }}
           </button>
         </div>

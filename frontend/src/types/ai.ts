@@ -1,6 +1,6 @@
 export type ExecutionMode = 'confirm_all' | 'confirm_write' | 'confirm_dangerous' | 'bypass'
 
-export type AIAgentStatus = 'thinking' | 'outputting' | 'executing' | 'confirming' | 'compacting'
+export type AIAgentStatus = 'thinking' | 'outputting' | 'executing' | 'confirming' | 'compacting' | 'retrying'
 
 export type AIReasoningEffort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -72,6 +72,12 @@ export interface AIMessage {
   skillSource?: string     // 'explicit' | 'auto'
   commandName?: string     // 显式调用的 command 名（对话卡片渲染用）
   commandArgs?: string
+  pendingSend?: boolean    // queued while busy: rendered as a user bubble, promoted to a real turn at the next boundary
+  pendingMeta?: {          // skill/command context carried by a pendingSend message, applied on drain
+    skillName?: string
+    skillBody?: string
+    commandBody?: string
+  }
 }
 
 export interface AISession {
@@ -92,6 +98,7 @@ export interface AISession {
 }
 
 export interface AIContextSummary {
+  source?: 'manual'
   version: 1
   content: string
   throughMessageId: string

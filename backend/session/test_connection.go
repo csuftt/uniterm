@@ -68,12 +68,17 @@ func ProbeConnection(config ConnectionConfig) (string, error) {
 		return probeKafka(config)
 	case "pulsar":
 		return probePulsar(config)
+	case "valkey":
+		// Valkey shares the Redis RESP protocol surface.
+		return probeRedis(config)
 	case "database":
 		// redis/mongodb/elasticsearch are stored as type "database" with a
 		// dbType discriminator (mirroring the SQL family). Route them to their
 		// dedicated probes; the rest go through the SQL provider registry.
 		switch config.DBType {
 		case "redis":
+			return probeRedis(config)
+		case "valkey":
 			return probeRedis(config)
 		case "mongodb":
 			return probeMongo(config)
@@ -176,8 +181,6 @@ func probeFTP(config ConnectionConfig) (string, error) {
 	if encryption == "" {
 		encryption = "none"
 	}
-	tlsConfig := &tls.Config{InsecureSkipVerify: config.FtpSkipVerify}
-
 	dialOpts := []ftp.DialOption{ftp.DialWithTimeout(30 * time.Second)}
 	if config.Proxy != nil {
 		dialOpts = append(dialOpts, ftp.DialWithDialFunc(func(network, address string) (net.Conn, error) {
@@ -189,9 +192,9 @@ func probeFTP(config ConnectionConfig) (string, error) {
 	var err error
 	switch encryption {
 	case "required":
-		conn, err = ftp.Dial(addr, append(dialOpts, ftp.DialWithExplicitTLS(tlsConfig))...)
+		conn, err = ftp.Dial(addr, ftpDialOptionsWithExplicitTLS(dialOpts, config)...)
 	case "auto":
-		conn, err = ftp.Dial(addr, append(dialOpts, ftp.DialWithExplicitTLS(tlsConfig))...)
+		conn, err = ftp.Dial(addr, ftpDialOptionsWithExplicitTLS(dialOpts, config)...)
 		if err != nil {
 			conn, err = ftp.Dial(addr, dialOpts...)
 		}

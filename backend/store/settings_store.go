@@ -34,6 +34,9 @@ type TerminalSettings struct {
 	InlineHint       *bool  `json:"inlineHint"`
 	AiTranscription  *bool  `json:"aiTranscription"`
 	HighlightEnabled *bool  `json:"highlightEnabled"`
+	// SuggestionMinChars: suggestions stay silent until this many characters
+	// are on the line (issue #576). 0/absent reads as 1 on the frontend.
+	SuggestionMinChars int `json:"suggestionMinChars,omitempty"`
 	// CursorBlink controls xterm.js's cursor blink. Pointer + omitempty so
 	// settings.json written by older builds (which lack this field) still
 	// load; the frontend falls back to `true` when nil, matching the
@@ -44,6 +47,10 @@ type TerminalSettings struct {
 	// load; the frontend defaults to `true` when nil, preserving the existing
 	// behaviour (issue #671 lets users disable it for scroll-sensitive mice).
 	CtrlWheelZoom *bool `json:"ctrlWheelZoom,omitempty"`
+	// PasswordPromptOffer shows the "fill password" offer when an SSH shell
+	// prints a sudo/su/doas password prompt. Pointer + omitempty so older
+	// settings.json files still load; the frontend defaults to true when nil.
+	PasswordPromptOffer *bool `json:"passwordPromptOffer,omitempty"`
 	// SessionLogDir overrides the default directory used for session
 	// output logs (issue #227). Empty means: use the OS-appropriate
 	// default under ~/Documents/uniTerm/logs.
@@ -175,10 +182,12 @@ type AIModelConfig struct {
 }
 
 type AISettings struct {
-	MaxTurns           *int   `json:"maxTurns"`
-	AutoCompact        *bool  `json:"autoCompact,omitempty"`
-	ContextTokenBudget int    `json:"contextTokenBudget,omitempty"`
-	SummaryModelID     string `json:"summaryModelId,omitempty"`
+	RetryCount           *int   `json:"retryCount,omitempty"`
+	RetryIntervalSeconds *int   `json:"retryIntervalSeconds,omitempty"`
+	MaxTurns             *int   `json:"maxTurns"`
+	AutoCompact          *bool  `json:"autoCompact,omitempty"`
+	ContextTokenBudget   int    `json:"contextTokenBudget,omitempty"`
+	SummaryModelID       string `json:"summaryModelId,omitempty"`
 	// UserMessageStyle controls how user messages render in the AI panel:
 	// "" (plain, default) keeps the shared left-aligned full-width layout,
 	// "bubble" right-aligns a content-sized chat bubble (issue #1478).
@@ -254,11 +263,27 @@ type AppSettings struct {
 	// omitempty so settings.json written by older builds still loads; nil
 	// means "use the platform default" (14 on macOS, 12 elsewhere). Stored
 	// per device on purpose — settings.json is not synced.
-	UiFontSize      *int                  `json:"uiFontSize,omitempty"`
-	Terminal        TerminalSettings      `json:"terminal"`
-	AI              AISettings            `json:"ai"`
-	Keyboard        map[string]KeyBinding `json:"keyboard"`
-	AutoCheckUpdate *bool                 `json:"autoCheckUpdate"`
+	UiFontSize *int `json:"uiFontSize,omitempty"`
+	// UiFontFamily is the primary font family shown across the app interface
+	// (a single family name picked from GetAllFonts, applied as the --font-ui
+	// CSS variable). Pointer + omitempty so settings.json written by older
+	// builds still loads; nil/empty means "use the built-in default stack".
+	// Stored per device on purpose — settings.json is not synced.
+	UiFontFamily *string `json:"uiFontFamily,omitempty"`
+	// UiFallbackFont fills in glyphs the UI font lacks (typically CJK).
+	// Same semantics as UiFontFamily; nil/empty means none.
+	UiFallbackFont *string `json:"uiFallbackFont,omitempty"`
+	// UiMonoFontFamily is the monospace font shown in UI code blocks, log
+	// output, host addresses and other --font-mono surfaces (a single family
+	// name picked from GetAllFonts). Pointer + omitempty so settings.json
+	// written by older builds still loads; nil/empty means "use the built-in
+	// default" (JetBrains Mono Variable). Stored per device on purpose —
+	// settings.json is not synced.
+	UiMonoFontFamily *string               `json:"uiMonoFontFamily,omitempty"`
+	Terminal         TerminalSettings      `json:"terminal"`
+	AI               AISettings            `json:"ai"`
+	Keyboard         map[string]KeyBinding `json:"keyboard"`
+	AutoCheckUpdate  *bool                 `json:"autoCheckUpdate"`
 	// UpdateSource selects where update checks and downloads come from:
 	// "auto" (default, picks by UI language with fallback), "github" or
 	// "gitee" (domestic mirror). Pointer + omitempty so settings.json written
@@ -404,6 +429,8 @@ func (s *SettingsStore) save(settings AppSettings, force bool) error {
 	copy(models, settings.AI.Models)
 
 	settings.AI.Models = models
+	settings.AI.RetryCount = normalizeAIRetryValue(settings.AI.RetryCount, defaultAIRetryCount, 10)
+	settings.AI.RetryIntervalSeconds = normalizeAIRetryValue(settings.AI.RetryIntervalSeconds, defaultAIRetryInterval, 3600)
 	// Shared Save envelope (filestore.go): hash-skip, encrypt, atomic write.
 	skip := s.lastSavedHash
 	if force {
@@ -435,6 +462,14 @@ func (s *SettingsStore) Load() (AppSettings, error) {
 		return AppSettings{}, err
 	}
 	needsSave := res.Plaintext > 0 // legacy plaintext — re-save will encrypt
+	if retryCount := normalizeAIRetryValue(settings.AI.RetryCount, defaultAIRetryCount, 10); settings.AI.RetryCount != retryCount {
+		settings.AI.RetryCount = retryCount
+		needsSave = true
+	}
+	if interval := normalizeAIRetryValue(settings.AI.RetryIntervalSeconds, defaultAIRetryInterval, 3600); settings.AI.RetryIntervalSeconds != interval {
+		settings.AI.RetryIntervalSeconds = interval
+		needsSave = true
+	}
 	// Default autoCheckUpdate to true if not present
 	if settings.AutoCheckUpdate == nil {
 		settings.AutoCheckUpdate = boolPtr(true)
@@ -514,13 +549,26 @@ func defaultUiFontSize() int {
 	return 12
 }
 
-const defaultMaxTurns = 20
+const (
+	defaultMaxTurns        = 20
+	defaultAIRetryCount    = 5
+	defaultAIRetryInterval = 2
+)
+
+func normalizeAIRetryValue(value *int, fallback, maximum int) *int {
+	if value == nil || *value < 0 || *value > maximum {
+		return intPtr(fallback)
+	}
+	return value
+}
 
 // defaultAISettings is the seed AI block for a fresh settings.json. Shared
 // with AIConfigStore so the settings and ai.json defaults can never drift.
 func defaultAISettings() AISettings {
 	return AISettings{
-		MaxTurns: intPtr(defaultMaxTurns),
+		RetryCount:           intPtr(defaultAIRetryCount),
+		RetryIntervalSeconds: intPtr(defaultAIRetryInterval),
+		MaxTurns:             intPtr(defaultMaxTurns),
 		Models: []AIModelConfig{
 			{
 				ID:       "model-default",
@@ -537,7 +585,8 @@ func defaultAISettings() AISettings {
 // defaultAIConfig mirrors defaultAISettings for the standalone ai.json file.
 func defaultAIConfig() AIStoreData {
 	ai := defaultAISettings()
-	return AIStoreData{MaxTurns: ai.MaxTurns, Models: ai.Models}
+	return AIStoreData{MaxTurns: ai.MaxTurns, Models: ai.Models,
+		RetryCount: ai.RetryCount, RetryIntervalSeconds: ai.RetryIntervalSeconds}
 }
 
 func defaultKeyboard() map[string]KeyBinding {

@@ -195,7 +195,7 @@
           <el-input v-model="newSchemaName" :placeholder="defaultSchema" />
         </el-form-item>
         <el-form-item :label="t('db.databases')">
-          <el-select v-model="newSchemaTargetDb" style="width:100%">
+          <el-select v-model="newSchemaTargetDb" filterable style="width:100%">
             <el-option v-for="t in newSchemaTargets" :key="t" :label="t" :value="t" />
           </el-select>
         </el-form-item>
@@ -215,7 +215,7 @@
           <el-input v-model="newTableName" />
         </el-form-item>
         <el-form-item :label="t('db.databases')">
-          <el-select v-model="newTableDb" style="width:100%">
+          <el-select v-model="newTableDb" filterable style="width:100%">
             <el-option v-for="t in newTableTargets" :key="t" :label="t" :value="t" />
           </el-select>
         </el-form-item>
@@ -1628,6 +1628,11 @@ async function onCreateTable() {
 .db-header.selected {
   background: var(--bg-hover);
 }
+/* Selected ring only in background-image mode: the translucent wash reads
+   faintly over the wallpaper, so the frame carries the selection there. */
+.app-container.has-bg .db-header.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .db-arrow {
   width: 0.75rem;
   flex-shrink: 0;
@@ -1663,6 +1668,10 @@ async function onCreateTable() {
 }
 .table-item.selected {
   background: var(--bg-hover);
+}
+/* Selected ring only in background-image mode (see .db-header.selected). */
+.app-container.has-bg .table-item.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .table-icon-spacer {
   width: 1.875rem;

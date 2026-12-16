@@ -18,7 +18,6 @@
          (sidebar toggle on the left). The brand mark is not part of this
          strip: it sits at the head of the left dock's strip, and App reads
          showBrandMark below for that. -->
-
     <!-- Split toggle layout: the sidebar toggle sits at the header's left
          edge (the pre-v2 position); the bottom/right toggles stay on the
          right. Selected by right-clicking any toggle button. -->

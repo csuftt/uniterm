@@ -142,6 +142,19 @@
       @remove="(id: string) => suggestions.removeHistoryCommandById(id)"
     />
 
+    <!-- sudo/su password prompt offer (password stays in the backend) -->
+    <PasswordPromptOffer
+      :offer="passwordOffer.offer.value"
+      :assessment="passwordOffer.assessment.value"
+      :shortcut-label="passwordOffer.shortcutLabel.value"
+      :busy="passwordOffer.busy.value"
+      :saved-credentials="passwordOffer.savedCredentials.value"
+      :can-fill-connection="passwordOffer.canFillConnection.value"
+      :shortcut-target="passwordOffer.shortcutTarget.value"
+      @fill="(id?: string) => { passwordOffer.fill(id); terminal?.focus() }"
+      @dismiss="passwordOffer.dismiss(); terminal?.focus()"
+    />
+
     <!-- Zmodem transfer panel -->
     <ZmodemTransfer :session-id="props.sessionId || ''" @cancel="onZmodemCancel" />
 
@@ -228,6 +241,9 @@ import { useZmodemStore } from '../stores/zmodemStore'
 import ZmodemTransfer from './ZmodemTransfer.vue'
 import TerminalScreenPreview from './TerminalScreenPreview.vue'
 import RecordList from './RecordList.vue'
+import PasswordPromptOffer from './PasswordPromptOffer.vue'
+import { usePasswordPromptOffer } from '../composables/usePasswordPromptOffer'
+import { commandFromScreenLine } from '../services/passwordPrompt'
 import { getSessionRecorder, maybeWarnSensitive } from '../services/terminalRecorder'
 import { Events } from '@wailsio/runtime'
 import type { ISearchOptions } from '@xterm/addon-search'
@@ -245,6 +261,13 @@ const props = defineProps<{
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent)
 
 const settingsStore = useSettingsStore()
+
+// sudo/su/doas password offer: the backend spots the prompt, the user decides.
+const passwordOffer = usePasswordPromptOffer({
+  sessionId: () => props.sessionId ?? undefined,
+  enabled: () => props.mode === 'ssh' && settingsStore.settings.terminal.passwordPromptOffer !== false,
+  isMac,
+})
 
 // Human-readable keybinding for a shortcut action ('' when unset), used to show
 // the current shortcut hint in the terminal right-click context menu. Reactive
@@ -822,19 +845,35 @@ async function applySuggestion(item: ReturnType<typeof suggestions.getSelectedIt
     return
   }
 
-  if (item.type === 'ai-result' || item.type === 'history' || item.type === 'quick-command') {
+  if (item.type === 'ai-result' || item.type === 'history' || item.type === 'quick-command' || item.type === 'completion') {
+    // Accepting a built-in completion also types the separating space, so the
+    // next level of the command tree (subcommands, options) pops right up —
+    // the same chain "docker " → "docker compose " → "docker compose up "
+    // that shells' own completion gives. The space lives in the accepted
+    // line, never in the candidate: the ghost hint and the popup row should
+    // not end in a dim trailing blank.
+    const accepted = item.type === 'completion' ? item.value + ' ' : item.value
     const typed = terminalInput.lineBuffer.value
-    if (terminalInput.isAtLineEnd() && item.value.startsWith(typed)) {
+    if (terminalInput.isAtLineEnd() && accepted.startsWith(typed)) {
       // The common case, and the one behind the inline hint: the suggestion
       // only continues what is already on the line. Send the tail alone — no
       // line editing at all, so no "^U" and no duplicated prefix.
-      const suffix = item.value.slice(typed.length)
+      const suffix = accepted.slice(typed.length)
       if (suffix) writeToSessions(suffix)
-      syncLineTo(item.value)
+      syncLineTo(accepted)
     } else {
-      // A fuzzy match can rewrite the whole line ("git che" → "git checkout"),
-      // so erase it first — with Backspaces, never Ctrl+U (see above).
-      replaceLineWith(item.value)
+      // A match can rewrite the whole line ("git che" → "git checkout"), so
+      // erase it first — with Backspaces, never Ctrl+U (see above).
+      replaceLineWith(accepted)
+    }
+    if (item.type === 'completion') {
+      // syncLineTo cleared the token to stop stale matches; reseed it from
+      // the accepted line and immediately offer the next completion level.
+      // Any further keystroke re-derives the token from the echo anyway.
+      terminalInput.currentToken.value = accepted.trim()
+      terminalInput.currentTokenRaw.value = accepted
+      suggestions.updateSuggestions(terminalInput.currentToken.value, settingsStore.settings.terminal.aiTranscription, props.mode === 'local', terminalInput.currentTokenRaw.value, true, settingsStore.settings.terminal.suggestionMinChars ?? 1)
+      return
     }
   }
 
@@ -1149,6 +1188,10 @@ function writeTerminalInput(data: string, inAlternateScreen: boolean) {
 }
 
 function handleTerminalKey(e: KeyboardEvent): boolean {
+  // Password offer first: its fill shortcut / Esc must not reach global
+  // shortcuts or the remote while a password prompt is waiting.
+  if (passwordOffer.handleKey(e) === false) return false
+
   // Check global shortcuts first (Ctrl+Shift+/Alt+ combos)
   if (e.type === 'keydown' && !onTerminalKey(e)) return false
 
@@ -1470,6 +1513,7 @@ onMounted(() => {
       enableHistory: true,  // was: smartOn
       onHistoryExtract: (command: string) => {
         suggestions.addHistoryCommand(command)
+        passwordOffer.recordCommand(command)
       },
       onResetSuppress: () => {
         suggestions.resetSuppress()
@@ -1597,6 +1641,39 @@ onMounted(() => {
         // column). Must happen before handleInput clears the line buffer.
         if (props.sessionId) stampCommandLine(props.sessionId, Date.now())
         const line = terminalInput.lineBuffer.value.trim()
+        // Remember what was run, for the password offer's "did you ask for
+        // this?" check. The screen row is preferred: it is what the shell
+        // actually echoed (history recall, tab completion) and never holds an
+        // echo-off password. When the echo has not arrived yet (slow link),
+        // fall back to the typed line, unless this looks like a password entry.
+        if (terminal) {
+          const buf = terminal.buffer.active
+          const row = buf.getLine(buf.baseY + buf.cursorY)?.translateToString(true) ?? ''
+          // Answering a password prompt (echo off): what was typed is a
+          // password, never a command — record nothing.
+          const atPasswordPrompt =
+            /(pass(word|wort)|passphrase|密码|密碼|口令|パスワード|비밀번호|пароль|contraseña|senha|mot de passe)[^:：]*[:：]\s*$/i.test(row)
+          if (atPasswordPrompt) {
+            // nothing: a password, not a command
+          } else if (!terminalInput.isPasswordMode()) {
+            const fromScreen = commandFromScreenLine(row)
+            passwordOffer.recordCommand(fromScreen.length >= line.length ? fromScreen : line)
+          } else if (line) {
+            // "Echo off" may only mean the echo is still in flight (fast
+            // typing over a slow link). Re-read this row once it has had time
+            // to arrive and record it only if the WHOLE typed line is on
+            // screen — a password at an echo-off prompt never is.
+            const absRow = buf.baseY + buf.cursorY
+            const term = terminal
+            const tryLate = (attempt: number) => {
+              const later = term.buffer.active.getLine(absRow)?.translateToString(true) ?? ''
+              const fromScreen = commandFromScreenLine(later)
+              if (fromScreen.startsWith(line)) passwordOffer.recordCommand(fromScreen, { late: true })
+              else if (attempt < 3) setTimeout(() => tryLate(attempt + 1), 250 * (attempt + 1))
+            }
+            setTimeout(() => tryLate(1), 150)
+          }
+        }
         if (/^(?:sudo\s+)?rz\b/.test(line)) {
           zmodemDirection = 'upload'
           // Recreate the zmodem service so on_detect sees the new direction.
@@ -1672,11 +1749,9 @@ onMounted(() => {
         const wasVisible = suggestions.isVisible()
         setTimeout(() => {
           if (!terminalInput) return
-          const smartOn = settingsStore.settings.terminal.smartCompletion ?? true
-          if (!smartOn) {
-            suggestions.close()
-            return
-          }
+          // The popup switch only hides the floating list; the items keep
+          // building so the inline hint (own toggle) still works.
+          const popupOn = settingsStore.settings.terminal.smartCompletion ?? true
           // Don't show suggestions if line buffer was already cleared (e.g. Enter pressed)
           if (!terminalInput.lineBuffer.value) {
             suggestions.close()
@@ -1684,10 +1759,14 @@ onMounted(() => {
           }
           // Only show suggestions if they were already visible or if the
           // input is a printable character (not arrow keys / navigation).
-          const isPrintable = data.length === 1 && data >= ' '
+          // Fast typing coalesces keystrokes into one multi-char chunk, and
+          // pastes arrive as one blob too. Anything free of control
+          // characters still counts as typing; the popup must not be
+          // skipped just because the keys arrived faster than one by one.
+          const isPrintable = data.length > 0 && !/[\x00-\x1f\x7f]/.test(data)
           if (!wasVisible && !isPrintable) return
           if (terminalInput.isAtLineEnd() && terminalInput.currentToken.value && !terminalInput.isPasswordMode()) {
-            suggestions.updateSuggestions(terminalInput.currentToken.value, settingsStore.settings.terminal.aiTranscription, props.mode === 'local')
+            suggestions.updateSuggestions(terminalInput.currentToken.value, settingsStore.settings.terminal.aiTranscription, props.mode === 'local', terminalInput.currentTokenRaw.value, popupOn, settingsStore.settings.terminal.suggestionMinChars ?? 1)
           } else {
             suggestions.close()
           }
@@ -2247,6 +2326,7 @@ watch(() => props.sessionId, (newId, oldId) => {
         enableHistory: true,  // was: smartOn
         onHistoryExtract: (command: string) => {
           suggestions.addHistoryCommand(command)
+          passwordOffer.recordCommand(command)
         },
         onResetSuppress: () => {
           suggestions.resetSuppress()

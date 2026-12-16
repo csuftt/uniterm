@@ -101,8 +101,8 @@ Verbindungsverwaltung, geteilte Bereiche, Cloud-Sync, Themes & Internationalisie
 | Remote-Desktop | VNC | Fernsteuerung von Linux-Servern |
 | Remote-Desktop | SPICE | Verwaltung von KVM/QEMU-VMs |
 | Remote-Desktop | X11 | X-Window-Weiterleitung |
-| Datenbank | MySQL | MySQL-Protokoll: MySQL, MariaDB, TiDB und mehr |
-| Datenbank | PostgreSQL | PostgreSQL-Protokoll: PostgreSQL, CockroachDB und mehr |
+| Datenbank | MySQL | MySQL-Protokoll: MySQL, MariaDB, TiDB, OceanBase, Doris, StarRocks, GBase 8a, GreatSQL, GoldenDB |
+| Datenbank | PostgreSQL | PostgreSQL-Protokoll: PostgreSQL, CockroachDB, KingbaseES, openGauss, Greenplum, GBase 8c, Vastbase, HighGo, Cloudberry, YugabyteDB |
 | Datenbank | Oracle Database | Oracle-Database-Verbindungen über einen reinen Go-Treiber |
 | Datenbank | SQL Server | SQL-Server-Verbindungen über einen reinen Go-Treiber |
 | Datenbank | SQLite | Eingebettete lokale Datenbank, Verbindung durch Öffnen der Datenbankdatei |
@@ -110,6 +110,7 @@ Verbindungsverwaltung, geteilte Bereiche, Cloud-Sync, Themes & Internationalisie
 | Datenbank | rqlite | Leichtgewichtige verteilte DB auf SQLite-Basis mit Raft-Konsens |
 | Datenbank | DM (Dameng) | DM8-Verbindungen über einen reinen Go-Treiber |
 | Datenbank | GBase 8s | GBase-8s-Verbindungen über einen reinen Go-Treiber |
+| Datenbank | JDBC-Datenbank-Plugin | Verbindung zu jeder Datenbank über einen JDBC-Treiber, mit Vorlagen für gängige Datenbanken |
 | Datenbank | Redis | In-Memory-Schlüssel-Wert-Speicher mit visueller Schlüsselverwaltung und -bearbeitung |
 | Datenbank | MongoDB | Dokumentendatenbank mit Baumansicht, Abfrage-Editor und Inline-Bearbeitung |
 | Datenbank | Elasticsearch | Verteilte Such- und Analyse-Engine mit Index- und Dokumentenverwaltung |
@@ -379,6 +380,11 @@ Dank an die folgenden Personen für Code-Beiträge und Verbesserungen sowie an a
     <td align="center"><a href="https://github.com/hshloveyy">@hshloveyy</a></td>
     <td align="center"><a href="https://github.com/Munchkin5819">@Munchkin5819</a></td>
     <td align="center"><a href="https://github.com/hehuang139">@hehuang139</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
   </tr>
 </table>
 

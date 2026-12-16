@@ -112,7 +112,7 @@ func ddlQualifier(p Provider, dbName string, mode string) string {
 		// database-qualified only when asked; auto keeps them bare.
 		return ""
 	}
-	return p.Quote(qual)
+	return p.Dialect().Quote(qual)
 }
 
 // rewriteDDL strips the dump wrapper (DROP/comment lines) and applies the
@@ -151,7 +151,7 @@ func rewriteDDL(p Provider, dump, tableName, qualifier string, opts DDLGenOption
 	}
 
 	if qualifier != "" {
-		quoted := p.Quote(tableName)
+		quoted := p.Dialect().Quote(tableName)
 		target := qualifier + "." + quoted
 		if strings.Contains(out, quoted) {
 			out = strings.Replace(out, quoted, target, 1)

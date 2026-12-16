@@ -1,13 +1,14 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { AppSettings, AIModelConfig, CustomTerminalTheme } from '../types/settings'
-import { DEFAULT_SETTINGS, normalizeKeyBindings, normalizeContextTokenBudget } from '../types/settings'
+import { DEFAULT_SETTINGS, normalizeKeyBindings, normalizeContextTokenBudget, normalizeAIRetryCount, normalizeAIRetryInterval } from '../types/settings'
 import { SaveSettings, LoadSettings, GetAvailableShells, SetDefaultSessionLogDir } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { Events } from '@wailsio/runtime'
 import { setLocale } from '../i18n'
 import { useAIConfigStore } from './aiConfigStore'
 import { useLocalStateStore } from './localStateStore'
 import { deferToIdle } from '../utils/deferToIdle'
+import { buildUiFontStack } from '../utils/formatFontFamily'
 import { setAndroidSystemBarBackground } from '../utils/androidSystemBars'
 
 // Module-level un-subscriber for the cross-window store:settings:changed listener.
@@ -17,7 +18,9 @@ let unsubSettingsChanged: (() => void) | null = null
 let unsubAiChanged: (() => void) | null = null
 
 export const useSettingsStore = defineStore('settings', () => {
-  const settings = ref<AppSettings>({ ...DEFAULT_SETTINGS })
+  const settings = ref<AppSettings>({ ...DEFAULT_SETTINGS, ai: { ...DEFAULT_SETTINGS.ai,
+    retryCount: normalizeAIRetryCount(), retryIntervalSeconds: normalizeAIRetryInterval(),
+  } })
   const loaded = ref(false)
   const availableShells = ref<string[]>([])
 
@@ -65,6 +68,8 @@ export const useSettingsStore = defineStore('settings', () => {
     const aiCfg = useAIConfigStore()
     const models = aiCfg.models.length ? aiCfg.models : settings.value.ai.models
     settings.value.ai = {
+      retryCount: aiCfg.retryCount,
+      retryIntervalSeconds: aiCfg.retryIntervalSeconds,
       maxTurns: aiCfg.maxTurns,
       autoCompact: aiCfg.autoCompact,
       contextTokenBudget: aiCfg.contextTokenBudget,
@@ -80,6 +85,8 @@ export const useSettingsStore = defineStore('settings', () => {
     if (aiJson === lastSavedAiJson) return
     lastSavedAiJson = aiJson
     const aiCfg = useAIConfigStore()
+    aiCfg.retryCount = normalizeAIRetryCount(settings.value.ai.retryCount)
+    aiCfg.retryIntervalSeconds = normalizeAIRetryInterval(settings.value.ai.retryIntervalSeconds)
     aiCfg.maxTurns = settings.value.ai.maxTurns
     aiCfg.autoCompact = settings.value.ai.autoCompact ?? true
     aiCfg.contextTokenBudget = normalizeContextTokenBudget(settings.value.ai.contextTokenBudget)
@@ -97,6 +104,41 @@ export const useSettingsStore = defineStore('settings', () => {
     document.documentElement.style.fontSize = px + 'px'
     try {
       localStorage.setItem('uiFontSize', String(settings.value.uiFontSize))
+    } catch {
+      // private mode etc. — the loaded value still applies this session
+    }
+  }
+
+  // Apply the UI font families to the --font-ui / --font-mono CSS variables
+  // and cache the composed stacks for the pre-paint script in index.html
+  // (avoids a font swap on reload). An empty stack restores the style.css
+  // default.
+  function applyUiFontFamily() {
+    const uiStack = buildUiFontStack(settings.value.uiFontFamily, settings.value.uiFallbackFont)
+    if (uiStack) {
+      document.documentElement.style.setProperty('--font-ui', uiStack)
+    } else {
+      document.documentElement.style.removeProperty('--font-ui')
+    }
+    // Monospace: a single family plus the generic tail as final fallback.
+    const monoFamily = (settings.value.uiMonoFontFamily || '').trim()
+    const monoStack = monoFamily ? buildUiFontStack(monoFamily) + ', monospace' : ''
+    if (monoStack) {
+      document.documentElement.style.setProperty('--font-mono', monoStack)
+    } else {
+      document.documentElement.style.removeProperty('--font-mono')
+    }
+    try {
+      if (uiStack) {
+        localStorage.setItem('uiFontStack', uiStack)
+      } else {
+        localStorage.removeItem('uiFontStack')
+      }
+      if (monoStack) {
+        localStorage.setItem('uiMonoFontStack', monoStack)
+      } else {
+        localStorage.removeItem('uiMonoFontStack')
+      }
     } catch {
       // private mode etc. — the loaded value still applies this session
     }
@@ -164,6 +206,7 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     lastSavedAiJson = JSON.stringify(settings.value.ai)
     applyUiFontSize()
+    applyUiFontFamily()
     // The shell probe enumerates installed shells (slow IPC: process
     // spawning on the Go side) and is only needed by the settings UI and the
     // "+" button — keep it off the startup critical path so first paint and
@@ -218,6 +261,7 @@ export const useSettingsStore = defineStore('settings', () => {
       settingsReadyToSave = true
     }
     applyUiFontSize()
+    applyUiFontFamily()
     applyTheme()
     setLocale(settings.value.language)
   }
@@ -233,7 +277,10 @@ export const useSettingsStore = defineStore('settings', () => {
   async function save() {
     if (applyingLoadedSettings || !settingsReadyToSave) return
     try {
-      await SaveSettings(settings.value)
+      await SaveSettings({ ...settings.value, ai: { ...settings.value.ai,
+        retryCount: normalizeAIRetryCount(settings.value.ai.retryCount),
+        retryIntervalSeconds: normalizeAIRetryInterval(settings.value.ai.retryIntervalSeconds),
+      } })
       // Mirror the syncable AI slice into ai.json (skipped when unchanged).
       syncAiConfigFromSettings()
       // Keep the backend override in sync on every save. Cheap and
@@ -354,6 +401,12 @@ export const useSettingsStore = defineStore('settings', () => {
   // Apply the UI font baseline as soon as it changes (no restart needed)
   watch(() => settings.value.uiFontSize, applyUiFontSize)
 
+  // Apply the UI font families as soon as they change (no restart needed)
+  watch(
+    () => [settings.value.uiFontFamily, settings.value.uiFallbackFont, settings.value.uiMonoFontFamily],
+    applyUiFontFamily
+  )
+
   // Listen for system color scheme changes
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
     systemPrefersDark.value = e.matches
@@ -375,6 +428,7 @@ export const useSettingsStore = defineStore('settings', () => {
       }
       loaded.value = true
       applyUiFontSize()
+      applyUiFontFamily()
       applyTheme()
     }
   })
@@ -385,6 +439,8 @@ export const useSettingsStore = defineStore('settings', () => {
     const data = ev.data as Partial<AppSettings['ai']> | null
     if (data) {
       const aiCfg = useAIConfigStore()
+      aiCfg.retryCount = normalizeAIRetryCount(data.retryCount)
+      aiCfg.retryIntervalSeconds = normalizeAIRetryInterval(data.retryIntervalSeconds)
       aiCfg.maxTurns = data.maxTurns ?? DEFAULT_SETTINGS.ai.maxTurns
       aiCfg.autoCompact = data.autoCompact ?? true
       aiCfg.contextTokenBudget = normalizeContextTokenBudget(data.contextTokenBudget)
@@ -452,6 +508,9 @@ function mergeSettings(loaded: AppSettings): AppSettings {
     theme: loaded.theme || DEFAULT_SETTINGS.theme,
     language: loaded.language || DEFAULT_SETTINGS.language,
     uiFontSize: loaded.uiFontSize ?? DEFAULT_SETTINGS.uiFontSize,
+    uiFontFamily: loaded.uiFontFamily ?? DEFAULT_SETTINGS.uiFontFamily,
+    uiFallbackFont: loaded.uiFallbackFont ?? DEFAULT_SETTINGS.uiFallbackFont,
+    uiMonoFontFamily: loaded.uiMonoFontFamily ?? DEFAULT_SETTINGS.uiMonoFontFamily,
     terminal: {
       ...DEFAULT_SETTINGS.terminal,
       ...loaded.terminal,
@@ -460,6 +519,8 @@ function mergeSettings(loaded: AppSettings): AppSettings {
         : loaded.terminal?.theme || DEFAULT_SETTINGS.terminal.theme
     },
     ai: {
+      retryCount: normalizeAIRetryCount(loaded.ai?.retryCount),
+      retryIntervalSeconds: normalizeAIRetryInterval(loaded.ai?.retryIntervalSeconds),
       maxTurns: loaded.ai?.maxTurns ?? DEFAULT_SETTINGS.ai.maxTurns,
       autoCompact: loaded.ai?.autoCompact ?? true,
       contextTokenBudget: normalizeContextTokenBudget(loaded.ai?.contextTokenBudget),

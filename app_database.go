@@ -3,13 +3,17 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"os/exec"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/ys-ll/uniterm/backend/database"
+	"github.com/ys-ll/uniterm/backend/database/jdbcbridge"
 	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/session"
+	"github.com/ys-ll/uniterm/backend/store"
 )
 
 // ── Database methods ──
@@ -44,6 +48,14 @@ func (a *App) dbProvider(sessionID string) (*session.DatabaseSession, database.P
 	p, err := database.NewProvider(ds.DBType())
 	if err != nil {
 		return nil, nil, err
+	}
+	if database.IsJDBCPluginType(ds.DBType()) {
+		// The dialect preset is per-connection; resolve it from the open
+		// handle so quoting/schema discovery match the target database.
+		p, err = database.NewJDBCProviderFor(ds.DBType(), ds.DB())
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	return ds, p, nil
 }
@@ -326,7 +338,7 @@ func (a *App) DBDefaultTableQuery(sessionID string, dbName string, tableName str
 	// Aggregate-state columns (ClickHouse AggregateFunction) fail to decode in
 	// a plain SELECT *; swap in an explicit finalizeAggregation list when the
 	// provider supports it. Lookup failure keeps the plain query.
-	query := p.DefaultTableQuery(dbName, tableName, limit, offset)
+	query := p.Dialect().DefaultTableQuery(dbName, tableName, limit, offset)
 	if rw, ok := p.(database.AggregateStateRewriter); ok {
 		query = rw.DefaultTableQueryWithList(dbName, tableName, rw.BrowseSelectList(ds.DBFor(dbName), dbName, tableName), limit, offset)
 	}
@@ -339,7 +351,7 @@ func (a *App) DBPagedTableQuery(sessionID string, dbName string, tableName strin
 	if err != nil {
 		return "", err
 	}
-	query := p.PagedTableQuery(dbName, tableName, limit, offset)
+	query := p.Dialect().PagedTableQuery(dbName, tableName, limit, offset)
 	if rw, ok := p.(database.AggregateStateRewriter); ok {
 		query = rw.PagedTableQueryWithList(dbName, tableName, rw.BrowseSelectList(ds.DBFor(dbName), dbName, tableName), limit, offset)
 	}
@@ -398,7 +410,13 @@ func (a *App) DBInsertRow(sessionID string, dbName string, tableName string, val
 	if err != nil {
 		return err
 	}
-	return p.InsertRow(ds.DBFor(dbName), dbName, tableName, values)
+	db := ds.DBFor(dbName)
+	d := p.Dialect()
+	sql, args, err := d.BuildInsert(db, dbName, tableName, values)
+	if err != nil {
+		return err
+	}
+	return database.ExecViaDialect(db, dbName, d, sql, args)
 }
 
 func (a *App) DBUpdateRow(sessionID string, dbName string, tableName string, set map[string]any, where map[string]any) error {
@@ -409,7 +427,13 @@ func (a *App) DBUpdateRow(sessionID string, dbName string, tableName string, set
 	if err != nil {
 		return err
 	}
-	return p.UpdateRow(ds.DBFor(dbName), dbName, tableName, set, where)
+	db := ds.DBFor(dbName)
+	d := p.Dialect()
+	sql, args, err := d.BuildUpdate(db, dbName, tableName, set, where)
+	if err != nil {
+		return err
+	}
+	return database.ExecViaDialect(db, dbName, d, sql, args)
 }
 
 func (a *App) DBDeleteRow(sessionID string, dbName string, tableName string, where map[string]any) error {
@@ -420,7 +444,13 @@ func (a *App) DBDeleteRow(sessionID string, dbName string, tableName string, whe
 	if err != nil {
 		return err
 	}
-	return p.DeleteRow(ds.DBFor(dbName), dbName, tableName, where)
+	db := ds.DBFor(dbName)
+	d := p.Dialect()
+	sql, args, err := d.BuildDelete(db, dbName, tableName, where)
+	if err != nil {
+		return err
+	}
+	return database.ExecViaDialect(db, dbName, d, sql, args)
 }
 
 func (a *App) DBBrowseTable(sessionID, dbName, tableName string, options database.BrowseOptions) (*database.QueryResult, error) {
@@ -537,7 +567,7 @@ func (a *App) GetDBCapabilities(sessionID string) (database.DBCapabilities, erro
 	if err != nil {
 		return nil, err
 	}
-	return database.MergeCapabilities(p.GetCapabilities()), nil
+	return database.MergeCapabilities(p.Dialect().GetCapabilities()), nil
 }
 
 // ── Redis methods ──
@@ -1499,4 +1529,169 @@ func (a *App) RedisHashFieldExpire(sessionID, key string, fields []string, secon
 		return nil, err
 	}
 	return rs.HashFieldExpire(key, fields, seconds)
+}
+
+// openInFileManager reveals a directory in the platform file manager.
+func openInFileManager(dir string) error {
+	switch runtime.GOOS {
+	case "windows":
+		// explorer returns exit code 1 on success; ignore the error.
+		_ = exec.Command("explorer", dir).Run()
+		return nil
+	case "darwin":
+		return exec.Command("open", dir).Run()
+	default:
+		return exec.Command("xdg-open", dir).Run()
+	}
+}
+
+// ── JDBC plugin management (settings) ───────────────────────────────────
+// Plugins live in <dataDir>/drivers/*.jar; their configs (name, driver
+// class, URL template, dialect, enabled flag) persist in the data dir.
+// Disabled plugins never register a database type, so they stay invisible in
+// the connection form until enabled — and enabling validates the config.
+
+// registerJDBCPlugins (re)registers every plugin from the store as a
+// database type — plugins are always enabled once added (there is no
+// enable/disable switch anymore). Called at startup and after every config
+// change.
+func (a *App) registerJDBCPlugins() {
+	if a.jdbcPluginStore == nil {
+		return
+	}
+	plugins, err := a.jdbcPluginStore.Load()
+	if err != nil {
+		log.Writef("[jdbc] load plugins: %v", err)
+		return
+	}
+	// Unregister everything first so deleted plugins disappear.
+	for _, pl := range plugins {
+		database.UnregisterJDBCPlugin(pl.DBType)
+	}
+	for _, pl := range plugins {
+		if err := database.RegisterJDBCPlugin(pl); err != nil {
+			log.Writef("[jdbc] register plugin %s: %v", pl.DBType, err)
+		}
+	}
+}
+
+// migrateLegacyJdbcJarPaths rewrites jar paths in jdbc_plugins.json that
+// still point into the legacy exe-side plugins/jdbc dir to the new data-dir
+// location. The jars themselves were already copied by SetupJDBC at startup
+// (jdbcbridge.migrateLegacyJars); this only fixes up the stored config so
+// enabled plugins keep connecting without manual repair.
+func migrateLegacyJdbcJarPaths(jps *store.JDBCPluginStore) {
+	plugins, err := jps.Load()
+	if err != nil || len(plugins) == 0 {
+		return
+	}
+	changed := false
+	for i := range plugins {
+		if np, ok := database.JDBCRemapLegacyJarPath(plugins[i].Jar); ok {
+			plugins[i].Jar = np
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if err := jps.Save(plugins); err != nil {
+		log.Writef("[jdbc] rewrite legacy jar paths: %v", err)
+	}
+}
+
+// JdbcGetEnv reports the Java runtime and the plugin jar directory for the
+// plugin-management UI.
+func (a *App) JdbcGetEnv() map[string]any {
+	env := database.JDBCDetectJava()
+	dir := database.JDBCPluginJarDir()
+	return map[string]any{
+		"java":      env,
+		"pluginDir": dir,
+		"ready":     env.Found,
+	}
+}
+
+// JdbcListJars scans the plugin jar directory for driver jars (file, size,
+// SPI classes).
+func (a *App) JdbcListJars() []jdbcbridge.DriverJar {
+	return database.JDBCListPluginJars()
+}
+
+// JdbcGetPlugins returns the configured plugin list.
+func (a *App) JdbcGetPlugins() ([]database.JDBCPluginConfig, error) {
+	if a.jdbcPluginStore == nil {
+		return nil, fmt.Errorf("jdbc plugin store not initialized")
+	}
+	return a.jdbcPluginStore.Load()
+}
+
+// JdbcSavePlugin upserts one plugin config. The config is always validated
+// for completeness first (jar exists, dialect known, URL template routable,
+// driver class set) — plugins are enabled the moment they are saved, so an
+// incomplete config is rejected up front.
+func (a *App) JdbcSavePlugin(pl database.JDBCPluginConfig) error {
+	if a.jdbcPluginStore == nil {
+		return fmt.Errorf("jdbc plugin store not initialized")
+	}
+	if err := database.ValidateJDBCPlugin(pl); err != nil {
+		return err
+	}
+	// No enable/disable switch anymore: every saved plugin is active. The
+	// field is forced so configs written by older builds read consistently.
+	pl.Enabled = true
+	plugins, err := a.jdbcPluginStore.Load()
+	if err != nil {
+		return err
+	}
+	replaced := false
+	for i := range plugins {
+		if plugins[i].DBType == pl.DBType {
+			plugins[i] = pl
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		plugins = append(plugins, pl)
+	}
+	if err := a.jdbcPluginStore.Save(plugins); err != nil {
+		return err
+	}
+	a.registerJDBCPlugins()
+	return nil
+}
+
+// JdbcDeletePlugin removes a plugin config and unregisters its type.
+func (a *App) JdbcDeletePlugin(dbType string) error {
+	if a.jdbcPluginStore == nil {
+		return fmt.Errorf("jdbc plugin store not initialized")
+	}
+	plugins, err := a.jdbcPluginStore.Load()
+	if err != nil {
+		return err
+	}
+	kept := plugins[:0]
+	for _, pl := range plugins {
+		if pl.DBType != dbType {
+			kept = append(kept, pl)
+		}
+	}
+	if err := a.jdbcPluginStore.Save(kept); err != nil {
+		return err
+	}
+	database.UnregisterJDBCPlugin(dbType)
+	a.registerJDBCPlugins()
+	return nil
+}
+
+// JdbcOpenPluginDir opens the plugin jar directory (<dataDir>/drivers) in
+// the OS file manager, creating it first so users always land in a working
+// folder.
+func (a *App) JdbcOpenPluginDir() error {
+	dir, err := database.JDBCEnsurePluginJarDir()
+	if err != nil {
+		return err
+	}
+	return openInFileManager(dir)
 }

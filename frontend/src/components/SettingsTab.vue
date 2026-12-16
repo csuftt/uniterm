@@ -78,6 +78,63 @@
             </div>
           </div>
 
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.uiFontFamily') }}</div>
+              <div class="setting-desc">{{ t('settings.uiFontFamilyDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-select filterable v-model="settingsStore.settings.uiFontFamily" @change="settingsStore.save()">
+                <el-option value="" :label="t('settings.uiFontDefault')" />
+                <el-option
+                  v-for="f in uiFontOptions"
+                  :key="f"
+                  :label="f"
+                  :value="f"
+                  :style="{ fontFamily: uiFontPreview(f) }"
+                />
+              </el-select>
+            </div>
+          </div>
+
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.uiFontFallback') }}</div>
+              <div class="setting-desc">{{ t('settings.uiFontFallbackDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-select filterable v-model="settingsStore.settings.uiFallbackFont" @change="settingsStore.save()">
+                <el-option value="" :label="t('settings.fontNone')" />
+                <el-option
+                  v-for="f in uiFontOptions"
+                  :key="f"
+                  :label="f"
+                  :value="f"
+                  :style="{ fontFamily: uiFontPreview(f) }"
+                />
+              </el-select>
+            </div>
+          </div>
+
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.uiMonoFontFamily') }}</div>
+              <div class="setting-desc">{{ t('settings.uiMonoFontDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-select filterable v-model="settingsStore.settings.uiMonoFontFamily" @change="settingsStore.save()">
+                <el-option value="" :label="t('settings.uiFontDefault')" />
+                <el-option
+                  v-for="f in uiMonoFontOptions"
+                  :key="f"
+                  :label="f"
+                  :value="f"
+                  :style="{ fontFamily: uiFontPreview(f) }"
+                />
+              </el-select>
+            </div>
+          </div>
+
           <!-- No OS window title bar on mobile; a browser has no OS window either -->
           <div v-if="!isMobile && !webServerMode" class="setting-card">
             <div class="setting-info">
@@ -363,7 +420,7 @@
             </div>
             <div class="setting-control">
               <div class="theme-select-row">
-                <el-select v-model="settingsStore.settings.terminal.theme" @change="settingsStore.save()" popper-class="theme-select-popper">
+                <el-select filterable v-model="settingsStore.settings.terminal.theme" @change="settingsStore.save()" popper-class="theme-select-popper">
                   <el-option :label="t('settings.followAppTheme')" :value="FOLLOW_APP_THEME" />
                   <el-option-group
                     v-for="group in terminalThemeGroups"
@@ -399,7 +456,7 @@
               <div class="setting-desc">{{ t('settings.fontDesc') }}</div>
             </div>
             <div class="setting-control">
-              <el-select v-model="settingsStore.settings.terminal.fontFamily" @change="settingsStore.save()">
+              <el-select filterable v-model="settingsStore.settings.terminal.fontFamily" @change="settingsStore.save()">
                 <template #header>
                   <div style="padding:0.25rem 0.75rem">
                     <el-checkbox v-model="firstMonoOnly" @click.stop>{{ t('settings.fontMonoOnly') }}</el-checkbox>
@@ -422,7 +479,7 @@
               <div class="setting-desc">{{ t('settings.fontFallbackDesc') }}</div>
             </div>
             <div class="setting-control">
-              <el-select v-model="settingsStore.settings.terminal.fallbackFont" @change="settingsStore.save()">
+              <el-select filterable v-model="settingsStore.settings.terminal.fallbackFont" @change="settingsStore.save()">
                 <template #header>
                   <div style="padding:0.25rem 0.75rem">
                     <el-checkbox v-model="secondMonoOnly" @click.stop>{{ t('settings.fontMonoOnly') }}</el-checkbox>
@@ -649,6 +706,32 @@
 
           <div class="setting-card">
             <div class="setting-info">
+              <div class="setting-title">{{ t('settings.passwordPromptOffer') }}</div>
+              <div class="setting-desc">{{ t('settings.passwordPromptOfferDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch :model-value="settingsStore.settings.terminal.passwordPromptOffer ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.passwordPromptOffer = v; settingsStore.save() }" />
+            </div>
+          </div>
+
+          <!-- What the shell's `clear` does: preserve history by scrolling
+               into the scrollback, or a standard screen wipe (issue #1551) -->
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.clearToScrollback') }}</div>
+              <div class="setting-desc">{{ t('settings.clearToScrollbackDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch :model-value="settingsStore.settings.terminal.clearToScrollback ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.clearToScrollback = v; settingsStore.save() }" />
+            </div>
+          </div>
+
+          <!-- Completion-related options live under their own sub-heading so
+               they read as one feature, not four scattered toggles. -->
+          <h3 class="subsection-title">{{ t('settings.completionSection') }}</h3>
+
+          <div class="setting-card">
+            <div class="setting-info">
               <div class="setting-title">{{ t('settings.smartCompletion') }}</div>
               <div class="setting-desc">{{ t('settings.smartCompletionDesc') }}</div>
             </div>
@@ -659,13 +742,13 @@
 
           <div class="setting-card">
             <div class="setting-info">
-              <div class="setting-title">{{ t('settings.suggestionPopup') }}</div>
-              <div class="setting-desc">{{ t('settings.suggestionPopupDesc') }}</div>
+              <div class="setting-title">{{ t('settings.suggestionMinChars') }}</div>
+              <div class="setting-desc">{{ t('settings.suggestionMinCharsDesc') }}</div>
             </div>
             <div class="setting-control">
-              <!-- ?? true: settings saved before this option existed have no
-                   value for it, and the popup was always on back then. -->
-              <el-switch :model-value="settingsStore.settings.terminal.suggestionPopup ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.suggestionPopup = v; settingsStore.save() }" />
+              <!-- ?? 1: settings saved before this option existed have no value
+                   for it; 1 keeps the pre-threshold behavior. -->
+              <el-input-number :model-value="settingsStore.settings.terminal.suggestionMinChars ?? 1" :min="1" :max="20" :step="1" @update:model-value="(v: number | undefined) => { settingsStore.settings.terminal.suggestionMinChars = v ?? 1; settingsStore.save() }" />
             </div>
           </div>
 
@@ -691,17 +774,6 @@
             </div>
           </div>
 
-          <!-- What the shell's `clear` does: preserve history by scrolling
-               into the scrollback, or a standard screen wipe (issue #1551) -->
-          <div class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.clearToScrollback') }}</div>
-              <div class="setting-desc">{{ t('settings.clearToScrollbackDesc') }}</div>
-            </div>
-            <div class="setting-control">
-              <el-switch :model-value="settingsStore.settings.terminal.clearToScrollback ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.clearToScrollback = v; settingsStore.save() }" />
-            </div>
-          </div>
         </div>
 
         <h2 class="section-title">{{ t('settings.session') }}</h2>
@@ -790,7 +862,7 @@
                 <template #append>
                   <el-tooltip v-if="!webServerMode" :content="t('settings.browse')" placement="top">
                     <el-button :aria-label="t('settings.browse')" @click="pickZmodemDownloadDir">
-                      <el-icon><FolderOpen :size="'1rem'" /></el-icon>
+                      <el-icon size="1rem"><FolderOpen /></el-icon>
                     </el-button>
                   </el-tooltip>
                 </template>
@@ -814,7 +886,7 @@
                 <template #append>
                   <el-tooltip v-if="!webServerMode" :content="t('settings.browse')" placement="top">
                     <el-button :aria-label="t('settings.browse')" @click="pickSftpDownloadDir">
-                      <el-icon><FolderOpen :size="16" /></el-icon>
+                      <el-icon :size="16"><FolderOpen /></el-icon>
                     </el-button>
                   </el-tooltip>
                 </template>
@@ -851,7 +923,7 @@
                 <template #append>
                   <el-tooltip v-if="!webServerMode" :content="t('settings.browse')" placement="top">
                     <el-button :aria-label="t('settings.browse')" @click="pickLogDir">
-                      <el-icon><FolderOpen :size="'1rem'" /></el-icon>
+                      <el-icon size="1rem"><FolderOpen /></el-icon>
                     </el-button>
                   </el-tooltip>
                 </template>
@@ -1033,6 +1105,51 @@
           </el-table-column>
         </el-table>
         <ProxyEditDialog v-model:visible="proxyDialogVisible" :proxy="editingProxy" @saved="proxyStore.load()" />
+      </div>
+
+      <!-- 数据库插件 -->
+      <div v-if="settingsStore.activeCategory === 'jdbc-plugins' && !webServerMode" class="settings-section">
+        <h2 class="section-title">{{ t('settings.jdbcPlugins') }}</h2>
+        <p class="section-desc">{{ t('settings.jdbcPluginsDesc') }}</p>
+        <div class="settings-group">
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.jdbcJavaRuntime') }}</div>
+              <div class="setting-desc">
+                {{ jdbcEnv.found
+                  ? t('settings.jdbcJavaFound', { version: jdbcEnv.version || '', path: jdbcEnv.path || '' })
+                  : t('settings.jdbcJavaMissing') }}
+              </div>
+            </div>
+            <div class="setting-control action-control">
+              <el-button size="small" @click="openJdbcPluginDir">{{ t('settings.jdbcOpenDir') }}</el-button>
+              <el-button size="small" @click="loadJdbcPage">{{ t('settings.jdbcReload') }}</el-button>
+            </div>
+          </div>
+        </div>
+        <el-button type="primary" style="margin-top: 0.75rem" @click="openJdbcDialog()">{{ t('settings.jdbcAddPlugin') }}</el-button>
+        <el-table :data="jdbcPlugins" size="small" style="margin-top: 0.75rem">
+          <el-table-column prop="name" :label="t('settings.jdbcPluginName')" :min-width="120" />
+          <el-table-column prop="dialect" :label="t('settings.jdbcDialect')" :width="uiPx(110)">
+            <template #default="{ row }">{{ row.dialect }}</template>
+          </el-table-column>
+          <el-table-column :label="t('settings.jdbcJar')" :min-width="140">
+            <template #default="{ row }">{{ jarNameOf(row.jar) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('common.actions')" :width="uiPx(150)">
+            <template #default="{ row }">
+              <el-button size="small" @click="openJdbcDialog(row)">{{ t('common.edit') }}</el-button>
+              <el-button size="small" type="danger" @click="removeJdbcPlugin(row)">{{ t('common.delete') }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <JdbcPluginEditDialog
+          v-model:visible="jdbcDialogVisible"
+          :plugin="editingJdbcPlugin"
+          :jars="jdbcJars"
+          :existing-db-types="jdbcPlugins.map(p => p.dbType)"
+          @saved="loadJdbcPage"
+        />
       </div>
 
       <!-- 隧道 -->
@@ -1349,11 +1466,32 @@
               <div class="setting-desc">{{ t('settings.summaryModelDesc') }}</div>
             </div>
             <div class="setting-control">
-              <el-select v-model="settingsStore.settings.ai.summaryModelId" style="width: 14rem"
+              <el-select v-model="settingsStore.settings.ai.summaryModelId" filterable style="width: 14rem"
                 :disabled="settingsStore.settings.ai.autoCompact === false" @change="settingsStore.save()">
                 <el-option :label="t('settings.summaryModelCurrent')" value="" />
                 <el-option v-for="model in settingsStore.settings.ai.models" :key="model.id" :label="model.name" :value="model.id" />
               </el-select>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.aiRetryCount') }}</div>
+              <div class="setting-desc">{{ t('settings.aiRetryDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-input-number v-model="settingsStore.settings.ai.retryCount"
+                :aria-label="t('settings.aiRetryCount')" :min="0" :max="10" :precision="0" :value-on-clear="5"
+                controls-position="right" @change="settingsStore.save()" />
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.aiRetryInterval') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-input-number v-model="settingsStore.settings.ai.retryIntervalSeconds"
+                :aria-label="t('settings.aiRetryInterval')" :min="0" :max="3600" :precision="0" :value-on-clear="2"
+                controls-position="right" @change="settingsStore.save()" />
             </div>
           </div>
           <div class="setting-card">
@@ -1430,13 +1568,13 @@
             </div>
             <div class="model-actions">
               <el-button link :title="t('common.copy')" @click="duplicateModel(model)">
-                <el-icon><Copy :size="'0.875rem'" /></el-icon>
+                <el-icon size="0.875rem"><Copy /></el-icon>
               </el-button>
               <el-button link @click="editModel(model)">
-                <el-icon><Pencil :size="'0.875rem'" /></el-icon>
+                <el-icon size="0.875rem"><Pencil /></el-icon>
               </el-button>
               <el-button link type="danger" @click="removeModelConfirm(model)">
-                <el-icon><Trash2 :size="'0.875rem'" /></el-icon>
+                <el-icon size="0.875rem"><Trash2 /></el-icon>
               </el-button>
             </div>
           </div>
@@ -1572,12 +1710,12 @@
             class="model-card"
           >
             <div class="model-main mcp-token-main">
-              <el-icon class="mcp-token-icon"><Key :size="'0.875rem'" /></el-icon>
+              <el-icon size="0.875rem" class="mcp-token-icon"><Key /></el-icon>
               <span class="model-name">{{ name }}</span>
             </div>
             <div class="model-actions">
               <el-button link type="danger" @click="revokeToken(name)">
-                <el-icon><Trash2 :size="'0.875rem'" /></el-icon>
+                <el-icon size="0.875rem"><Trash2 /></el-icon>
               </el-button>
             </div>
           </div>
@@ -1618,10 +1756,10 @@
             <div class="model-actions mcp-client-actions">
               <el-switch v-model="c.enabled" @change="saveMcpClient(c)" />
               <el-button link :title="t('common.edit')" :aria-label="t('common.edit')" @click="openMcpClientForm(c)">
-                <el-icon><Pencil :size="'0.875rem'" /></el-icon>
+                <el-icon size="0.875rem"><Pencil /></el-icon>
               </el-button>
               <el-button link type="danger" :title="t('settings.mcpClientRemove')" :aria-label="t('settings.mcpClientRemove')" @click="removeMcpClient(c.name)">
-                <el-icon><Trash2 :size="'0.875rem'" /></el-icon>
+                <el-icon size="0.875rem"><Trash2 /></el-icon>
               </el-button>
             </div>
           </div>
@@ -1962,7 +2100,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed, onMounted, onUnmounted, onActivated } from 'vue'
-import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive } from '@lucide/vue'
+import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive, DatabaseCheck } from '@lucide/vue'
 import { msg } from '../services/message'
 import { writeClipboard } from '../composables/useClipboardWrite'
 import { isWebServerMode, openExternalUrl, pickAndStageLocalFileInBrowser } from '../services/webSftpBridge'
@@ -2005,6 +2143,11 @@ import CustomThemeEditor from './CustomThemeEditor.vue'
 import DataDirDialog from './DataDirDialog.vue'
 import IdentityEditDialog from './IdentityEditDialog.vue'
 import ProxyEditDialog from './ProxyEditDialog.vue'
+import JdbcPluginEditDialog from './JdbcPluginEditDialog.vue'
+import { JdbcGetEnv, JdbcListJars, JdbcGetPlugins, JdbcDeletePlugin, JdbcOpenPluginDir } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { setJDBCPluginLabels } from '../utils/connectionTypes'
+// Local shape of the backend DriverJar scan result (bindings models are JS-only).
+interface JdbcDriverJar { file: string; path: string; size: number; classes: string[]; error?: string }
 import TunnelEditDialog from './TunnelEditDialog.vue'
 import { useCredentialStore } from '../stores/credentialStore'
 import { useFeaturesStore } from '../stores/featuresStore'
@@ -2093,6 +2236,8 @@ function onModeChange(val: string) {
 const setupPw = ref(''); const setupPw2 = ref('')
 const setupError = ref(''); const setupSubmitting = ref(false)
 watch(showSetupMaster, (v) => { if (v) { setupPw.value = ''; setupPw2.value = ''; setupError.value = '' } })
+// Drop a stale error (e.g. "Passwords do not match") once the user edits.
+watch([setupPw, setupPw2], () => { setupError.value = '' })
 
 async function doSetupMaster() {
   if (setupSubmitting.value) return
@@ -2147,6 +2292,9 @@ watch(showChangePassword, (v) => {
     changePwError.value = ''
   }
 })
+
+// Drop a stale error once the user edits any of the fields.
+watch([oldPw, newPw, newPw2], () => { changePwError.value = '' })
 
 async function doChangePassword() {
   if (changePwSubmitting.value) return
@@ -2250,6 +2398,35 @@ const secondFontOptions = computed(() =>
     ? allFonts.value.filter(f => !secondMonoOnly.value || f.IsMono).map(f => toFontOption(f.Name))
     : FONT_OPTIONS
 )
+
+// ── UI fonts ──
+// Same source as the terminal fonts but unfiltered: interface fonts are not
+// limited to monospace faces. Falls back to common UI faces when the OS list
+// is unavailable (matches the --font-ui default stack's families).
+const UI_FONT_FALLBACK_OPTIONS = [
+  'Microsoft YaHei',
+  'PingFang SC',
+  'Noto Sans CJK SC',
+  'Segoe UI',
+  'Helvetica Neue',
+  'Arial',
+]
+const uiFontOptions = computed(() =>
+  allFonts.value.length > 0 ? allFonts.value.map(f => f.Name) : UI_FONT_FALLBACK_OPTIONS
+)
+// Quote spaced family names so the option previews as a single family.
+const uiFontPreview = (name: string) => (/\s/.test(name) ? `"${name}"` : name)
+
+// Monospace subset for the UI mono font picker. Filtered by the OS-reported
+// IsMono flag; when filtering empties the list (mis-detected fonts) or the
+// OS list is unavailable, fall back to the unfiltered list so the picker
+// never goes blank. Includes the bundled default so '' (Default) has a
+// visible counterpart.
+const uiMonoFontOptions = computed(() => {
+  const names = allFonts.value.length > 0 ? allFonts.value.map(f => f.Name) : UI_FONT_FALLBACK_OPTIONS
+  const mono = allFonts.value.filter(f => f.IsMono).map(f => f.Name)
+  return mono.length > 0 ? mono : names
+})
 
 const { terminalThemeGroups, isCustomTheme } = useTerminalThemeOptions()
 
@@ -3123,6 +3300,68 @@ function onRebindBlur() {
   stopRebind()
 }
 
+// ── JDBC database plugins (settings) ──
+const jdbcEnv = ref<{ found: boolean; version?: string; path?: string }>({ found: false })
+const jdbcJars = ref<JdbcDriverJar[]>([])
+const jdbcPlugins = ref<any[]>([])
+const jdbcDialogVisible = ref(false)
+const editingJdbcPlugin = ref<any>(null)
+
+function jarNameOf(jarPath: string): string {
+  const i = jarPath.lastIndexOf('/')
+  const j = jarPath.lastIndexOf(String.fromCharCode(92))
+  return jarPath.slice(Math.max(i, j) + 1)
+}
+
+async function loadJdbcPage() {
+  try {
+    const env = await JdbcGetEnv()
+    if (env && env.java) {
+      jdbcEnv.value = { found: env.java.found, version: env.java.version, path: env.java.path }
+    }
+    jdbcJars.value = (await JdbcListJars()) || []
+    jdbcPlugins.value = (await JdbcGetPlugins()) || []
+    setJDBCPluginLabels(jdbcPlugins.value)
+  } catch (e) {
+    console.error('load jdbc page:', e)
+  }
+}
+
+async function openJdbcDialog(pl?: any) {
+  // Rescan the plugins directory on every open so a jar dropped while the
+  // settings page sat open still shows up in the picker. loadJdbcPage
+  // refreshes env + jars + plugin list before the dialog shows.
+  await loadJdbcPage()
+  editingJdbcPlugin.value = pl ? { ...pl } : null
+  jdbcDialogVisible.value = true
+}
+
+async function removeJdbcPlugin(row: any) {
+  try {
+    await ElMessageBox.confirm(t('settings.jdbcDeleteConfirm', { name: row.name }), t('common.delete'), { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await JdbcDeletePlugin(row.dbType)
+    await loadJdbcPage()
+  } catch (e: any) {
+    ElMessage.error(String(e?.message || e))
+  }
+}
+
+async function openJdbcPluginDir() {
+  try {
+    await JdbcOpenPluginDir()
+  } catch (e: any) {
+    ElMessage.error(String(e?.message || e))
+  }
+}
+
+watch(() => settingsStore.activeCategory, (cat) => {
+  if (cat === 'jdbc-plugins') loadJdbcPage()
+}, { immediate: true })
+
 const categories = computed(() => {
   // Explicitly read language to ensure reactivity tracking
   void settingsStore.settings.language
@@ -3147,6 +3386,12 @@ const categories = computed(() => {
     { key: 'proxies', label: t('settings.proxies'), icon: Network, group: 'net' },
     // Tunnels bind their forward ports on the worker host — desktop-only.
     ...(!webServerMode.value ? [{ key: 'tunnels', label: t('settings.tunnels'), icon: ArrowRightLeft, group: 'net' }] : []),
+    // JDBC database plugins (databases that only ship a JDBC driver): the
+    // bridge child JVM makes no sense on mobile, so desktop-only. Hidden in
+    // server mode too: the operator provisions plugins on the host, and
+    // loading tenant-supplied jars inside the multi-tenant container is not
+    // exposed through the UI.
+    ...(!isMobile && !webServerMode.value ? [{ key: 'jdbc-plugins', label: t('settings.jdbcPlugins'), icon: DatabaseCheck, group: 'net' }] : []),
     // Local data (data dir / encryption / master password) and cloud sync both
     // manage where configuration lives, so they share a group. The local-data
     // tab is desktop-only: on mobile the data dir is OS-managed and keychain
@@ -4103,6 +4348,16 @@ async function onToggleSystemTitleBar(v: boolean) {
   color: var(--text-primary);
 }
 
+/* A group heading inside a section, for options that belong to one feature. */
+.subsection-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  color: var(--text-secondary);
+  margin: 0.75rem 0 0.25rem 0;
+  padding-left: 0.25rem;
+}
+
 .settings-group {
   display: flex;
   flex-direction: column;
@@ -4288,7 +4543,6 @@ async function onToggleSystemTitleBar(v: boolean) {
 /* MCP settings */
 .mcp-running {
   color: var(--el-color-success);
-  font-family: var(--font-mono);
 }
 .mcp-running.mcp-error {
   color: var(--el-color-danger);
@@ -4316,7 +4570,7 @@ async function onToggleSystemTitleBar(v: boolean) {
 }
 .about-appname {
   font-size: 1.75rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
   margin-bottom: 0.75rem;
 }

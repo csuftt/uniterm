@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8"/>
     <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
-    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>uniTerm</title>
     <script>
       // Platform rem baseline (see style.css): macOS native baseline is
@@ -44,6 +44,16 @@
         document.documentElement.style.fontSize = (base / 12) * 16 + 'px'
       } catch {
         // storage unavailable — html.mac CSS default still applies
+      }
+      // Apply the persisted UI font stacks before first paint; the settings
+      // store re-applies the loaded value once settings are in.
+      try {
+        const cachedStack = localStorage.getItem('uiFontStack')
+        if (cachedStack) document.documentElement.style.setProperty('--font-ui', cachedStack)
+        const cachedMonoStack = localStorage.getItem('uiMonoFontStack')
+        if (cachedMonoStack) document.documentElement.style.setProperty('--font-mono', cachedMonoStack)
+      } catch {
+        // storage unavailable — style.css default still applies
       }
     </script>
 </head>

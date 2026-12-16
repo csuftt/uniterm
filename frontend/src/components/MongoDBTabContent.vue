@@ -252,7 +252,7 @@
           <el-input v-model="newColName" :placeholder="t('mongodb.collection')" />
         </el-form-item>
         <el-form-item :label="t('db.databases')">
-          <el-select v-model="ctxNewColDb" style="width:100%">
+          <el-select v-model="ctxNewColDb" filterable style="width:100%">
             <el-option v-for="db in databases" :key="db" :label="db" :value="db" />
           </el-select>
         </el-form-item>
@@ -852,19 +852,6 @@ watch(() => props.sessionId, () => {
   flex-shrink: 0;
   transition: background 0.15s ease;
 }
-.mongo-resizer:hover::after,
-.mongo-resizer.hint::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  margin-inline: auto;
-  width: 0.25rem;
-  background: var(--accent);
-  box-shadow: 0 0 0.375rem var(--accent-glow);
-}
 
 .mongo-right {
   background: var(--bg-base);
@@ -930,6 +917,11 @@ watch(() => props.sessionId, () => {
 .db-header.selected {
   background: var(--bg-hover);
 }
+/* Selected ring only in background-image mode: the translucent wash reads
+   faintly over the wallpaper, so the frame carries the selection there. */
+.app-container.has-bg .db-header.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .db-arrow {
   width: 0.75rem;
   flex-shrink: 0;
@@ -965,6 +957,10 @@ watch(() => props.sessionId, () => {
 }
 .table-item.selected {
   background: var(--bg-hover);
+}
+/* Selected ring only in background-image mode (see .db-header.selected). */
+.app-container.has-bg .table-item.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .table-icon-spacer {
   width: 1.875rem;
