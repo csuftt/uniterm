@@ -321,6 +321,9 @@
                 <MenuItem iconic :icon="Plus" @click="onModelSelect('__add_model__')">
                   {{ t('settings.addModel') }}
                 </MenuItem>
+                <MenuItem iconic :icon="RefreshCw" @click="onModelSelect('__refresh_models__')">
+                  {{ t('settings.refreshModels') }}
+                </MenuItem>
               </Menu>
             </template>
             <button v-else class="ghost-btn model-btn add-model-btn" @click="onModelChange('__add_model__')">
@@ -366,7 +369,7 @@
 
 <script setup lang="ts">
 import { ref, nextTick, computed, watch, onMounted, onUnmounted } from 'vue'
-import { X, Trash2, History, MessageSquarePlus, Search, ChevronDown, ChevronUp, ArrowUp, Square, Plus, BookOpen, Terminal, Pencil, Paperclip, FileText, Hash, SquareSlash } from '@lucide/vue'
+import { X, Trash2, History, MessageSquarePlus, Search, ChevronDown, ChevronUp, ArrowUp, Square, Plus, BookOpen, Terminal, Pencil, Paperclip, FileText, Hash, SquareSlash, RefreshCw } from '@lucide/vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAIStore } from '../stores/aiStore'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -1827,6 +1830,10 @@ function onModelChange(modelId: string) {
     nextTick(() => {
       settingsStore.openCategory = 'ai'
     })
+    return
+  }
+  if (modelId === '__refresh_models__') {
+    settingsStore.reloadSettings().then(() => ElMessage.success(t('settings.refreshedModels'))).catch(() => ElMessage.error(t('ai.reasoningSaveFailed')))
     return
   }
   settingsStore.setActiveModel(modelId)?.catch(() => ElMessage.error(t('ai.reasoningSaveFailed')))

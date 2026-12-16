@@ -492,6 +492,7 @@ export const useSettingsStore = defineStore('settings', () => {
     updateModel,
     removeModel,
     setActiveModel,
+    reloadSettings,
     sftpBookmarks,
     sftpTransferPanelVisible,
     addSftpBookmark,

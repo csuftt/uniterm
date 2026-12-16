@@ -3501,5 +3501,7 @@
   "conn.restore": "Restore",
   "conn.deletedToast": "Deleted {n} connection(s)",
   "conn.restoredToast": "Restored {n} connection(s)",
-  "conn.noRecentDeleted": "No recently deleted connections"
+  "conn.noRecentDeleted": "No recently deleted connections",
+  "settings.refreshModels": "Refresh models",
+  "settings.refreshedModels": "Model list refreshed"
 }

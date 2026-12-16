@@ -1546,6 +1546,7 @@
               <div class="setting-desc">{{ t('settings.modelListDesc') }}</div>
             </div>
             <div class="setting-control action-control">
+              <el-button :title="t('settings.refreshModels')" @click="onRefreshModels"><RefreshCw :size="'0.875rem'" /></el-button>
               <el-button @click="openNewModelForm"><Plus :size="'0.875rem'" /> {{ t('settings.addModel') }}</el-button>
             </div>
           </div>
@@ -3950,6 +3951,11 @@ function onProviderSelect(index: string) {
   modelForm.model = ''
   // Clear any stale fetched model suggestions so "Fetch models" starts fresh.
   modelSuggestions.value = []
+}
+
+async function onRefreshModels() {
+  await settingsStore.reloadSettings()
+  msg.success(t('settings.refreshedModels'))
 }
 
 function openNewModelForm() {
