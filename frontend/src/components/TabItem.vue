@@ -182,6 +182,7 @@
       </MenuItem>
       <MenuItem @click="closeOther">{{ t('tab.closeOther') }}</MenuItem>
       <MenuItem @click="closeRight">{{ t('tab.closeRight') }}</MenuItem>
+      <MenuItem @click="closeLeft">{{ t('tab.closeLeft') }}</MenuItem>
     </Menu>
   </div>
 </template>
@@ -707,6 +708,13 @@ function closeRight() {
   const allTabs = tabStore.tabs
   const currentIdx = allTabs.findIndex(t => t.id === props.tab.id)
   const ids = allTabs.slice(currentIdx + 1).filter(t => !t.locked).map(t => t.id)
+  if (ids.length) emit('closeBatch', ids)
+  closeContextMenu()
+}
+function closeLeft() {
+  const allTabs = tabStore.tabs
+  const currentIdx = allTabs.findIndex(t => t.id === props.tab.id)
+  const ids = allTabs.slice(0, currentIdx).filter(t => !t.locked).map(t => t.id)
   if (ids.length) emit('closeBatch', ids)
   closeContextMenu()
 }
