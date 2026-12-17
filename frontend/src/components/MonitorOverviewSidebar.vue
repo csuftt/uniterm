@@ -65,7 +65,14 @@
           <span>{{ t('monitor.allCores') }} ({{ cpus.length }})</span>
         </div>
         <div v-if="showCores" class="detail-list">
-          <div v-for="c in cpus" :key="c.core" class="detail-row">
+          <div class="detail-head">
+            <span class="detail-name">{{ t('monitor.core') }}</span>
+            <span class="detail-head-bar" />
+            <button class="detail-sort" :class="{ active: coreSort?.key === 'usage' }" @click="toggleCoreSort('usage')">
+              {{ t('monitor.usage') }} <span class="sort-ind">{{ sortIndicator(coreSort, 'usage') }}</span>
+            </button>
+          </div>
+          <div v-for="c in sortedCpus" :key="c.core" class="detail-row">
             <span class="detail-name">CPU {{ c.core }}</span>
             <div class="detail-bar"><div class="detail-fill" :class="alerts.rawClass('cpu', c.usage)" :style="{ width: fmtWidth(c.usage) }" /></div>
             <span class="detail-val" :class="alerts.rawClass('cpu', c.usage)">{{ fmtPct(c.usage) }}</span>
@@ -79,7 +86,7 @@
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('companion.physMem') }}</span>
-            <span class="mem-val" :class="memAlert.cssClass.value">{{ formatMem(mem.used) }} / {{ formatMem(mem.total) }}</span>
+            <span class="mem-val" :class="memAlert.cssClass.value"><span class="mem-pct">{{ fmtPct(mem.usage) }}</span> {{ formatMem(mem.used) }} / {{ formatMem(mem.total) }}</span>
           </div>
           <div class="mem-bar"><div class="mem-fill phys" :class="memAlert.cssClass.value" :style="{ width: Math.min(mem.usage, 100) + '%' }" /></div>
         </div>
@@ -90,7 +97,7 @@
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('companion.swapMem') }}</span>
-            <span class="mem-val">{{ formatMem(swap.used) }} / {{ formatMem(swap.total) }}</span>
+            <span class="mem-val"><span class="mem-pct">{{ fmtPct(swap.usage) }}</span> {{ formatMem(swap.used) }} / {{ formatMem(swap.total) }}</span>
           </div>
           <div class="mem-bar"><div class="mem-fill swap" :style="{ width: Math.min(swap.usage, 100) + '%' }" /></div>
         </div>
@@ -115,7 +122,16 @@
           <span>{{ t('monitor.allNetworks') }} ({{ nets.length }})</span>
         </div>
         <div v-if="showNets" class="detail-list">
-          <div v-for="n in nets" :key="n.name" class="detail-row net">
+          <div class="detail-head">
+            <span class="detail-name" />
+            <button class="detail-sort net" :class="{ active: netSort?.key === 'rx' }" @click="toggleNetSort('rx')">
+              {{ t('companion.netRxRate') }} <span class="sort-ind">{{ sortIndicator(netSort, 'rx') }}</span>
+            </button>
+            <button class="detail-sort net tx" :class="{ active: netSort?.key === 'tx' }" @click="toggleNetSort('tx')">
+              {{ t('companion.netTxRate') }} <span class="sort-ind">{{ sortIndicator(netSort, 'tx') }}</span>
+            </button>
+          </div>
+          <div v-for="n in sortedNets" :key="n.name" class="detail-row net">
             <span class="detail-name" :title="n.name">{{ n.name }}</span>
             <span class="detail-sub">↓{{ formatBytes(n.rx) }}/s</span>
             <span class="detail-sub tx">↑{{ formatBytes(n.tx) }}/s</span>
@@ -129,7 +145,7 @@
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('monitor.disk') }}</span>
-            <span class="mem-val" :class="diskAlert.cssClass.value">{{ disk.used }} / {{ disk.total }}</span>
+            <span class="mem-val" :class="diskAlert.cssClass.value"><span class="mem-pct">{{ fmtPct(disk.usage, false) }}</span> {{ disk.used }} / {{ disk.total }}</span>
           </div>
           <div class="mem-bar"><div class="mem-fill disk" :class="diskAlert.cssClass.value" :style="{ width: fmtWidth(disk.usage) }" /></div>
         </div>
@@ -141,11 +157,18 @@
           <span>{{ t('monitor.allDisks') }} ({{ mountedDisks.length }})</span>
         </div>
         <div v-if="showDisks" class="detail-list">
+          <div class="detail-head disk">
+            <span class="detail-name">{{ t('monitor.mountPoint') }}</span>
+            <span class="detail-head-bar" />
+            <button class="detail-sort disk" :class="{ active: diskSort?.key === 'usage' }" @click="toggleDiskSort('usage')">
+              {{ t('monitor.usage') }} <span class="sort-ind">{{ sortIndicator(diskSort, 'usage') }}</span>
+            </button>
+          </div>
           <div v-if="diskLoading" class="detail-empty">{{ t('monitor.loading') }}</div>
-          <div v-for="d in mountedDisks" v-else :key="d.name + d.mountPoint" class="detail-row disk">
+          <div v-for="d in sortedMountedDisks" v-else :key="d.name + d.mountPoint" class="detail-row disk">
             <span class="detail-name" :title="d.name">{{ d.mountPoint || d.name }}</span>
             <div class="detail-bar"><div class="detail-fill" :class="alerts.rawClass('disk', d.usage)" :style="{ width: fmtWidth(d.usage) }" /></div>
-            <span class="detail-val" :class="alerts.rawClass('disk', d.usage)">{{ d.used }} / {{ d.total }}</span>
+            <span class="detail-val" :class="alerts.rawClass('disk', d.usage)"><span class="mem-pct">{{ fmtPct(d.usage, false) }}</span> {{ d.used }} / {{ d.total }}</span>
           </div>
         </div>
         <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
@@ -235,12 +258,45 @@ const cpus = ref<any[]>([])
 const nets = ref<any[]>([])
 const disks = ref<any[]>([])
 const diskLoading = ref(false)
+// Only the CPU core list starts collapsed; network and disk lists are open by
+// default so the sidebar shows as much live detail as possible.
 const showCores = ref(false)
-const showNets = ref(false)
-const showDisks = ref(false)
+const showNets = ref(true)
+const showDisks = ref(true)
 
 // Only directories with a mount point are shown in the disk detail list.
 const mountedDisks = computed(() => disks.value.filter((d: any) => d.mountPoint))
+
+// Detail-list sorting: click a column header to cycle descending -> ascending
+// -> default (natural) order. Each list keeps its own state.
+interface SortState { key: string; dir: 'asc' | 'desc' }
+const coreSort = ref<SortState | null>(null)
+const netSort = ref<SortState | null>(null)
+const diskSort = ref<SortState | null>(null)
+
+function cycleSort(current: SortState | null, key: string): SortState | null {
+  if (current?.key !== key) return { key, dir: 'desc' }
+  if (current.dir === 'desc') return { key, dir: 'asc' }
+  return null
+}
+function toggleCoreSort(key: string) { coreSort.value = cycleSort(coreSort.value, key) }
+function toggleNetSort(key: string) { netSort.value = cycleSort(netSort.value, key) }
+function toggleDiskSort(key: string) { diskSort.value = cycleSort(diskSort.value, key) }
+
+function sortIndicator(state: SortState | null, key: string): string {
+  if (state?.key !== key) return '⇅'
+  return state.dir === 'desc' ? '▼' : '▲'
+}
+
+function sortedBy<T>(list: T[], state: SortState | null, val: (item: T, key: string) => number): T[] {
+  if (!state) return list
+  const factor = state.dir === 'desc' ? -1 : 1
+  return [...list].sort((a, b) => (val(a, state.key) - val(b, state.key)) * factor)
+}
+
+const sortedCpus = computed(() => sortedBy(cpus.value, coreSort.value, (c, k) => Number(c[k]) || 0))
+const sortedNets = computed(() => sortedBy(nets.value, netSort.value, (n, k) => Number(n[k]) || 0))
+const sortedMountedDisks = computed(() => sortedBy(mountedDisks.value, diskSort.value, (d, k) => Number(d[k]) || 0))
 
 const sessionId = computed(() => companionStore.currentMonitorSessionId)
 
@@ -506,8 +562,8 @@ function restoreCache(): boolean {
   nets.value = Array.isArray(cached.nets) ? [...cached.nets] : []
   disks.value = Array.isArray(cached.disks) ? [...cached.disks] : []
   showCores.value = !!cached.expanded?.cores
-  showNets.value = !!cached.expanded?.nets
-  showDisks.value = !!cached.expanded?.disks
+  showNets.value = cached.expanded?.nets ?? true
+  showDisks.value = cached.expanded?.disks ?? true
   return true
 }
 
@@ -543,8 +599,8 @@ watch(sessionId, (sid) => {
   nets.value = []
   disks.value = []
   showCores.value = false
-  showNets.value = false
-  showDisks.value = false
+  showNets.value = true
+  showDisks.value = true
   if (!sid) return
   bindListeners()
   SetMonitorActiveTab(sid, 'overview').catch(() => {})
@@ -603,8 +659,8 @@ onMounted(() => {
     nets.value = []
     disks.value = []
     showCores.value = false
-    showNets.value = false
-    showDisks.value = false
+    showNets.value = true
+    showDisks.value = true
   }
   if (companionStore.monitorVisible) ensureConnected()
   // Drive the live host clock.
@@ -744,7 +800,7 @@ onUnmounted(() => {
   gap: 0.5rem;
   min-width: 0;
 }
-/* Copy button on the host row (appears on hover, keeps the row compact). */
+/* Copy button on the host row — always visible so the affordance is obvious. */
 .host-copy-btn {
   border: none;
   background: transparent;
@@ -755,8 +811,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.12s ease;
+  opacity: 0.75;
+  transition: opacity 0.12s ease, background 0.12s ease;
 }
 .sys-row:hover .host-copy-btn { opacity: 1; }
 .host-copy-btn:hover {
@@ -769,6 +825,8 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .sys-value {
+  flex: 1;
+  min-width: 0;
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-primary);
@@ -790,6 +848,13 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 .mem-val.cpu { color: var(--chart-1, #60a5fa); font-weight: 600; }
+.mem-pct {
+  font-weight: 600;
+  color: var(--chart-1, #60a5fa);
+  margin-right: 0.375rem;
+}
+.mem-val.is-warning .mem-pct { color: var(--warning); }
+.mem-val.is-danger .mem-pct { color: var(--error); }
 .mem-bar {
   height: 0.5rem;
   border-radius: 62.4375rem;
@@ -869,6 +934,41 @@ onUnmounted(() => {
   padding-right: 0.5rem;
   border-top: 1px solid var(--border-subtle);
 }
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.625rem;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.detail-head .detail-name { color: var(--text-muted); font-weight: 500; }
+.detail-head-bar { flex: 1; max-width: 5rem; }
+.detail-head.disk .detail-name { flex: 0 0 5rem; }
+.detail-head.disk .detail-head-bar { flex: 0 0 3rem; max-width: 3rem; }
+.detail-sort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.1875rem;
+  min-width: 2.5rem;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.12s ease;
+}
+.detail-sort:hover { color: var(--text-secondary); }
+.detail-sort.active { color: var(--accent); }
+.detail-sort.net { flex-shrink: 0; width: 4.5rem; }
+.detail-sort.tx { color: var(--text-muted); }
+.detail-sort.tx:hover { color: #f59e0b; }
+.detail-sort.tx.active { color: #f59e0b; }
+.detail-sort.disk { flex: 1; min-width: 0; }
+.sort-ind { font-size: 0.5625rem; line-height: 1; }
 .detail-row {
   display: flex;
   align-items: center;
