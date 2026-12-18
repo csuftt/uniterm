@@ -129,6 +129,7 @@
               :title="tab.name"
               @click="activateRightTab(tab.id)"
               @mousedown.middle.prevent.stop="closeRightTab(tab.id)"
+              @contextmenu.prevent.stop="openTabCtx(tab.id, $event)"
             >
               <component :is="tabIcon(tab)" class="right-tab-icon" :size="'0.875rem'" />
               <span class="right-tab-label">{{ tab.name }}</span>
@@ -437,6 +438,18 @@
       </div>
     </div>
 
+    <!-- Tab context menu: close this / other / left / right tabs. -->
+    <div
+      v-if="tabCtx.visible"
+      class="kafka-ctx-menu"
+      :style="{ left: tabCtx.x + 'px', top: tabCtx.y + 'px' }"
+    >
+      <div class="kafka-ctx-item" @click="ctxTabClose">{{ t('common.close') }}</div>
+      <div class="kafka-ctx-item" @click="ctxTabCloseMany('others')">{{ t('tab.closeOther') }}</div>
+      <div class="kafka-ctx-item" @click="ctxTabCloseMany('left')">{{ t('tab.closeLeft') }}</div>
+      <div class="kafka-ctx-item" @click="ctxTabCloseMany('right')">{{ t('tab.closeRight') }}</div>
+    </div>
+
     <!-- Send message drawer (one per topic tab) -->
     <el-drawer
       v-for="tab in rightTabs.filter(tb => tb.kind === 'topic')"
@@ -594,6 +607,33 @@ function closeRightTab(id: string) {
     const next = rightTabs.value[idx] ?? rightTabs.value[idx - 1]
     activeRightId.value = next?.id ?? ''
   }
+}
+
+const tabCtx = ref({ visible: false, id: '', x: 0, y: 0 })
+function openTabCtx(id: string, ev: MouseEvent) {
+  tabCtx.value = { visible: true, id, x: ev.clientX, y: ev.clientY }
+  document.addEventListener('click', closeTabCtx, { once: true })
+}
+function closeTabCtx() {
+  tabCtx.value.visible = false
+  document.removeEventListener('click', closeTabCtx)
+}
+function ctxTabClose() {
+  const id = tabCtx.value.id
+  closeTabCtx()
+  closeRightTab(id)
+}
+// 'others' keeps only the menu's tab; 'left' / 'right' drop the tabs on
+// that side of it. The menu's tab becomes the active one.
+function ctxTabCloseMany(which: 'others' | 'left' | 'right') {
+  const id = tabCtx.value.id
+  closeTabCtx()
+  const i = rightTabs.value.findIndex(tb => tb.id === id)
+  if (i < 0) return
+  if (which === 'others') rightTabs.value = rightTabs.value.filter(tb => tb.id === id)
+  else if (which === 'left') rightTabs.value = rightTabs.value.slice(i)
+  else rightTabs.value = rightTabs.value.slice(0, i + 1)
+  activateRightTab(id)
 }
 
 function toggleBrokers() {
@@ -1595,4 +1635,24 @@ async function truncateBefore(tab: KafkaRightTab, row: KafkaMessageView & { view
 .m-tree-open {
   transform: translateX(0);
 }
+
+.kafka-ctx-menu {
+  position: fixed;
+  z-index: 3000;
+  min-width: 11rem;
+  background: var(--bg-overlay);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0.35rem 1rem rgba(0, 0, 0, 0.35);
+  padding: 0.25rem 0;
+}
+.kafka-ctx-item {
+  padding: 0.3rem 0.85rem;
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kafka-ctx-item:hover { background: var(--bg-hover); }
 </style>

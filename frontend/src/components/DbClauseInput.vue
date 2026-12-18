@@ -4,7 +4,10 @@
 // (and a few clause keywords) filter by the current word; ↑/↓ move, Enter or
 // Tab accept, Esc closes, clicking accepts too. The value stays a plain
 // string — the backend splices it into the browse statement verbatim.
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { X } from '@lucide/vue'
+import { useI18n } from '../i18n'
+import { highlightSql } from '../utils/sqlHighlight'
 
 export interface ClauseColumn {
   name: string
@@ -25,8 +28,20 @@ const emit = defineEmits<{
 }>()
 
 const inputEl = ref<HTMLInputElement | null>(null)
+const { t } = useI18n()
+const highlightInnerEl = ref<HTMLElement | null>(null)
 const open = ref(false)
 const activeIdx = ref(0)
+const highlighted = computed(() => highlightSql(props.modelValue || ''))
+
+function syncScroll() {
+  const el = inputEl.value
+  const layer = highlightInnerEl.value
+  if (!el || !layer) return
+  layer.style.transform = `translateX(${-el.scrollLeft}px)`
+}
+
+watch(() => props.modelValue, () => { void nextTick(syncScroll) })
 
 interface Suggestion { name: string; detail?: string }
 const suggestions = ref<Suggestion[]>([])
@@ -68,6 +83,7 @@ function buildSuggestions(value: string, caret: number) {
 function onInput(e: Event) {
   const el = e.target as HTMLInputElement
   emit('update:modelValue', el.value)
+  void nextTick(syncScroll)
   const caret = el.selectionStart ?? el.value.length
   // Only an identifier being typed opens the popup: a trailing space,
   // operator or a number (`... = 1`, `... AND `) means the user is between
@@ -106,6 +122,7 @@ function accept(viaTab: boolean, item?: Suggestion) {
     el.value = next
     el.setSelectionRange(caretPos, caretPos)
     el.focus()
+    syncScroll()
   })
 }
 
@@ -123,10 +140,55 @@ function insertIndent() {
   void nextTick(() => {
     el.value = next
     el.setSelectionRange(start + 2, start + 2)
+    syncScroll()
+  })
+}
+
+// Auto-pair single quotes for string values: typing ' inserts '' with the
+// caret between them, wraps a non-empty selection, and steps over an already
+// following quote instead of inserting a duplicate.
+function handleSingleQuote(e: KeyboardEvent) {
+  const el = inputEl.value
+  if (!el) return false
+  const value = el.value
+  const start = el.selectionStart ?? value.length
+  const end = el.selectionEnd ?? start
+  if (start === end && value[start] === "'") {
+    e.preventDefault()
+    el.setSelectionRange(start + 1, start + 1)
+    return true
+  }
+  e.preventDefault()
+  const selected = value.slice(start, end)
+  const next = value.slice(0, start) + "'" + selected + "'" + value.slice(end)
+  emit('update:modelValue', next)
+  open.value = false
+  void nextTick(() => {
+    el.value = next
+    el.setSelectionRange(start + 1, start + 1 + selected.length)
+    el.focus()
+    syncScroll()
+  })
+  return true
+}
+
+function clearInput() {
+  emit('update:modelValue', '')
+  open.value = false
+  suggestions.value = []
+  void nextTick(() => {
+    const el = inputEl.value
+    if (!el) return
+    el.value = ''
+    el.focus()
+    syncScroll()
   })
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (e.key === "'" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
+    if (handleSingleQuote(e)) return
+  }
   if (open.value && suggestions.value.length) {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -169,7 +231,10 @@ function onBlur() {
 <template>
   <div class="clause-row">
     <span class="clause-label">{{ label }}</span>
-    <div class="clause-input-wrap">
+    <div class="clause-input-wrap" :class="{ 'has-clear': !!modelValue }">
+      <div class="clause-highlight" aria-hidden="true">
+        <span ref="highlightInnerEl" class="clause-highlight-inner" v-html="highlighted" />
+      </div>
       <input
         ref="inputEl"
         class="clause-input"
@@ -179,8 +244,17 @@ function onBlur() {
         autocomplete="off"
         @input="onInput"
         @keydown="onKeydown"
+        @scroll="syncScroll"
         @blur="onBlur"
       />
+      <button
+        v-if="modelValue"
+        class="inline-clear-btn clause-clear-btn"
+        type="button"
+        :title="t('common.clear')"
+        @mousedown.prevent
+        @click="clearInput"
+      ><X :size="'0.75rem'" /></button>
       <ul v-if="open" class="clause-suggest">
         <li
           v-for="(s, i) in suggestions"
@@ -219,20 +293,74 @@ function onBlur() {
   flex: 1;
   min-width: 0;
   position: relative;
-}
-.clause-input {
-  width: 100%;
-  padding: 0.3rem 0.45rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-base);
+}
+.clause-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+.clause-input-wrap.has-clear .clause-highlight {
+  padding-right: 1.75rem;
+}
+.clause-clear-btn {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 0.3rem;
+  transform: translateY(-50%);
+}
+.clause-highlight {
+  position: absolute;
+  inset: 0;
+  padding: 0 0.45rem;
+  overflow: hidden;
+  pointer-events: none;
   color: var(--text-primary);
   font-family: var(--font-mono, monospace);
   font-size: 0.8rem;
+  line-height: 1.75rem;
+  white-space: pre;
+  box-sizing: border-box;
+}
+.clause-highlight-inner {
+  display: inline-block;
+  white-space: pre;
+  will-change: transform;
+}
+.clause-highlight :deep(.sql-num) {
+  color: #6897bb;
+}
+[data-theme="light"] .clause-highlight :deep(.sql-num) {
+  color: #1750eb;
+}
+.clause-input {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 1.75rem;
+  box-sizing: border-box;
+  padding: 0 0.45rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.8rem;
+  line-height: 1.75rem;
 }
 .clause-input:focus {
   outline: none;
-  border-color: var(--accent);
+}
+.clause-input-wrap.has-clear .clause-input {
+  padding-right: 1.75rem;
+}
+.clause-input::placeholder {
+  color: var(--text-muted);
+}
+.clause-input::selection {
+  background: rgba(45, 99, 207, 0.35);
 }
 /* Fixed dark panel like the SQL completion popup — readable in both themes. */
 .clause-suggest {

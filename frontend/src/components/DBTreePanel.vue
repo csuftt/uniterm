@@ -3,14 +3,27 @@
 
 
     <div class="search-wrap">
-      <input
-        v-model="searchQuery"
-        class="search-input"
-        :placeholder="t('db.searchTables')"
-      />
-      <button v-if="searchQuery" class="inline-clear-btn" :title="t('common.clear')" @click="searchQuery = ''">
-        <X :size="'0.75rem'" />
-      </button>
+      <div class="search-box">
+        <input
+          ref="searchInputRef"
+          :value="activeSearchText"
+          class="search-input"
+          :class="{ 'match-mode': highlightMode, 'has-clear': !!activeSearchText }"
+          :placeholder="highlightMode ? t('db.quickMatchPlaceholder') : t('db.searchTables')"
+          @input="onSearchInput"
+        />
+        <button v-if="activeSearchText" class="inline-clear-btn inside db-search-clear" :title="t('common.clear')" @click="clearActiveSearch">
+          <X :size="'0.75rem'" />
+        </button>
+        <button
+          class="btn btn-ghost btn-icon btn-sm db-filter-btn"
+          :class="{ active: hiddenDbNames.size > 0 }"
+          :title="t('db.filterDatabases')"
+          @click.stop="openDbFilterMenu($event.currentTarget as HTMLElement)"
+        >
+          <ListFilter :size="'0.875rem'" />
+        </button>
+      </div>
       <button
         class="btn btn-ghost btn-icon btn-sm"
         :title="allDbsExpanded ? t('db.collapseAll') : t('db.expandAll')"
@@ -32,9 +45,62 @@
         <MenuDivider />
         <MenuItem @click="onMoreRefresh">{{ t('db.refreshDatabases') }}</MenuItem>
       </Menu>
+      <Menu ref="filterMenuRef" v-model:visible="filterMenuVisible" align="end">
+        <div
+          ref="filterPanelRef"
+          class="db-filter-panel"
+          tabindex="0"
+          @keydown.enter.prevent.stop="onApplyFilterMenu"
+        >
+          <div class="db-filter-search">
+            <input
+              ref="filterSearchRef"
+              v-model="filterQuery"
+              class="db-filter-search-input"
+              :placeholder="t('db.searchDatabases')"
+            />
+            <button
+              v-if="filterQuery"
+              class="inline-clear-btn db-filter-clear"
+              type="button"
+              :title="t('common.clear')"
+              @click="filterQuery = ''"
+            ><X :size="'0.75rem'" /></button>
+          </div>
+          <div class="db-filter-head">
+            <label class="db-filter-row">
+              <input
+                type="checkbox"
+                :checked="allFilterSelected"
+                :indeterminate.prop="someFilterSelected"
+                @change="toggleAllFilter"
+              />
+              <span class="db-filter-name">{{ t('db.allDatabases') }}</span>
+            </label>
+            <span class="db-filter-count">{{ filterDraft.size }}/{{ databases.length }}</span>
+          </div>
+          <div class="db-filter-list">
+            <label v-for="db in filteredDatabases" :key="db.name" class="db-filter-row">
+              <input
+                type="checkbox"
+                :checked="filterDraft.has(db.name)"
+                @change="toggleFilterDb(db.name)"
+              />
+              <span class="db-filter-name" :title="db.name">{{ db.name }}</span>
+              <span v-if="db.name === props.defaultDbName" class="db-filter-tag">{{ t('db.defaultDbTag') }}</span>
+            </label>
+            <div v-if="!filteredDatabases.length" class="db-filter-empty">{{ t('db.noMatchingDatabases') }}</div>
+          </div>
+          <div class="db-filter-hint">{{ t('db.filterApplyHint') }}</div>
+        </div>
+      </Menu>
     </div>
     <div ref="treeContentRef" class="tree-content" @scroll.passive="onTreeScroll" @contextmenu.prevent="onTreeContextMenu">
       <div v-if="loading || runningSqlFile" class="tree-loading">{{ t('db.loading') }}</div>
+      <div v-else-if="databases.length > 0 && visibleDatabases.length === 0" class="tree-empty-hint">
+        <span>{{ t('db.noVisibleDatabases') }}</span>
+        <button class="btn btn-default btn-sm" @click="showAllDatabases">{{ t('db.showAllDatabases') }}</button>
+      </div>
       <div class="virt-pad" :style="{ height: topPad + 'px' }"></div>
       <template v-for="row in visibleRows" :key="row.key">
         <div
@@ -50,7 +116,7 @@
             <component :is="expandedDbs.has(row.db.name) ? ChevronDown : ChevronRight" :size="'0.75rem'" />
           </span>
           <Database class="db-icon" :size="'0.875rem'" />
-          <span class="db-name">{{ row.db.name }}</span>
+          <span class="db-name"><template v-for="(part, pi) in highlightParts(row.db.name)" :key="pi"><mark v-if="part.hit" class="tree-match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
         </div>
         <div
           v-else-if="row.kind === 'schema'"
@@ -64,7 +130,7 @@
             <component :is="expandedSchemas.has(row.unitName) ? ChevronDown : ChevronRight" :size="'0.75rem'" />
           </span>
           <FolderOpen class="table-icon" :size="'0.875rem'" />
-          <span class="db-name">{{ row.schema }}</span>
+          <span class="db-name"><template v-for="(part, pi) in highlightParts(row.schema)" :key="pi"><mark v-if="part.hit" class="tree-match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
         </div>
         <div
           v-else-if="row.kind === 'table' && row.table"
@@ -77,7 +143,7 @@
         >
           <span class="table-icon-spacer" />
           <component :is="row.table.type === 'view' ? Eye : Table" class="table-icon" :size="'0.875rem'" />
-          <span class="table-name" @mouseenter="onTableNameHover($event, row.table.name)">{{ shortTable(row.table.name) }}</span>
+          <span class="table-name" @mouseenter="onTableNameHover($event, row.table.name)"><template v-for="(part, pi) in highlightParts(shortTable(row.table.name))" :key="pi"><mark v-if="part.hit" class="tree-match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
         </div>
         <div v-else-if="row.kind === 'empty'" class="empty-hint" :class="{ nested: !!row.schema }">
           {{ t('db.noTables') }}
@@ -252,10 +318,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, nextTick, h } from 'vue'
-import { Database, Table, Eye, FolderOpen, ChevronRight, ChevronDown, ChevronsUpDown, ChevronsDownUp, RefreshCw, MoreHorizontal, X } from '@lucide/vue'
+import { ref, watch, computed, nextTick, h, onMounted, onUnmounted } from 'vue'
+import { Database, Table, Eye, FolderOpen, ChevronRight, ChevronDown, ChevronsUpDown, ChevronsDownUp, RefreshCw, MoreHorizontal, X, ListFilter } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import { ElMessageBox } from 'element-plus'
+import { useLocalStateStore } from '../stores/localStateStore'
 import { GetDatabases, GetSchemas, GetTablePage, CreateDatabase, DropDatabase, DropSchema, CreateTable, DropTable, DropView, TruncateTable, CopyTable, GetDBCapabilities, DumpTable, SaveFileDialogFiltered, WriteFileBase64, OpenFileDialogFiltered, ReadFileBase64, ExecuteSQLScript } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { msg } from '../services/message'
 import { isWebServerMode, pickBrowserFiles, readBrowserFileAsText, saveBase64InWebServerMode } from '../services/webSftpBridge'
@@ -300,6 +367,8 @@ interface DbEntry extends PagedList {
 
 const props = defineProps<{
   sessionId: string
+  connectionId?: string
+  hostName?: string
   defaultDbName?: string
   dbType?: string
   activeDb?: string
@@ -337,8 +406,117 @@ const expandedSchemas = ref(new Set<string>())
 const selectedDb = ref('')
 const selectedTable = ref('')
 const searchQuery = ref('')
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const loading = ref(false)
 const treeContentRef = ref<HTMLElement | null>(null)
+
+// ── Ctrl+F highlight match mode ──
+// Unlike the search box above (which filters table lists server-side), the
+// quick-match mode only highlights the keyword inside rendered database,
+// schema and table names. It keeps its own query so entering/leaving the mode
+// never disturbs an active filtered search.
+const highlightMode = ref(false)
+const matchQuery = ref('')
+const activeSearchText = computed(() => (highlightMode.value ? matchQuery.value : searchQuery.value))
+const nameHighlightQuery = computed(() => (highlightMode.value ? matchQuery.value : searchQuery.value).trim())
+const isSearching = computed(() => searchQuery.value.trim().length > 0)
+
+function onSearchInput(e: Event) {
+  const v = (e.target as HTMLInputElement).value
+  if (highlightMode.value) matchQuery.value = v
+  else searchQuery.value = v
+}
+
+function clearActiveSearch() {
+  if (highlightMode.value) matchQuery.value = ''
+  else searchQuery.value = ''
+  nextTick(() => searchInputRef.value?.focus())
+}
+
+function enterHighlightMode() {
+  if (!highlightMode.value) matchQuery.value = searchQuery.value
+  highlightMode.value = true
+  nextTick(() => {
+    searchInputRef.value?.focus()
+    searchInputRef.value?.select()
+  })
+}
+
+function exitHighlightMode() {
+  highlightMode.value = false
+  matchQuery.value = ''
+  searchInputRef.value?.blur()
+}
+
+function onTreeGlobalKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+    const ae = document.activeElement as HTMLElement | null
+    if (ae && !ae.closest('.db-tree-panel')) {
+      if (ae.closest('.cm-editor') || ae.matches('input, textarea, [contenteditable="true"]')) return
+    }
+    e.preventDefault()
+    enterHighlightMode()
+    return
+  }
+  if (e.key === 'Escape' && highlightMode.value) {
+    e.preventDefault()
+    exitHighlightMode()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onTreeGlobalKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onTreeGlobalKeydown))
+
+interface HighlightPart {
+  text: string
+  hit: boolean
+}
+
+function highlightParts(text: string): HighlightPart[] {
+  const q = nameHighlightQuery.value
+  if (!q) return [{ text, hit: false }]
+  const lower = text.toLowerCase()
+  const needle = q.toLowerCase()
+  const parts: HighlightPart[] = []
+  let from = 0
+  while (from < text.length) {
+    const idx = lower.indexOf(needle, from)
+    if (idx < 0) {
+      parts.push({ text: text.slice(from), hit: false })
+      break
+    }
+    if (idx > from) parts.push({ text: text.slice(from, idx), hit: false })
+    parts.push({ text: text.slice(idx, idx + needle.length), hit: true })
+    from = idx + needle.length
+  }
+  return parts.length ? parts : [{ text, hit: false }]
+}
+
+// ── Visible-database filter (DataGrip-style) ──
+// The user picks which databases appear in the tree. Hidden names persist
+// per connection in local state; absent = show everything.
+const localState = useLocalStateStore()
+const hiddenDbNames = ref<Set<string>>(new Set())
+const visibleDatabases = computed(() => databases.value.filter(d => !hiddenDbNames.value.has(d.name)))
+const dbFilterStorageKey = computed(() => {
+  const id = (props.connectionId || '').trim()
+  if (id) return id
+  return `${props.dbType || ''}|${props.hostName || ''}|${props.defaultDbName || ''}`
+})
+
+function loadHiddenDbsFromState() {
+  const map = localState.state.dbHiddenDbs || {}
+  const saved = map[dbFilterStorageKey.value] || []
+  hiddenDbNames.value = new Set(Array.isArray(saved) ? saved : [])
+}
+
+function persistHiddenDbs() {
+  const map = { ...(localState.state.dbHiddenDbs || {}) }
+  const key = dbFilterStorageKey.value
+  if (hiddenDbNames.value.size) map[key] = [...hiddenDbNames.value]
+  else delete map[key]
+  void localState.update({ dbHiddenDbs: map })
+}
 
 async function loadTree() {
   if (!props.sessionId) return
@@ -351,6 +529,12 @@ async function loadTree() {
     const fresh = (name: string): DbEntry =>
       ({ name, tables: [], loaded: false, total: 0, loading: false, loadedCount: 0, query: '', requested: new Set(), schemas: null, schemasLoading: false, schemaUnits: null })
     databases.value = dbs.map((db: string) => fresh(db))
+    const present = new Set(dbs)
+    const pruned = new Set([...hiddenDbNames.value].filter(n => present.has(n)))
+    if (pruned.size !== hiddenDbNames.value.size) {
+      hiddenDbNames.value = pruned
+      persistHiddenDbs()
+    }
     expandedDbs.value = new Set()
     expandedSchemas.value = new Set()
   } catch (e) {
@@ -362,9 +546,11 @@ async function loadTree() {
   }
 }
 
-watch(() => props.sessionId, (newId) => {
-
-  if (newId) loadTree()
+watch(() => props.sessionId, async (newId) => {
+  if (!newId) return
+  await localState.init()
+  loadHiddenDbsFromState()
+  await loadTree()
 }, { immediate: true })
 
 // ── Backend pagination + jump loading + virtual scrolling ──
@@ -517,7 +703,32 @@ type Block =
 
 const blocks = computed<Block[]>(() => {
   const arr: Block[] = []
-  for (const db of databases.value) {
+  const searching = isSearching.value
+  for (const db of visibleDatabases.value) {
+    if (searching) {
+      // Search mode: only render databases/schemas that actually contain
+      // matching tables, and never render the "no tables" placeholder.
+      if (db.schemaUnits !== null && db.schemaUnits.length > 0) {
+        const matchedUnits = db.schemaUnits.filter(su => su.loaded && su.total > 0)
+        if (matchedUnits.length === 0) continue
+        arr.push({ type: 'dbrow', db, rowIdx: 0 })
+        if (!expandedDbs.value.has(db.name)) continue
+        for (const su of matchedUnits) {
+          arr.push({ type: 'schemarow', db, unit: su, rowIdx: 0 })
+          if (!expandedSchemas.value.has(su.name)) continue
+          const more = su.loadedCount < su.total
+          arr.push({ type: 'list', unit: su, db, schema: su.schema, rowIdx: 0, n: su.total + (more ? 1 : 0), kind: more ? 'more' : 'full' })
+        }
+        continue
+      }
+      if (db.schemasLoading || db.schemas === null) continue
+      if (!db.loaded || db.total === 0) continue
+      arr.push({ type: 'dbrow', db, rowIdx: 0 })
+      if (!expandedDbs.value.has(db.name)) continue
+      const more = db.loadedCount < db.total
+      arr.push({ type: 'list', unit: db, db, schema: '', rowIdx: 0, n: db.total + (more ? 1 : 0), kind: more ? 'more' : 'full' })
+      continue
+    }
     // The db header row always renders, collapsed or not.
     arr.push({ type: 'dbrow', db, rowIdx: 0 })
     const expanded = expandedDbs.value.has(db.name)
@@ -766,9 +977,9 @@ async function ensureDbExpanded(dbName: string) {
 // Expand walks every database through the same ensure* helpers a click uses,
 // so lazily paged table lists load exactly as they would one by one.
 async function expandAll() {
-  const names = databases.value.map(d => d.name)
+  const names = visibleDatabases.value.map(d => d.name)
   await Promise.all(names.map(n => ensureDbExpanded(n).catch(() => {})))
-  const units = databases.value.flatMap(d => (d.schemaUnits || []).map(s => s.name))
+  const units = visibleDatabases.value.flatMap(d => (d.schemaUnits || []).map(s => s.name))
   await Promise.all(units.map(n => ensureSchemaExpanded(n).catch(() => {})))
   recomputeVisible()
 }
@@ -782,7 +993,7 @@ function collapseAll() {
 // One toolbar button: expand everything while anything is collapsed, collapse
 // everything once every database is open.
 const allDbsExpanded = computed(() => {
-  const dbs = databases.value
+  const dbs = visibleDatabases.value
   if (!dbs.length) return false
   return dbs.every(d => expandedDbs.value.has(d.name))
 })
@@ -893,8 +1104,8 @@ watch(searchQuery, () => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(async () => {
     if (searchQuery.value.trim()) {
-      expandedDbs.value = new Set(databases.value.map(d => d.name))
-      for (const db of databases.value) {
+      expandedDbs.value = new Set(visibleDatabases.value.map(d => d.name))
+      for (const db of visibleDatabases.value) {
         if (db.schemas === null) await loadSchemas(db)
         if (db.schemaUnits && db.schemaUnits.length > 0) {
           expandedSchemas.value = new Set([...expandedSchemas.value, ...db.schemaUnits.map(s => s.name)])
@@ -902,7 +1113,7 @@ watch(searchQuery, () => {
       }
       expandedSchemas.value = new Set(expandedSchemas.value)
     }
-    for (const db of databases.value) {
+    for (const db of visibleDatabases.value) {
       resetDb(db)
     }
   }, 250)
@@ -1351,6 +1562,92 @@ async function refreshDb(dbName: string) {
 
 defineExpose({ refreshDb })
 
+// ── Visible-database filter popover ──
+// Changes stay in a draft while the popover is open; clicking outside, pressing
+// Enter, or closing via Escape applies the draft (DataGrip semantics).
+const filterMenuRef = ref<InstanceType<typeof Menu> | null>(null)
+const filterMenuVisible = ref(false)
+const filterPanelRef = ref<HTMLElement | null>(null)
+const filterSearchRef = ref<HTMLInputElement | null>(null)
+const filterDraft = ref<Set<string>>(new Set())
+const filterQuery = ref('')
+let filterDraftActive = false
+const filteredDatabases = computed(() => {
+  const q = filterQuery.value.trim().toLowerCase()
+  if (!q) return databases.value
+  return databases.value.filter(d => d.name.toLowerCase().includes(q))
+})
+const allFilterSelected = computed(() =>
+  filteredDatabases.value.length > 0 && filteredDatabases.value.every(d => filterDraft.value.has(d.name)))
+const someFilterSelected = computed(() =>
+  filteredDatabases.value.some(d => filterDraft.value.has(d.name)) && !allFilterSelected.value)
+
+function openDbFilterMenu(anchor: HTMLElement) {
+  if (filterMenuVisible.value) {
+    onApplyFilterMenu()
+    return
+  }
+  filterDraft.value = new Set(visibleDatabases.value.map(d => d.name))
+  filterQuery.value = ''
+  filterDraftActive = true
+  filterMenuRef.value?.open(anchor)
+  nextTick(() => filterSearchRef.value?.focus())
+}
+
+function toggleFilterDb(name: string) {
+  const next = new Set(filterDraft.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  filterDraft.value = next
+}
+
+function toggleAllFilter() {
+  const next = new Set(filterDraft.value)
+  if (allFilterSelected.value) {
+    for (const d of filteredDatabases.value) next.delete(d.name)
+  } else {
+    for (const d of filteredDatabases.value) next.add(d.name)
+  }
+  filterDraft.value = next
+}
+
+function clampScrollAfterFilter() {
+  const el = treeContentRef.value
+  if (!el) return
+  const maxTop = Math.max(0, totalRows.value * ROW_H - el.clientHeight)
+  if (el.scrollTop > maxTop) {
+    el.scrollTop = maxTop
+    scrollTop.value = maxTop
+  }
+  recomputeVisible()
+}
+
+function applyDbFilter() {
+  if (!filterDraftActive) return
+  filterDraftActive = false
+  const hidden = databases.value
+    .filter(d => !filterDraft.value.has(d.name))
+    .map(d => d.name)
+  hiddenDbNames.value = new Set(hidden)
+  persistHiddenDbs()
+  nextTick(() => clampScrollAfterFilter())
+}
+
+function onApplyFilterMenu() {
+  applyDbFilter()
+  filterMenuVisible.value = false
+}
+
+watch(filterMenuVisible, (v) => {
+  if (!v && filterDraftActive) applyDbFilter()
+})
+
+function showAllDatabases() {
+  hiddenDbNames.value = new Set()
+  persistHiddenDbs()
+  recomputeVisible()
+}
+
 // ── Toolbar (search box) refresh + more menu ──
 
 const moreMenuRef = ref<InstanceType<typeof Menu> | null>(null)
@@ -1578,10 +1875,18 @@ async function onCreateTable() {
   padding: 0.25rem 0.5rem;
   flex-shrink: 0;
 }
-.search-input {
+.search-box {
+  position: relative;
   flex: 1;
   min-width: 0;
-  padding: 0.25rem 0.5rem;
+  display: flex;
+}
+.search-input {
+  flex: 1;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0.25rem 1.8rem 0.25rem 0.5rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-base);
@@ -1591,11 +1896,152 @@ async function onCreateTable() {
   outline: none;
   transition: border-color 0.15s ease;
 }
+.search-input.has-clear {
+  padding-right: 2.85rem;
+}
+.search-box .db-search-clear {
+  right: 1.6rem;
+}
+.search-box .db-filter-btn {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 0.15rem;
+  transform: translateY(-50%);
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  min-width: 0;
+}
 .search-input:focus {
   border-color: var(--accent);
 }
+.search-input.match-mode {
+  border-color: var(--warning, var(--accent));
+}
+.tree-match {
+  background: #e5b84b;
+  color: #1b1b1b;
+  border-radius: 2px;
+  padding: 0;
+  font: inherit;
+}
 .search-input::placeholder {
   color: var(--text-muted);
+}
+.db-filter-btn.active {
+  color: var(--accent);
+}
+.db-filter-panel {
+  width: 16rem;
+  padding: 0.125rem;
+  outline: none;
+}
+.db-filter-search {
+  position: relative;
+  margin: 0.125rem 0.125rem 0.25rem;
+}
+.db-filter-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.25rem 1.5rem 0.25rem 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  outline: none;
+}
+.db-filter-search-input:focus {
+  border-color: var(--accent);
+}
+.db-filter-search-input::placeholder {
+  color: var(--text-muted);
+}
+.db-filter-clear {
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  transform: translateY(-50%);
+}
+.db-filter-empty {
+  padding: 0.75rem 0.375rem;
+  text-align: center;
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+}
+.db-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.125rem;
+  margin-bottom: 0.125rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.db-filter-list {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+.db-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3125rem 0.375rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.75rem;
+  color: var(--text-primary);
+}
+.db-filter-row:hover {
+  background: var(--bg-hover);
+}
+.db-filter-row input {
+  margin: 0;
+  width: 0.8125rem;
+  height: 0.8125rem;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.db-filter-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-filter-count,
+.db-filter-tag,
+.db-filter-hint {
+  font-size: 0.625rem;
+  color: var(--text-muted);
+}
+.db-filter-count {
+  flex-shrink: 0;
+  padding-right: 0.375rem;
+}
+.db-filter-tag {
+  flex-shrink: 0;
+  padding: 0 0.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.db-filter-hint {
+  padding: 0.375rem 0.375rem 0.25rem;
+  margin-top: 0.125rem;
+  border-top: 1px solid var(--border-subtle);
+}
+.tree-empty-hint {
+  padding: 1rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  text-align: center;
 }
 .tree-content {
   flex: 1;

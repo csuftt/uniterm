@@ -465,6 +465,8 @@
   "sftp.done": "Hoàn tất",
   "sftp.error": "Lỗi",
   "sftp.retryTransfer": "Thử lại",
+
+  "sftp.revealInExplorer": "Hiển thị trong trình quản lý tệp",
   "sftp.showFiles": "Hiện tệp",
   "sftp.hideFiles": "Ẩn tệp",
   "sftp.transferPanel.show": "Hiện truyền tệp",

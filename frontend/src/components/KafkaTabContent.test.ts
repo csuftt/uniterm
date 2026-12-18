@@ -239,4 +239,42 @@ describe('KafkaTabContent phase 6 wiring', () => {
     await flush()
     expect(rightTabTitles()).toContain('kafka.clusterOverview')
   })
+
+  it('closes other / left / right right-tabs from the tab context menu', async () => {
+    await flush()
+    // overview + orders + users
+    click(topicRows()[0])
+    await flush()
+    click(topicRows()[1])
+    await flush()
+    expect(rightTabTitles()).toEqual(['kafka.clusterOverview', 'orders', 'users'])
+
+    const openCtx = async (index: number) => {
+      const tab = root.querySelectorAll('.right-tab')[index] as HTMLElement
+      tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }))
+      await flush()
+      expect(root.querySelector('.kafka-ctx-menu')).toBeTruthy()
+    }
+    const clickMenu = async (key: string) => {
+      const item = [...root.querySelectorAll('.kafka-ctx-item')].find(el => text(el) === key)!
+      click(item)
+      await flush()
+    }
+
+    await openCtx(1) // orders
+    await clickMenu('tab.closeLeft')
+    expect(rightTabTitles()).toEqual(['orders', 'users'])
+    expect(panelTitle()).toBe('orders')
+
+    await openCtx(0) // orders is now first
+    await clickMenu('tab.closeRight')
+    expect(rightTabTitles()).toEqual(['orders'])
+
+    click(topicRows()[1]) // users again
+    await flush()
+    await openCtx(0) // orders
+    await clickMenu('tab.closeOther')
+    expect(rightTabTitles()).toEqual(['orders'])
+    expect(root.querySelector('.kafka-ctx-menu')).toBeFalsy()
+  })
 })

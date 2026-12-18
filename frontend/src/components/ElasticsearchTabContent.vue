@@ -10,10 +10,17 @@
         :style="isNarrowScreen ? {} : { width: leftWidth + 'px' }"
       >
         <div class="search-wrap">
-          <input v-model="treeSearchQuery" class="search-input" :placeholder="t('es.searchIndices')" />
-          <button v-if="treeSearchQuery" class="inline-clear-btn" :title="t('common.clear')" @click="treeSearchQuery = ''">
-            <X :size="'0.75rem'" />
-          </button>
+          <div class="search-input-wrap">
+            <input
+              v-model="treeSearchQuery"
+              class="search-input"
+              :class="{ 'has-clear': !!treeSearchQuery }"
+              :placeholder="t('es.searchIndices')"
+            />
+            <button v-if="treeSearchQuery" class="inline-clear-btn inside" :title="t('common.clear')" @click="treeSearchQuery = ''">
+              <X :size="'0.75rem'" />
+            </button>
+          </div>
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="loadIndices">
             <RefreshCw :size="'0.875rem'" />
           </button>
@@ -831,8 +838,16 @@ function onResizeStart(e: MouseEvent) {
   gap: 0.25rem;
   padding: 0.25rem 0.5rem;
 }
+.search-input-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
 .search-input {
   flex: 1;
+  width: 100%;
+  box-sizing: border-box;
   min-width: 0;
   font-family: var(--font-ui);
   font-size: 0.75rem;
@@ -843,6 +858,7 @@ function onResizeStart(e: MouseEvent) {
   color: var(--text-primary);
   outline: none;
 }
+.search-input.has-clear { padding-right: 1.5rem; }
 .search-input:focus { border-color: var(--accent); }
 .tree-content {
   flex: 1;

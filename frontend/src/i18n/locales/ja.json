@@ -465,6 +465,8 @@
   "sftp.done": "完了",
   "sftp.error": "エラー",
   "sftp.retryTransfer": "Retry",
+
+  "sftp.revealInExplorer": "ファイルマネージャーで表示",
   "sftp.showFiles": "Show files",
   "sftp.hideFiles": "Hide files",
   "sftp.transferPanel.show": "Show transfers",

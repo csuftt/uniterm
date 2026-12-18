@@ -14,7 +14,9 @@ const KEYWORDS = new Set([
   'on', 'delete', 'update', 'cascade', 'restrict', 'no', 'action', 'using', 'temporary',
   'tablespace', 'partition', 'by', 'range', 'list', 'hash', 'values', 'less', 'than',
   'generated', 'always', 'as', 'stored', 'virtual', 'check', 'asc', 'desc',
-  'and', 'in', 'like', 'between', 'is',
+  'and', 'or', 'not', 'in', 'like', 'between', 'is', 'where', 'order', 'group',
+  'having', 'limit', 'offset', 'distinct', 'exists', 'true', 'false',
+  'case', 'when', 'then', 'else', 'end',
 ])
 
 const FUNCTIONS = new Set([

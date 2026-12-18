@@ -23,6 +23,9 @@ interface LocalState {
   // Query console's SQL editor height in px as last dragged
   // (0 = keep the component default).
   dbConsoleEditorHeight: number
+  // Hidden databases per connection key for the DB object tree filter
+  // (local-only UI preference, never synced; missing entry = all visible).
+  dbHiddenDbs: Record<string, string[]>
   // Notes editor starts in markdown-preview mode instead of editing.
   notesPreviewMode: boolean
   // Notes category chip row collapsed to a single line.
@@ -111,6 +114,7 @@ const DEFAULT: LocalState = {
   redisTreeWidth: 0,
   notesListWidth: 0,
   dbConsoleEditorHeight: 0,
+  dbHiddenDbs: {},
   notesPreviewMode: false,
   notesCategoriesCollapsed: false,
   collapsedGroupIds: [],

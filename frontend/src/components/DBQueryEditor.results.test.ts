@@ -10,20 +10,36 @@ import type { App } from 'vue'
 import ElementPlus from 'element-plus'
 import DBQueryEditor from './DBQueryEditor.vue'
 
-const { mocks, selected } = vi.hoisted(() => {
+const { mocks, selected, events } = vi.hoisted(() => {
   const mocks: Record<string, ReturnType<typeof vi.fn>> = {}
   for (const name of [
     'ExecuteQuery', 'ExecuteQuerySorted', 'ExecuteStatement', 'GetDatabases', 'GetTables', 'GetTableSchema',
     'DBDefaultTableQuery', 'DBBrowseTable', 'DBUpdateRowsAtomic', 'DBPreviewCSV', 'DBImportCSV', 'DBInsertRow',
     'DBUpdateRow', 'DBDeleteRow', 'ExecuteSQLScript', 'OpenFileDialogFiltered', 'ReadFileBase64',
-    'SaveFileDialogFiltered', 'WriteFileBase64', 'LogMessage',
+    'SaveFileDialogFiltered', 'WriteFileBase64', 'LogMessage', 'DBStartTableExport', 'DBCancelTableExport',
+    'OpenPathInExplorer',
   ]) mocks[name] = vi.fn()
-  return { mocks, selected: { text: '' } }
+  const events = new Map<string, Array<(ev: any) => void>>()
+  return { mocks, selected: { text: '' }, events }
 })
 
 vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({ ...mocks }))
 vi.mock('../../bindings/github.com/ys-ll/uniterm/backend/database/models', () => ({ ScriptResult: class {} }))
-vi.mock('@wailsio/runtime', () => ({ Clipboard: { SetText: vi.fn() } }))
+vi.mock('@wailsio/runtime', () => ({
+  Clipboard: { SetText: vi.fn() },
+  Events: {
+    On: (name: string, cb: (ev: any) => void) => {
+      const list = events.get(name) || []
+      list.push(cb)
+      events.set(name, list)
+      return () => {
+        const cur = events.get(name) || []
+        const i = cur.indexOf(cb)
+        if (i >= 0) cur.splice(i, 1)
+      }
+    },
+  },
+}))
 // The editor hands the console whatever the test put in the selection.
 vi.mock('./SyntaxEditor.vue', async () => {
   const { h } = await import('vue')
@@ -241,5 +257,78 @@ describe('DBQueryEditor single statement', () => {
     expect(mocks.ExecuteSQLScript).not.toHaveBeenCalled()
     expect(tabTitles(root)).toEqual([])
     expect(gridRows(root)).toEqual(['1'])
+  })
+})
+
+describe('DBQueryEditor full table export', () => {
+  async function mountTable() {
+    mocks.DBDefaultTableQuery.mockResolvedValue('SELECT * FROM `items` LIMIT 100')
+    mocks.DBBrowseTable.mockResolvedValue({ columns: COLUMNS, rows: [{ id: 1, model_name: 'cam' }], hasMore: true })
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    app = createApp(DBQueryEditor, {
+      sessionId: 's1', dbName: 'suiteng_iot', tableName: 'items', dbType: 'mysql',
+    })
+    app.use(ElementPlus)
+    const vm = app.mount(root)
+    await settle()
+    return { root, state: () => (vm.$ as any).setupState }
+  }
+
+  it('exports all rows with the last applied clauses and tracks progress', async () => {
+    const { root, state } = await mountTable()
+    state().browseWhere = 'id >= 2'
+    state().browseOrderBy = 'id DESC'
+    await state().applyBrowseClauses()
+    await settle()
+    expect(mocks.DBBrowseTable).toHaveBeenLastCalledWith('s1', 'suiteng_iot', 'items', expect.objectContaining({
+      rawWhere: 'id >= 2', rawOrderBy: 'id DESC',
+    }))
+    mocks.DBBrowseTable.mockClear()
+
+    mocks.SaveFileDialogFiltered.mockResolvedValue('C:\\tmp\\items.csv')
+    mocks.DBStartTableExport.mockResolvedValue(undefined)
+    await state().onExportAllResults()
+    await settle()
+
+    expect(mocks.DBStartTableExport).toHaveBeenCalledTimes(1)
+    const args = mocks.DBStartTableExport.mock.calls[0]
+    expect(args[0]).toMatch(/^dbexport-/)
+    expect(args.slice(1)).toEqual([
+      's1', 'suiteng_iot', 'items', 'C:\\tmp\\items.csv',
+      expect.objectContaining({ rawWhere: 'id >= 2', rawOrderBy: 'id DESC', limit: 0, offset: 0 }),
+    ])
+    expect(mocks.DBBrowseTable).not.toHaveBeenCalled()
+    const taskId = args[0]
+    expect(state().exportAllStatus).toBe('running')
+    expect(root.textContent).toContain('db.exportAllRunning')
+
+    for (const cb of events.get('db:export:progress') || []) {
+      cb({ data: { taskId, rows: 1500, bytes: 4096 } })
+    }
+    await nextTick()
+    expect(state().exportAllRows).toBe(1500)
+    expect(state().exportAllBytes).toBe(4096)
+
+    for (const cb of events.get('db:export:done') || []) {
+      cb({ data: { taskId, status: 'done', rows: 1500, bytes: 4096, path: 'C:\\tmp\\items.csv' } })
+    }
+    await nextTick()
+    expect(state().exportAllStatus).toBe('done')
+    expect(root.textContent).toContain('db.exportAllDone')
+
+    await state().onCancelExportAll()
+    expect(mocks.DBCancelTableExport).not.toHaveBeenCalled()
+  })
+
+  it('cancels the active backend task', async () => {
+    const { state } = await mountTable()
+    mocks.SaveFileDialogFiltered.mockResolvedValue('C:\\tmp\\items.csv')
+    mocks.DBStartTableExport.mockResolvedValue(undefined)
+    await state().onExportAllResults()
+    const taskId = state().exportAllTaskId
+    expect(taskId).toMatch(/^dbexport-/)
+    await state().onCancelExportAll()
+    expect(mocks.DBCancelTableExport).toHaveBeenCalledWith(taskId)
   })
 })

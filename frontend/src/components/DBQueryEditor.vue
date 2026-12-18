@@ -9,12 +9,18 @@
     </div>
     <div v-if="!isTableDoc" class="editor-top" :style="editorCollapsed ? {} : { height: topHeight + 'px' }">
       <div class="editor-toolbar">
-        <input
-          v-model="nlInput"
-          class="nl-input"
-          :placeholder="t('mongodb.aiPlaceholder')"
-          @keydown.enter="generateSQL"
-        />
+        <div class="nl-input-wrap">
+          <input
+            v-model="nlInput"
+            class="nl-input"
+            :class="{ 'has-clear': !!nlInput }"
+            :placeholder="t('mongodb.aiPlaceholder')"
+            @keydown.enter="generateSQL"
+          />
+          <button v-if="nlInput" class="inline-clear-btn nl-clear-btn" :title="t('common.clear')" @click="nlInput = ''">
+            <X :size="'0.75rem'" />
+          </button>
+        </div>
         <button class="btn btn-default btn-sm" @click="generateSQL" :disabled="aiGenerating || !nlInput.trim()">
           <Sparkles :size="'0.875rem'" :class="{ 'ai-pulse': aiGenerating }" />
           {{ aiGenerating ? '...' : 'AI' }}
@@ -144,11 +150,17 @@
       </div>
 
       <div v-if="queryResult" class="result-toolbar">
-        <input
-          v-model="resultFilter"
-          class="result-filter"
-          :placeholder="t('db.filterResults')"
-        />
+        <div class="result-filter-wrap">
+          <input
+            v-model="resultFilter"
+            class="result-filter"
+            :class="{ 'has-clear': !!resultFilter }"
+            :placeholder="t('db.filterResults')"
+          />
+          <button v-if="resultFilter" class="inline-clear-btn result-filter-clear" :title="t('common.clear')" @click="resultFilter = ''">
+            <X :size="'0.75rem'" />
+          </button>
+        </div>
         <div class="result-toolbar-right">
           <button
             v-if="tableName && !isView"
@@ -194,8 +206,32 @@
               <MenuItem @click="onExportResults('sql-insert')">SQL INSERT</MenuItem>
               <MenuItem @click="onExportResults('sql-update')">SQL UPDATE</MenuItem>
             </template>
+            <!-- Full-result export: streams all rows matching the applied
+                 WHERE / ORDER BY directly to disk. -->
+            <template v-if="canExportAll">
+              <MenuDivider />
+              <MenuItem
+                :class="{ 'export-all-busy': exportAllRunning }"
+                :title="t('db.exportAllHint')"
+                @click="onExportAllResults"
+              >{{ t('db.exportAllMatching') }}</MenuItem>
+            </template>
           </Menu>
         </div>
+      </div>
+
+      <div v-if="exportAllStatus" class="db-export-status" :class="'is-' + exportAllStatus" :title="exportAllPath || undefined">
+        <span class="db-export-status-text">
+          <template v-if="exportAllStatus === 'running'">{{ t('db.exportAllRunning', { rows: exportAllRows, size: formatExportBytes(exportAllBytes) }) }}</template>
+          <template v-else-if="exportAllStatus === 'done'">{{ t('db.exportAllDone', { rows: exportAllRows, size: formatExportBytes(exportAllBytes), name: exportAllFileName }) }}</template>
+          <template v-else-if="exportAllStatus === 'cancelled'">{{ t('db.exportAllCancelled') }}</template>
+          <template v-else>{{ t('db.exportAllFailed', { error: exportAllError }) }}</template>
+        </span>
+        <button v-if="exportAllRunning" class="btn btn-default btn-sm" @click="onCancelExportAll">{{ t('db.exportAllCancel') }}</button>
+        <button v-else-if="exportAllStatus === 'done' && exportAllPath" class="btn btn-ghost btn-sm" @click="onOpenExportFolder">
+          <FolderOpen :size="13" /> {{ t('db.exportAllOpenFolder') }}
+        </button>
+        <button v-if="!exportAllRunning" class="db-export-dismiss" :title="t('common.close')" @click="dismissExportStatus"><X :size="12" /></button>
       </div>
 
       <div v-if="queryResult" class="result-grid">
@@ -364,9 +400,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted } from 'vue'
+import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, X } from '@lucide/vue'
-import { isNarrowScreen } from '../utils/platform'
+import { isNarrowScreen, detectPlatformSync } from '../utils/platform'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import SyntaxEditor from './SyntaxEditor.vue'
@@ -379,11 +415,11 @@ import { firstSqlStatement, hasMultipleStatements, isQuerySql } from '../utils/s
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'
-import { ExecuteQuery, ExecuteQuerySorted, ExecuteStatement, GetDatabases, GetTables, GetTableSchema, DBDefaultTableQuery, DBBrowseTable, DBUpdateRowsAtomic, DBPreviewCSV, DBImportCSV, DBInsertRow, DBUpdateRow, DBDeleteRow, ExecuteSQLScript, OpenFileDialogFiltered, ReadFileBase64, SaveFileDialogFiltered, WriteFileBase64, LogMessage } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { ExecuteQuery, ExecuteQuerySorted, ExecuteStatement, GetDatabases, GetTables, GetTableSchema, DBDefaultTableQuery, DBBrowseTable, DBUpdateRowsAtomic, DBPreviewCSV, DBImportCSV, DBInsertRow, DBUpdateRow, DBDeleteRow, ExecuteSQLScript, OpenFileDialogFiltered, ReadFileBase64, SaveFileDialogFiltered, WriteFileBase64, LogMessage, DBStartTableExport, DBCancelTableExport, OpenPathInExplorer } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { chat } from '../services/llm'
 import { msg } from '../services/message'
 import { isWebServerMode, pickAndStageLocalFileInBrowser, pickBrowserFiles, readBrowserFileAsText, saveBase64InWebServerMode } from '../services/webSftpBridge'
-import { Clipboard } from '@wailsio/runtime'
+import { Clipboard, Events } from '@wailsio/runtime'
 import { loadSqlHistory, pushSqlHistory } from '../composables/useDbSqlHistory'
 import { useLocalStateStore } from '../stores/localStateStore'
 import type { QueryResult, ExecResult, ColumnInfo, HistoryEntry } from '../types/database'
@@ -593,6 +629,10 @@ const browseSql = ref('')
 // bodies come from the user.
 const browseWhere = ref('')
 const browseOrderBy = ref('')
+// Conditions of the last successful browse result. Full export replays these,
+// not live drafts the user may have typed but not applied yet.
+const appliedWhere = ref('')
+const appliedOrderBy = ref('')
 const isTableDoc = computed(() => !!props.tableName)
 // Column pool for the WHERE / ORDER BY suggestions: the table's own columns
 // when the doc has one, else the current result's columns.
@@ -680,16 +720,20 @@ async function executeBrowse() {
   error.value = ''
   loading.value = true
   const started = performance.now()
+  const rawWhere = browseWhere.value.trim()
+  const rawOrderBy = browseOrderBy.value.trim()
   try {
     const result = await DBBrowseTable(props.sessionId, props.dbName || '', props.tableName, {
       filters: [],
       sorts: [],
-      rawWhere: browseWhere.value.trim(),
-      rawOrderBy: browseOrderBy.value.trim(),
+      rawWhere,
+      rawOrderBy,
       limit: pageSize.value,
       offset: page.value * pageSize.value,
     })
     queryResult.value = result
+    appliedWhere.value = rawWhere
+    appliedOrderBy.value = rawOrderBy
     browseHasMore.value = result.hasMore === true
     lastDurationMs.value = Math.round(performance.now() - started)
   } catch (e: any) {
@@ -1002,6 +1046,142 @@ async function onExportResults(format: 'csv' | 'txt' | 'json' | 'sql-insert' | '
   }
 }
 
+// ── Full-result export (table-data tabs, MySQL family) ──
+// Streams every row matching the last applied WHERE / ORDER BY to a CSV file
+// in the backend with one unpaged query — never by walking UI pages.
+const MYSQL_FAMILY_DB_TYPES = ['mysql', 'mariadb', 'tidb', 'oceanbase', 'doris', 'starrocks', 'gbase8a', 'greatsql', 'goldendb']
+const webServerMode = ref(false)
+const canExportAll = computed(() => isTableDoc.value &&
+  MYSQL_FAMILY_DB_TYPES.includes((props.dbType || '').toLowerCase()) &&
+  !webServerMode.value &&
+  !['android', 'ios'].includes(detectPlatformSync()))
+
+type ExportAllStatus = 'running' | 'done' | 'cancelled' | 'error'
+const exportAllTaskId = ref('')
+const exportAllStatus = ref<ExportAllStatus | ''>('')
+const exportAllRows = ref(0)
+const exportAllBytes = ref(0)
+const exportAllPath = ref('')
+const exportAllError = ref('')
+const exportAllRunning = computed(() => exportAllStatus.value === 'running')
+const exportAllFileName = computed(() => {
+  const p = exportAllPath.value
+  return p.split(/[\\/]/).pop() || p
+})
+let offExportProgress: (() => void) | null = null
+let offExportDone: (() => void) | null = null
+
+function formatExportBytes(n: number): string {
+  if (!n || n < 1024) return `${Math.max(0, Math.round(n || 0))} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+function bindExportEvents() {
+  if (offExportProgress) return
+  offExportProgress = Events.On('db:export:progress', (ev: any) => {
+    const p = ev?.data
+    if (!p || p.taskId !== exportAllTaskId.value) return
+    exportAllRows.value = Number(p.rows ?? 0)
+    exportAllBytes.value = Number(p.bytes ?? 0)
+  })
+  offExportDone = Events.On('db:export:done', (ev: any) => {
+    const p = ev?.data
+    if (!p || p.taskId !== exportAllTaskId.value) return
+    exportAllRows.value = Number(p.rows ?? 0)
+    exportAllBytes.value = Number(p.bytes ?? 0)
+    if (p.path) exportAllPath.value = p.path
+    if (p.status === 'done') {
+      exportAllStatus.value = 'done'
+      msg.success(t('db.exportDone', { name: exportAllFileName.value }))
+    } else if (p.status === 'cancelled') {
+      exportAllStatus.value = 'cancelled'
+    } else {
+      exportAllStatus.value = 'error'
+      exportAllError.value = p.error || ''
+      msg.error(t('db.exportAllFailed', { error: exportAllError.value }))
+    }
+  })
+}
+
+function unbindExportEvents() {
+  if (offExportProgress) { offExportProgress(); offExportProgress = null }
+  if (offExportDone) { offExportDone(); offExportDone = null }
+}
+
+async function onExportAllResults() {
+  exportMenuVisible.value = false
+  if (!props.tableName || !queryResult.value || exportAllRunning.value) return
+  const draftDirty = browseWhere.value.trim() !== appliedWhere.value ||
+    browseOrderBy.value.trim() !== appliedOrderBy.value
+  const localFilterActive = !!resultFilter.value.trim() || Object.keys(columnFilters.value).length > 0
+  if (draftDirty || localFilterActive || pendingCount.value > 0) {
+    try {
+      await ElMessageBox.confirm(t('db.exportAllScopeConfirm'), t('db.exportAllResults'), {
+        confirmButtonText: t('common.confirm'),
+        cancelButtonText: t('common.cancel'),
+        type: 'info',
+      })
+    } catch {
+      return
+    }
+  }
+  try {
+    const defaultName = `${props.tableName}_${new Date().toISOString().slice(0, 10)}.csv`
+    const path = await SaveFileDialogFiltered(t('db.exportAllResults'), defaultName, 'CSV File', '*.csv')
+    if (!path) return
+    const taskId = `dbexport-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    exportAllTaskId.value = taskId
+    exportAllStatus.value = 'running'
+    exportAllRows.value = 0
+    exportAllBytes.value = 0
+    exportAllPath.value = path
+    exportAllError.value = ''
+    bindExportEvents()
+    await DBStartTableExport(taskId, props.sessionId, props.dbName || '', props.tableName, path, {
+      filters: [],
+      sorts: [],
+      rawWhere: appliedWhere.value,
+      rawOrderBy: appliedOrderBy.value,
+      limit: 0,
+      offset: 0,
+    })
+  } catch (e: any) {
+    const m = e?.message || String(e)
+    if (exportAllStatus.value === 'running') {
+      exportAllStatus.value = 'error'
+      exportAllError.value = m
+    }
+    msg.error(t('db.exportAllFailed', { error: m }))
+  }
+}
+
+async function onCancelExportAll() {
+  if (!exportAllTaskId.value || !exportAllRunning.value) return
+  try {
+    await DBCancelTableExport(exportAllTaskId.value)
+  } catch (e: any) {
+    msg.error(e?.message || String(e))
+  }
+}
+
+async function onOpenExportFolder() {
+  if (!exportAllPath.value) return
+  try {
+    await OpenPathInExplorer(exportAllPath.value)
+  } catch (e: any) {
+    msg.error(e?.message || String(e))
+  }
+}
+
+function dismissExportStatus() {
+  exportAllStatus.value = ''
+  exportAllTaskId.value = ''
+  exportAllPath.value = ''
+  exportAllError.value = ''
+}
+
 function encodeBase64(text: string): string {
   const bytes = new TextEncoder().encode(text)
   let bin = ''
@@ -1050,6 +1230,8 @@ watch(() => props.tableName, async (name) => {
 onMounted(async () => {
   void LogMessage(`Q0 onMounted table=${props.tableName}`)
   refreshHistory()
+  bindExportEvents()
+  void isWebServerMode().then(v => { webServerMode.value = v })
   void loadCompletionTables(activeDb.value)
   // Cross-database completion (`db.table`) needs the connection's database
   // list — prefetch alongside the selector's lazy load (same guard).
@@ -1059,6 +1241,10 @@ onMounted(async () => {
   await loadBrowseSql(0)
   void LogMessage(`Q3 onMounted-lb-done table=${props.tableName}`)
   if (props.autoRun) await onExecute()
+})
+
+onUnmounted(() => {
+  unbindExportEvents()
 })
 
 async function generateSQL() {
@@ -1879,8 +2065,16 @@ function onEditRowCancel() {
   align-self: stretch;
   overflow: hidden;
 }
+.nl-input-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
 .nl-input {
   flex: 1;
+  width: 100%;
+  box-sizing: border-box;
   min-width: 0;
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border-subtle);
@@ -1890,6 +2084,14 @@ function onEditRowCancel() {
   font-family: var(--font-ui);
   font-size: 0.8125rem;
   outline: none;
+}
+.nl-input.has-clear { padding-right: 1.6rem; }
+.nl-clear-btn,
+.result-filter-clear {
+  position: absolute;
+  top: 50%;
+  right: 0.3rem;
+  transform: translateY(-50%);
 }
 .nl-input:focus { border-color: var(--accent); }
 .nl-input::placeholder { color: var(--text-muted); }
@@ -2080,8 +2282,14 @@ function onEditRowCancel() {
   padding: 0.25rem 0;
   flex-shrink: 0;
 }
-.result-filter {
+.result-filter-wrap {
+  position: relative;
   width: 12.5rem;
+  flex-shrink: 0;
+}
+.result-filter {
+  width: 100%;
+  box-sizing: border-box;
   padding: 0.1875rem 0.5rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -2090,6 +2298,7 @@ function onEditRowCancel() {
   font-size: 0.75rem;
   outline: none;
 }
+.result-filter.has-clear { padding-right: 1.5rem; }
 .result-filter:focus { border-color: var(--accent); }
 .result-toolbar-right {
   display: flex;
@@ -2101,6 +2310,42 @@ function onEditRowCancel() {
   min-width: 0;
 }
 .result-toolbar-right .danger { color: var(--error); }
+.export-all-busy { opacity: 0.45; pointer-events: none; }
+.db-export-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  margin-bottom: 0.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.db-export-status.is-done { color: var(--accent); }
+.db-export-status.is-error { color: var(--error); }
+.db-export-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-export-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.125rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.db-export-dismiss:hover { color: var(--text-primary); background: var(--bg-hover); }
 /* DataGrip-style WHERE / ORDER BY inputs for the table-data tab (replaces
    the free-form SQL editor there): both on one row, each with a column
    suggestion popup (see DbClauseInput). */

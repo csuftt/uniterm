@@ -49,6 +49,12 @@
           />
           <div class="task-actions">
             <button
+              v-if="canReveal(task)"
+              class="btn btn-ghost btn-icon btn-sm"
+              :title="t('sftp.revealInExplorer')"
+              @click="revealInExplorer(task)"
+            ><FolderOpen :size="'0.875rem'" /></button>
+            <button
               v-if="task.status === 'running'"
               class="btn btn-ghost btn-icon btn-sm"
               :title="t('sftp.pauseTransfer')"
@@ -100,8 +106,10 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed } from 'vue'
-import { X, Pause, Play, ArrowUp, ArrowDown, Check, RotateCcw, BrushCleaning, ChevronUp, ChevronDown } from '@lucide/vue'
+import { X, Pause, Play, ArrowUp, ArrowDown, Check, RotateCcw, BrushCleaning, ChevronUp, ChevronDown, FolderOpen } from '@lucide/vue'
 import { useI18n } from '../i18n'
+import { msg } from '../services/message'
+import { OpenPathInExplorer } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { TransferTaskUI } from '../stores/panelStore'
 
 const props = defineProps<{
@@ -157,6 +165,22 @@ const orderedTasks = computed(() => [...props.tasks].reverse())
 // newest-first. The store keeps insertion order for event bookkeeping.
 function recentFiles(task: TransferTaskUI) {
   return [...task.files].slice(-200).reverse()
+}
+
+// Downloads that have (or will have) a local target can be revealed in the
+// OS file manager; failed/cancelled ones may not exist on disk.
+function canReveal(task: TransferTaskUI) {
+  return task.type === 'download' && !!task.localPath &&
+    (task.status === 'running' || task.status === 'paused' || task.status === 'done')
+}
+
+async function revealInExplorer(task: TransferTaskUI) {
+  if (!task.localPath) return
+  try {
+    await OpenPathInExplorer(task.localPath)
+  } catch (e: any) {
+    msg.error(String(e?.message ?? e))
+  }
 }
 
 function onResizeStart(e: MouseEvent) {

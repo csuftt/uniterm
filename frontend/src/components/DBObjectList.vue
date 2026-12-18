@@ -9,14 +9,17 @@
       >
         <el-option v-for="s in schemas" :key="s" :label="s" :value="s" />
       </el-select>
-      <input
-        v-model="search"
-        class="object-search"
-        :placeholder="t('db.searchTables')"
-      />
-      <button v-if="search" class="inline-clear-btn" :title="t('common.clear')" @click="search = ''">
-        <X :size="'0.75rem'" />
-      </button>
+      <div class="object-search-wrap">
+        <input
+          v-model="search"
+          class="object-search"
+          :class="{ 'has-clear': !!search }"
+          :placeholder="t('db.searchTables')"
+        />
+        <button v-if="search" class="inline-clear-btn inside" :title="t('common.clear')" @click="search = ''">
+          <X :size="'0.75rem'" />
+        </button>
+      </div>
       <button class="btn btn-default btn-sm" @click="openNewTable">
         <Plus :size="'0.875rem'" /> {{ t('db.newTable') }}
       </button>
@@ -375,8 +378,14 @@ async function onCreateTable() {
   padding: 0.5rem 0.75rem;
   flex-shrink: 0;
 }
-.object-search {
+.object-search-wrap {
+  position: relative;
+  display: flex;
   width: 15rem;
+}
+.object-search {
+  width: 100%;
+  box-sizing: border-box;
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -386,6 +395,9 @@ async function onCreateTable() {
   font-size: 0.75rem;
   outline: none;
   transition: border-color 0.15s ease;
+}
+.object-search.has-clear {
+  padding-right: 1.5rem;
 }
 .object-search:focus {
   border-color: var(--accent);

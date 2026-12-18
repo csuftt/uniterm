@@ -41,6 +41,10 @@ type LocalState struct {
 	// as last dragged. Local-only UI state, never synced; 0 means an older
 	// config and keeps the component default.
 	DBConsoleEditorHeight int `json:"dbConsoleEditorHeight"`
+	// DBHiddenDbs maps a connection's persistent key to the database names
+	// hidden from its object tree (DataGrip-style visible-database filter).
+	// Local-only UI state, never synced; absent = show everything.
+	DBHiddenDbs map[string][]string `json:"dbHiddenDbs,omitempty"`
 	// NotesPreviewMode starts the notes editor in markdown-preview mode
 	// instead of editing. Local-only UI preference, never synced.
 	NotesPreviewMode bool `json:"notesPreviewMode"`

@@ -11,6 +11,8 @@
         <DBTreePanel
           ref="treeRef"
           :session-id="sessionId"
+          :connection-id="connectionId || ''"
+          :host-name="hostName || ''"
           :default-db-name="defaultDbName"
           :db-type="dbType"
           :active-db="activeDb"
@@ -251,6 +253,7 @@ const { t } = useI18n()
 
 const props = defineProps<{
   sessionId: string
+  connectionId?: string
   hostName?: string
   defaultDbName?: string
   dbType?: string

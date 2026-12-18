@@ -10,14 +10,17 @@
         :style="isNarrowScreen ? {} : { width: leftWidth + 'px' }"
       >
         <div class="search-wrap">
-          <input
-            v-model="treeSearchQuery"
-            class="search-input"
-            :placeholder="t('db.searchTables')"
-          />
-          <button v-if="treeSearchQuery" class="inline-clear-btn" :title="t('common.clear')" @click="treeSearchQuery = ''">
-            <X :size="'0.75rem'" />
-          </button>
+          <div class="search-input-wrap">
+            <input
+              v-model="treeSearchQuery"
+              class="search-input"
+              :class="{ 'has-clear': !!treeSearchQuery }"
+              :placeholder="t('db.searchTables')"
+            />
+            <button v-if="treeSearchQuery" class="inline-clear-btn inside" :title="t('common.clear')" @click="treeSearchQuery = ''">
+              <X :size="'0.75rem'" />
+            </button>
+          </div>
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('common.refresh')" @click="refreshDatabases">
             <RefreshCw :size="'0.875rem'" />
           </button>
@@ -151,14 +154,17 @@
                 <span class="mongo-objects-title">{{ tab.dbName }} · {{ t('mongodb.collectionList') }}</span>
               </div>
               <div class="object-toolbar">
-                <input
-                  v-model="objectsSearch"
-                  class="object-search"
-                  :placeholder="t('db.searchTables')"
-                />
-                <button v-if="objectsSearch" class="inline-clear-btn" :title="t('common.clear')" @click="objectsSearch = ''">
-                  <X :size="'0.75rem'" />
-                </button>
+                <div class="object-search-wrap">
+                  <input
+                    v-model="objectsSearch"
+                    class="object-search"
+                    :class="{ 'has-clear': !!objectsSearch }"
+                    :placeholder="t('db.searchTables')"
+                  />
+                  <button v-if="objectsSearch" class="inline-clear-btn inside" :title="t('common.clear')" @click="objectsSearch = ''">
+                    <X :size="'0.75rem'" />
+                  </button>
+                </div>
                 <button class="btn btn-default btn-sm" @click="onObjectsNewCollection(tab.dbName)">
                   <Plus :size="'0.875rem'" /> {{ t('mongodb.newCollection') }}
                 </button>
@@ -877,8 +883,16 @@ watch(() => props.sessionId, () => {
   padding: 0.25rem 0.5rem;
   flex-shrink: 0;
 }
+.search-input-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
 .search-input {
   flex: 1;
+  width: 100%;
+  box-sizing: border-box;
   min-width: 0;
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border-subtle);
@@ -889,6 +903,9 @@ watch(() => props.sessionId, () => {
   font-size: 0.75rem;
   outline: none;
   transition: border-color 0.15s ease;
+}
+.search-input.has-clear {
+  padding-right: 1.5rem;
 }
 .search-input:focus {
   border-color: var(--accent);
@@ -1103,8 +1120,14 @@ watch(() => props.sessionId, () => {
   gap: 0.5rem;
   margin-bottom: 0.5rem;
 }
-.object-search {
+.object-search-wrap {
+  position: relative;
+  display: flex;
   width: 15rem;
+}
+.object-search {
+  width: 100%;
+  box-sizing: border-box;
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -1113,6 +1136,9 @@ watch(() => props.sessionId, () => {
   font-family: var(--font-ui);
   font-size: 0.75rem;
   outline: none;
+}
+.object-search.has-clear {
+  padding-right: 1.5rem;
 }
 .object-search:focus { border-color: var(--accent); }
 .object-toolbar .btn:last-child { margin-left: auto; }

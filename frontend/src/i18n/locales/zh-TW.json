@@ -481,6 +481,8 @@
   "sftp.done": "完成",
   "sftp.error": "失敗",
   "sftp.retryTransfer": "Retry",
+
+  "sftp.revealInExplorer": "在檔案總管中開啟",
   "sftp.showFiles": "Show files",
   "sftp.hideFiles": "Hide files",
   "sftp.transferPanel.show": "Show transfers",

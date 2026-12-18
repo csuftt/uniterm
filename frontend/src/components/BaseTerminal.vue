@@ -35,19 +35,22 @@
       <button class="search-btn" :class="{ active: searchWholeWord }" :title="t('terminal.searchWholeWord')" @click="toggleSearchOption('wholeWord')">
         <WholeWord :size="'0.875rem'" />
       </button>
-      <input
-        ref="searchInputRef"
-        v-model="searchText"
-        class="search-input"
-        :placeholder="t('terminal.searchPlaceholder')"
-        @input="onSearchInput"
-        @keydown.enter.prevent="onSearchEnter"
-        @keydown.escape="closeSearch"
-        @blur="getSearchAddon()?.clearActiveDecoration()"
-      />
-      <button v-if="searchText" class="inline-clear-btn" :title="t('common.clear')" @click="searchText = ''">
-        <X :size="'0.75rem'" />
-      </button>
+      <div class="search-input-wrap">
+        <input
+          ref="searchInputRef"
+          v-model="searchText"
+          class="search-input"
+          :class="{ 'has-clear': !!searchText }"
+          :placeholder="t('terminal.searchPlaceholder')"
+          @input="onSearchInput"
+          @keydown.enter.prevent="onSearchEnter"
+          @keydown.escape="closeSearch"
+          @blur="getSearchAddon()?.clearActiveDecoration()"
+        />
+        <button v-if="searchText" class="inline-clear-btn inside" :title="t('common.clear')" @click="searchText = ''">
+          <X :size="'0.75rem'" />
+        </button>
+      </div>
       <span class="search-count" v-if="searchText">{{ searchResultIndex + 1 }}/{{ searchResultCount || 0 }}</span>
       <button class="search-btn" @click="onSearchPrev" :title="`${t('terminal.searchPrev')} (Enter)`">
         <ChevronUp :size="'0.875rem'" />
@@ -2865,8 +2868,14 @@ defineExpose({
   padding: 0.25rem 0.375rem;
   z-index: 50;
 }
-.search-input {
+.search-input-wrap {
+  position: relative;
+  display: flex;
   width: 10rem;
+}
+.search-input {
+  width: 100%;
+  box-sizing: border-box;
   background: transparent;
   border: none;
   outline: none;
@@ -2874,6 +2883,9 @@ defineExpose({
   font-family: var(--font-ui);
   font-size: 0.75rem;
   padding: 0.125rem 0.25rem;
+}
+.search-input.has-clear {
+  padding-right: 1.5rem;
 }
 .search-input::placeholder {
   color: var(--text-muted);

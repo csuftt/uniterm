@@ -237,12 +237,18 @@
         <span class="dbcf-title" :title="filterPopup.column">{{ t('db.localFilterTitle', { name: filterPopup.column }) }}</span>
         <button class="dbcf-close" :title="t('common.close')" @click="closeColumnFilter"><X :size="12" /></button>
       </div>
-      <input
-        v-model="filterSearch"
-        class="dbcf-search"
-        :placeholder="t('db.searchValues')"
-        spellcheck="false"
-      />
+      <div class="dbcf-search-wrap">
+        <input
+          v-model="filterSearch"
+          class="dbcf-search"
+          :class="{ 'has-clear': !!filterSearch }"
+          :placeholder="t('db.searchValues')"
+          spellcheck="false"
+        />
+        <button v-if="filterSearch" class="inline-clear-btn dbcf-search-clear" :title="t('common.clear')" @click="filterSearch = ''">
+          <X :size="12" />
+        </button>
+      </div>
       <label class="dbcf-row dbcf-all">
         <input type="checkbox" :checked="allValuesChecked" @change="onToggleAll(($event.target as HTMLInputElement).checked)" />
         <span class="dbcf-name">{{ t('db.allValues') }}</span>
@@ -1395,8 +1401,14 @@ defineExpose({
   padding: 0.1rem;
 }
 .dbcf-close:hover { color: #fff; }
-.dbcf-search {
+.dbcf-search-wrap {
+  position: relative;
   margin: 0 0.5rem 0.35rem;
+}
+.dbcf-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
   padding: 0.25rem 0.4rem;
   border: 1px solid #454545;
   border-radius: 3px;
@@ -1404,7 +1416,19 @@ defineExpose({
   color: #e0e0e0;
   font-size: 0.75rem;
 }
+.dbcf-search.has-clear { padding-right: 1.5rem; }
 .dbcf-search:focus { outline: none; border-color: #2d63cf; }
+.dbcf-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 0.3rem;
+  transform: translateY(-50%);
+  color: #9a9a9a;
+}
+.dbcf-search-clear:hover {
+  color: #fff;
+  background: transparent;
+}
 .dbcf-list {
   flex: 1;
   min-height: 0;

@@ -125,7 +125,12 @@ type App struct {
 	chatCancel        atomic.Pointer[context.CancelFunc] // F-308: active stream cancellation, per-call swap so overlap is safe
 	aiRequests        stdsync.Map                        // request ID -> *aiRequestState (chat, including retry waits)
 	compactionCancels stdsync.Map                        // request ID -> context.CancelFunc; independent of chat streams
-	moveResizeCh      chan string                        // defer EventsEmit from WndProc
+	// Active full-table CSV export jobs: task ID -> cancellation handle. The
+	// job goroutine owns the query connection and temp file; cancelling the
+	// context interrupts the query and removes the temp file.
+	dbTableExportMu stdsync.Mutex
+	dbTableExports  map[string]context.CancelFunc
+	moveResizeCh    chan string // defer EventsEmit from WndProc
 	// F-043: foreground flag — true while the window is visible and the
 	// user is interacting; background goroutines (keepalive, output_log
 	// flush, k8s watches, auto-sync) should consult IsForeground before
@@ -1080,6 +1085,7 @@ func (a *App) shutdown() {
 	if a.tunnelService != nil {
 		a.tunnelService.Shutdown()
 	}
+	a.cancelDBTableExports()
 	if a.sessionManager != nil {
 		a.sessionManager.CloseAll()
 	}

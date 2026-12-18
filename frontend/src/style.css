@@ -1932,14 +1932,28 @@ button:disabled,
   width: 1rem;
   height: 1rem;
   padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+  border-radius: 50%;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
 }
+.inline-clear-btn svg {
+  width: 0.625rem;
+  height: 0.625rem;
+}
 .inline-clear-btn:hover {
-  background: var(--bg-hover);
+  background: transparent;
   color: var(--text-primary);
+}
+/* Clear button overlaid at the right edge of a relatively positioned input
+   wrapper (so it counts as part of the input box rather than a sibling). */
+.inline-clear-btn.inside {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 0.3rem;
+  transform: translateY(-50%);
 }

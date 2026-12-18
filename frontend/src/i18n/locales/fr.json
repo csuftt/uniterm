@@ -465,6 +465,8 @@
   "sftp.done": "Terminé",
   "sftp.error": "Erreur",
   "sftp.retryTransfer": "Retry",
+
+  "sftp.revealInExplorer": "Afficher dans le gestionnaire de fichiers",
   "sftp.showFiles": "Show files",
   "sftp.hideFiles": "Hide files",
   "sftp.transferPanel.show": "Show transfers",

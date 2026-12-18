@@ -51,19 +51,22 @@
     </div>
 
     <div v-show="searchVisible" class="ai-search-bar">
-      <input
-        ref="searchInputRef"
-        v-model="searchText"
-        class="search-input"
-        :placeholder="t('ai.searchPlaceholder')"
-        @input="onSearchInput"
-        @keydown.enter.prevent="onSearchNext"
-        @keydown.shift.enter.prevent="onSearchPrev"
-        @keydown.escape="closeSearch"
-      />
-      <button v-if="searchText" class="inline-clear-btn" :title="t('common.clear')" @click="searchText = ''">
-        <X :size="'0.75rem'" />
-      </button>
+      <div class="search-input-wrap">
+        <input
+          ref="searchInputRef"
+          v-model="searchText"
+          class="search-input"
+          :class="{ 'has-clear': !!searchText }"
+          :placeholder="t('ai.searchPlaceholder')"
+          @input="onSearchInput"
+          @keydown.enter.prevent="onSearchNext"
+          @keydown.shift.enter.prevent="onSearchPrev"
+          @keydown.escape="closeSearch"
+        />
+        <button v-if="searchText" class="inline-clear-btn inside" :title="t('common.clear')" @click="searchText = ''">
+          <X :size="'0.75rem'" />
+        </button>
+      </div>
       <span class="search-count" v-if="searchText">{{ currentMatchIndex + 1 }}/{{ totalMatchCount || 0 }}</span>
       <button class="search-btn" @click="onSearchPrev" :title="t('terminal.searchPrev')">
         <ChevronUp :size="'0.875rem'" />
@@ -2425,8 +2428,17 @@ defineExpose({ focusInput })
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
 }
+.ai-search-bar .search-input-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
 .ai-search-bar .search-input {
   flex: 1;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: var(--bg-base);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -2435,6 +2447,9 @@ defineExpose({ focusInput })
   font-family: var(--font-ui);
   font-size: 0.75rem;
   outline: none;
+}
+.ai-search-bar .search-input.has-clear {
+  padding-right: 1.6rem;
 }
 .ai-search-bar .search-input:focus {
   border-color: var(--accent);

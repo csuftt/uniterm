@@ -131,14 +131,13 @@ func likeLiteral(s, esc string) string {
 	return strings.ReplaceAll(s, "_", esc+"_")
 }
 
-func buildBrowseSQL(p Provider, dbName, tableName string, cols map[string]bool, opts BrowseOptions, selectList string) (string, []any, error) {
-	if opts.Limit <= 0 || opts.Limit > 1000 || opts.Offset < 0 || len(opts.Filters) > 20 || len(opts.Sorts) > 10 {
-		return "", nil, errors.New("invalid browse options")
-	}
+// buildBrowseParts validates and assembles the user-controlled SELECT pieces
+// shared by paged browsing and full-table export. Paging stays in the callers.
+func buildBrowseParts(p Provider, cols map[string]bool, opts BrowseOptions) ([]string, []any, []string, error) {
 	rawWhere := strings.TrimSpace(opts.RawWhere)
 	rawOrderBy := strings.TrimSpace(opts.RawOrderBy)
 	if len(rawWhere) > 2000 || len(rawOrderBy) > 2000 {
-		return "", nil, errors.New("browse clause too long")
+		return nil, nil, nil, errors.New("browse clause too long")
 	}
 	var args []any
 	var predicates []string
@@ -147,7 +146,7 @@ func buildBrowseSQL(p Provider, dbName, tableName string, cols map[string]bool, 
 	}
 	for _, f := range opts.Filters {
 		if err := requireColumn(cols, f.Column); err != nil {
-			return "", nil, err
+			return nil, nil, nil, err
 		}
 		col := p.Dialect().Quote(f.Column)
 		switch f.Op {
@@ -173,7 +172,7 @@ func buildBrowseSQL(p Provider, dbName, tableName string, cols map[string]bool, 
 			}
 			predicates = append(predicates, "LOWER("+textCast(p.Dialect().Name(), col)+") LIKE LOWER("+p.Dialect().Placeholder(len(args))+")"+escape)
 		default:
-			return "", nil, fmt.Errorf("unsupported filter operator %q", f.Op)
+			return nil, nil, nil, fmt.Errorf("unsupported filter operator %q", f.Op)
 		}
 	}
 	var order []string
@@ -184,10 +183,10 @@ func buildBrowseSQL(p Provider, dbName, tableName string, cols map[string]bool, 
 	} else {
 		for _, s := range opts.Sorts {
 			if err := requireColumn(cols, s.Column); err != nil {
-				return "", nil, err
+				return nil, nil, nil, err
 			}
 			if seen[s.Column] {
-				return "", nil, fmt.Errorf("duplicate sort column %q", s.Column)
+				return nil, nil, nil, fmt.Errorf("duplicate sort column %q", s.Column)
 			}
 			seen[s.Column] = true
 			direction := " ASC"
@@ -196,6 +195,43 @@ func buildBrowseSQL(p Provider, dbName, tableName string, cols map[string]bool, 
 			}
 			order = append(order, p.Dialect().Quote(s.Column)+direction)
 		}
+	}
+	return predicates, args, order, nil
+}
+
+// buildTableSelectSQL builds the unpaged table-data SELECT used by full
+// exports. It shares WHERE/ORDER BY assembly with browsing, but carries no
+// LIMIT/OFFSET: the caller streams the complete result once through a single
+// query instead of walking pages with growing offsets.
+func buildTableSelectSQL(p Provider, dbName, tableName string, cols map[string]bool, opts BrowseOptions, selectList string) (string, []any, error) {
+	if len(opts.Filters) > 20 || len(opts.Sorts) > 10 {
+		return "", nil, errors.New("invalid browse options")
+	}
+	predicates, args, order, err := buildBrowseParts(p, cols, opts)
+	if err != nil {
+		return "", nil, err
+	}
+	columns := "*"
+	if selectList != "" {
+		columns = selectList
+	}
+	query := "SELECT " + columns + " FROM " + p.Dialect().QualifiedTable(dbName, tableName)
+	if len(predicates) > 0 {
+		query += " WHERE " + strings.Join(predicates, " AND ")
+	}
+	if len(order) > 0 {
+		query += " ORDER BY " + strings.Join(order, ", ")
+	}
+	return query, args, nil
+}
+
+func buildBrowseSQL(p Provider, dbName, tableName string, cols map[string]bool, opts BrowseOptions, selectList string) (string, []any, error) {
+	if opts.Limit <= 0 || opts.Limit > 1000 || opts.Offset < 0 || len(opts.Filters) > 20 || len(opts.Sorts) > 10 {
+		return "", nil, errors.New("invalid browse options")
+	}
+	predicates, args, order, err := buildBrowseParts(p, cols, opts)
+	if err != nil {
+		return "", nil, err
 	}
 	columns := "*"
 	if selectList != "" {
