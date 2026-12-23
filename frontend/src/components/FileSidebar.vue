@@ -208,6 +208,10 @@
       <MenuItem @click="treeCopy(true)">{{ t('common.cut') }}</MenuItem>
       <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && treePaste()">{{ t('common.paste') }}</MenuItem>
       <MenuDivider />
+      <MenuSubmenu :label="t('terminal.transfer')">
+        <MenuItem @click="treeUpload">{{ t('sftp.upload') }}</MenuItem>
+        <MenuItem v-if="!isMobilePlatform()" @click="treeDownload">{{ t('sftp.downloadTo') }}</MenuItem>
+      </MenuSubmenu>
       <MenuItem @click="treeCopyPath">{{ t('sftp.copyPath') }}</MenuItem>
       <MenuItem @click="treeRename">{{ t('sftp.rename') }}</MenuItem>
       <MenuItem @click="treeDelete">{{ t('common.delete') }}</MenuItem>
@@ -240,6 +244,7 @@ import {
 } from '../composables/useFilePanel'
 import { bindExtEditUploadedToast } from '../composables/useFilePanel'
 import { writeClipboard } from '../composables/useClipboardWrite'
+import { isMobilePlatform } from '../utils/platform'
 import FileList from './FileList.vue'
 import type { FileItem } from './FileList.vue'
 import FileTree from './FileTree.vue'
@@ -490,6 +495,30 @@ function treeChmod(): void {
     group: node.group,
     __path: node.path,
   } as FileItem)
+}
+function treeUpload(): void {
+  const node = treeMenuNode.value
+  treeMenuVisible.value = false
+  if (!node) return
+  void onUpload(node.path)
+}
+function treeDownload(): void {
+  const node = treeMenuNode.value
+  treeMenuVisible.value = false
+  if (!node) return
+  // Directory-tree nodes are directories only (FileTree filters on isDir).
+  // A root-level parent is passed as '' so joinPath yields the node path itself.
+  const parent = parentDirOf(node.path)
+  void onDownloadTo([{
+    name: node.name,
+    size: 0,
+    modTime: '',
+    mode: node.mode,
+    isDir: true,
+    isHidden: false,
+    owner: node.owner,
+    group: node.group,
+  }] as FileItem[], parent === '/' ? '' : parent)
 }
 
 const connecting = ref(false)

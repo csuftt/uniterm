@@ -7,7 +7,7 @@ import {
   SftpPut, SftpGet, SftpChmod, SftpSymlink,
   SftpLocalCopy, SftpLocalMove, SftpLocalRename, SftpLocalRemove, SftpLocalMkdir, SftpLocalPutContent,
   SftpCancelTransfer, SftpPauseTransfer, SftpResumeTransfer,
-  SftpRetryTransfer, SftpDismissTransfer, SftpListLocal,
+  SftpRetryTransfer, SftpDismissTransfer, SftpListLocal, SftpListRemote,
   OpenMultipleFilesDialog, OpenDirectoryDialog,
 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { Events } from '@wailsio/runtime'
@@ -584,16 +584,17 @@ export function useFilePanel(opts: FilePanelOptions) {
 
   // --- Upload / download ----------------------------------------------------
 
-  async function onUpload() {
+  async function onUpload(targetDir?: string) {
     const id = sid()
     if (!id) return
+    const dir = targetDir || cwd.value
     try {
       // Web server mode: the browser's own file picker replaces the native
       // dialog and files stream straight into the remote SFTP session.
       // Overwrite semantics come from SFTP create-truncate, so the local
       // conflict dialog is skipped.
       if (await isWebServerMode()) {
-        await uploadFilesToRemoteInBrowser({ sessionId: id, remoteDir: cwd.value })
+        await uploadFilesToRemoteInBrowser({ sessionId: id, remoteDir: dir })
         refresh()
         return
       }
@@ -601,9 +602,18 @@ export function useFilePanel(opts: FilePanelOptions) {
       if (!localPaths?.length) return
       rememberDialogDir(parentDirOf(localPaths[0]))
       const names = localPaths.map(fp => fp.replace(/\\/g, '/').split('/').pop() || 'upload')
-      const action = await conflicts.resolveConflicts(names, files.value.map(f => f.name))
+      // Conflict check against the target directory (a tree node may differ from cwd).
+      const sameDir = dir.replace(/\\/g, '/').replace(/\/+$/, '') === cwd.value.replace(/\\/g, '/').replace(/\/+$/, '')
+      let existing = files.value.map(f => f.name)
+      if (!sameDir) {
+        existing = []
+        try {
+          const result: any = await SftpListRemote(id, dir)
+          existing = (result?.files ?? []).map((f: any) => f.name)
+        } catch { /* proceed without conflict prompting */ }
+      }
+      const action = await conflicts.resolveConflicts(names, existing)
       if (action === 'cancel') return
-      const existing = files.value.map(f => f.name)
       for (let i = 0; i < localPaths.length; i++) {
         let name = names[i]
         if (action === 'rename' && existing.includes(name)) {
@@ -611,16 +621,17 @@ export function useFilePanel(opts: FilePanelOptions) {
         }
         existing.push(name)
         // false = single file; backend auto-upgrades to recursive for directories
-        ops.put(id, localPaths[i], joinPath(cwd.value, name), false)
+        ops.put(id, localPaths[i], joinPath(dir, name), false)
       }
     } catch (e) {
       console.error('upload:', e)
     }
   }
 
-  async function onDownloadTo(items: FileItem[]) {
+  async function onDownloadTo(items: FileItem[], sourceDir?: string) {
     const id = sid()
     if (!id) return
+    const baseDir = sourceDir || cwd.value
     try {
       // Web server mode: the browser's download UI replaces the native
       // directory picker. A single file streams directly; multi-select and
@@ -630,9 +641,9 @@ export function useFilePanel(opts: FilePanelOptions) {
         const picked = items.filter(i => i.name !== '..')
         if (!picked.length) return
         if (picked.length === 1 && !picked[0].isDir) {
-          downloadRemoteFileInBrowser(id, joinPath(cwd.value, picked[0].name))
+          downloadRemoteFileInBrowser(id, joinPath(baseDir, picked[0].name))
         } else {
-          downloadRemoteArchiveInBrowser(id, picked.map(i => joinPath(cwd.value, i.name)), 'uniterm-files.tar.gz')
+          downloadRemoteArchiveInBrowser(id, picked.map(i => joinPath(baseDir, i.name)), 'uniterm-files.tar.gz')
         }
         return
       }
@@ -680,7 +691,7 @@ export function useFilePanel(opts: FilePanelOptions) {
           resolvedName = autoRename(item.name, existingNames)
         }
         existingNames.push(resolvedName)
-        const remotePath = joinPath(cwd.value, item.name)
+        const remotePath = joinPath(baseDir, item.name)
         const localPath = (dir + '/' + resolvedName).replace(/\\/g, '/')
         ops.get(id, remotePath, localPath, item.isDir)
       }
