@@ -349,6 +349,7 @@ async function runSpec(key: string, config: ConnectionConfig, spec: ConnectSpec,
       spec.onError(panel.id, e)
     } else {
       if (tab) tabStore.closeTab(tab.id)
+      tabStore.releaseAIPanelLock(panel.id)
       panelStore.removePanel(panel.id)
     }
   }

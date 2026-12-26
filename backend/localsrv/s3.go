@@ -55,11 +55,11 @@ func (m *Manager) StartS3Server(cfg S3Config) (string, error) {
 	})
 
 	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.Port),
+		Addr:    m.listenAddr(cfg.Port),
 		Handler: handler,
 	}
 
-	ln, err := listen(ctx, "tcp", srv.Addr)
+	ln, err := listen(ctx, srv.Addr)
 	if err != nil {
 		m.finish(id)
 		return "", fmt.Errorf("failed to listen on port %d: %w", cfg.Port, err)

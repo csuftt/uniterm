@@ -30,17 +30,23 @@ export function isManageSession(): boolean {
 // is one stays one on any tab. Any other session on the management tab is
 // replaced by a fresh management session (an empty one is reused), so a
 // terminal conversation is never continued without its terminal.
-export function bindManageSession(): boolean {
+export function bindManageSession(targetSessionId?: string): boolean {
   const store = useAIStore()
   const tabStore = useTabStore()
-  if (store.currentSession?.kind === 'manage') return true
+  const target = targetSessionId
+    ? store.sessions.find(s => s.id === targetSessionId)
+    : store.currentSession
+  if (target?.kind === 'manage') return true
   if (tabStore.activeTab?.type !== 'manage') return false
-  if (store.currentSession?.messages.length) {
+  // Background sessions never inherit the management tab's mode.
+  if (targetSessionId && targetSessionId !== store.currentSessionId) return false
+  if (target?.messages.length) {
     store.createSession()
   } else {
     // A lock picked up on a terminal tab must not retarget this session.
     tabStore.clearAILockedPanels()
   }
+  if (!store.currentSession) store.createSession()
   if (store.currentSession) store.currentSession.kind = 'manage'
   return true
 }

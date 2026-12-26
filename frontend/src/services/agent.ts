@@ -28,47 +28,19 @@ import {
   validateObject,
 } from '../utils/runtimeTypeCheck'
 
-// Global token listener management: only one runAgent instance should receive
-// ai:token events at a time. Registering a new listener automatically cancels
-// the previous one, preventing duplicate streaming into multiple assistant
-// messages when a stop/continue sequence races. F-315: each register call
-// bumps a generation counter; the returned cleanup only clears module state
-// when its generation still matches, so an early-return path that gets
-// superseded by a re-entry (approveTool → runAgent; rejectTool / answer /
-// dismissQuestion setTimeout→runAgent) can't accidentally clobber a newer
-// pair by running its stale cleanup.
-let activeTokenUnsubscribe: (() => void) | null = null
-let activeAssistantMsg: AIMessage | null = null
-let activeGeneration = 0
+import type { AILockConflict } from '../stores/tabStore'
 
-function registerTokenListener(callback: (data: any) => void): () => void {
-  activeTokenUnsubscribe?.()
-  activeTokenUnsubscribe =Events.On('ai:token', (ev) => callback(ev.data))
-  activeGeneration++
-  const myGeneration = activeGeneration
-  return () => {
-    if (myGeneration !== activeGeneration) return
-    activeTokenUnsubscribe?.()
-    activeTokenUnsubscribe = null
-    activeAssistantMsg = null
-  }
+export interface RunAgentResult {
+  blocked?: AILockConflict[]
 }
 
-function setActiveAssistantMsg(msg: AIMessage | null) {
-  activeAssistantMsg = msg
-}
-
+// Resolve the terminal panel currently shown on the foreground tab. Session
+// runs use their own bound panels instead; this is only the auto-bind source
+// for a session that has no associated terminal yet.
 function getActivePanel() {
   const tabStore = useTabStore()
   const panelStore = usePanelStore()
 
-  // Check for AI-locked panel first
-  const lockedPanelId = tabStore.getAILockedPanel()
-  if (lockedPanelId) {
-    return panelStore.getPanel(lockedPanelId)
-  }
-
-  // Fall back to active panel based on tab type
   const activeTab = tabStore.activeTab
   if (!activeTab) return undefined
 
@@ -83,9 +55,51 @@ function getActivePanel() {
   return undefined
 }
 
-function hasActiveSession(): boolean {
-  const panel = getActivePanel()
-  return !!panel?.sessionId
+// Existing (still-open) panels associated with a session. Closed panels are
+// ignored so stale panel ids never leak into prompts or locks.
+function existingBoundPanelIds(sessionId: string | undefined): string[] {
+  if (!sessionId) return []
+  const store = useAIStore()
+  const panelStore = usePanelStore()
+  return store.getBoundPanelIds(sessionId).filter(id => !!panelStore.getPanel(id))
+}
+
+function getSessionActivePanel(sessionId: string | undefined) {
+  if (sessionId) {
+    const panelStore = usePanelStore()
+    const ids = existingBoundPanelIds(sessionId)
+    for (const id of ids) {
+      const p = panelStore.getPanel(id)
+      if (p?.sessionId) return p
+    }
+    if (ids.length > 0) return panelStore.getPanel(ids[0])
+  }
+  return getActivePanel()
+}
+
+function hasActiveSessionFor(sessionId: string | undefined): boolean {
+  return !!getSessionActivePanel(sessionId)?.sessionId
+}
+
+// Report which panels of a session are currently occupied by another running
+// session. Used by the UI before clearing the input so a blocked send keeps
+// the draft intact, and by runAgent as the atomic pre-flight check.
+export function checkRunLocks(sessionId?: string): AILockConflict[] {
+  const store = useAIStore()
+  const sid = sessionId ?? store.currentSessionId ?? undefined
+  if (!sid) return []
+  const tabStore = useTabStore()
+  let bound = existingBoundPanelIds(sid)
+  if (bound.length === 0) {
+    const active = getActivePanel()
+    if (active) bound = [active.id]
+  }
+  const conflicts: AILockConflict[] = []
+  for (const panelId of bound) {
+    const owner = tabStore.getAIPanelOwner(panelId)
+    if (owner && owner !== sid) conflicts.push({ panelId, ownerSessionId: owner })
+  }
+  return conflicts
 }
 
 type RiskLevel = 'read' | 'write' | 'dangerous'
@@ -314,7 +328,7 @@ const TOOL_RESULT_TAIL_BYTES = 16 * 1024
 // connections that do not exist. They get four times the terminal budget.
 const MANAGE_TOOL_RESULT_MAX_BYTES = 128 * 1024
 
-function capToolResult(text: string, maxBytes = TOOL_RESULT_MAX_BYTES, hint = '如 head_lines / tail_lines'): string {
+export function capToolResult(text: string, maxBytes = TOOL_RESULT_MAX_BYTES, hint = '如 head_lines / tail_lines'): string {
   if (text.length <= maxBytes) return text
   // Head and tail keep their shares of the budget (a quarter and a half).
   const headBytes = maxBytes * TOOL_RESULT_HEAD_BYTES / TOOL_RESULT_MAX_BYTES
@@ -322,7 +336,7 @@ function capToolResult(text: string, maxBytes = TOOL_RESULT_MAX_BYTES, hint = '�
   const head = text.slice(0, headBytes)
   const tail = text.slice(text.length - tailBytes)
   const omitted = text.length - headBytes - tailBytes
-  return `${head}\n\n─────── [已截断: 工具结果共 ${text.length} 字节, 已省略 ${omitted} 字节] ───────\n调整工具参数（${hint}）或分段调用以查看被截断部分。\n\n${tail}`
+  return `${head}\n\n─────── [已截断: 工具结果共 ${text.length} 字节, 已省略 ${omitted} 字节] ────────\n调整工具参数（${hint}）或分段调用以查看被截断部分。\n\n${tail}`
 }
 
 // A management tool's result gets the larger budget; the truncation hint
@@ -331,6 +345,22 @@ function capManageToolResult(name: string, text: string): string {
   return isManageTool(name)
     ? capToolResult(text, MANAGE_TOOL_RESULT_MAX_BYTES, '按 path 或 group_id 分目录查询')
     : capToolResult(text)
+}
+
+// A management session gets uniTerm's management tools plus ask_user and the
+// read-only local file tools; a terminal session never sees the management
+// tools (no token cost, no stray config writes).
+const MANAGE_LOCAL_TOOLS = ['ask_user', 'read_file', 'list_dir']
+
+function resolveAgentTools(manage: boolean, remoteTools: Awaited<ReturnType<typeof loadRemoteMCPTools>>) {
+  const manageTools = remoteTools.filter(tool => isManageTool(tool.qualifiedName))
+  return manage
+    ? [...AVAILABLE_TOOLS.filter(tool => MANAGE_LOCAL_TOOLS.includes(tool.name)), ...manageTools.map(toAgentToolEntry)]
+    : [...AVAILABLE_TOOLS, ...remoteTools.filter(tool => !isManageTool(tool.qualifiedName)).map(toAgentToolEntry)]
+}
+
+function resolveSystemPrompt(manage: boolean, sessionId: string): string {
+  return manage ? manageSystemPrompt() : buildSystemPrompt(sessionId)
 }
 
 function formatExecuteResult(result: ExecuteResult): string {
@@ -407,14 +437,13 @@ function isWindowsOpenSSHPanel(p: { sessionId: string | null } | undefined): boo
  * Build the dynamic context header injected into the latest user message.
  * Carries current shell/terminal state WITHOUT polluting the system prompt.
  */
-function buildDynamicContext(): string {
+function buildDynamicContext(sessionId: string): string {
   const store = useAIStore()
-  const tabStore = useTabStore()
   const panelStore = usePanelStore()
 
-  const lockedPanels = tabStore.getAILockedPanels()
-  const panelIds = lockedPanels.length > 0
-    ? lockedPanels
+  const boundPanels = existingBoundPanelIds(sessionId)
+  const panelIds = boundPanels.length > 0
+    ? boundPanels
     : (() => {
         const activePanel = getActivePanel()
         return activePanel ? [activePanel.id] : []
@@ -467,10 +496,10 @@ function buildDynamicContext(): string {
   parts.push('\n' + '='.repeat(40))
 
   // Terminal switch detection
-  const lastCtx = store.lastPanelContext
-  if (lastCtx && lockedPanels.length > 0 && !lockedPanels.includes(lastCtx.panelId)) {
+  const lastCtx = store.peekRuntime(sessionId)?.lastPanelContext
+  if (lastCtx && boundPanels.length > 0 && !boundPanels.includes(lastCtx.panelId)) {
     const prev = lastCtx.shellPath ? getShellName(lastCtx.shellPath) : 'another terminal'
-    const firstPanel = panelStore.getPanel(lockedPanels[0])
+    const firstPanel = panelStore.getPanel(boundPanels[0])
     const currShell = firstPanel?.config?.shellPath
     const curr = currShell ? getShellName(currShell) : (firstPanel?.type === 'ssh' ? 'SSH' : 'local terminal')
     parts.push(`\n【NOTICE】User changed AI panel selection from "${prev}" to "${curr}". Now targeting "${firstPanel?.title || 'unknown'}". Reassess the environment from scratch.`)
@@ -483,9 +512,9 @@ function buildDynamicContext(): string {
  * Build the system prompt: static rules from store + lightweight shell guidance.
  * Dynamic context (shell banner, switch notices) goes into the user message.
  */
-function buildSystemPrompt(): string {
+function buildSystemPrompt(sessionId?: string): string {
   const store = useAIStore()
-  const activePanel = getActivePanel()
+  const activePanel = getSessionActivePanel(sessionId)
   const shellPath = activePanel?.config?.shellPath
   const isWindowsShell = !!shellPath && (
     shellPath.toLowerCase().includes('powershell') ||
@@ -510,27 +539,31 @@ function buildSkillIndex(): string {
 
 export async function compactConversation(): Promise<'compacted' | 'noop' | 'failed' | 'busy'> {
   const store = useAIStore()
-  if (store.isRunning || store.pendingCommand || store.pendingQuestion) return 'busy'
-  store.clearFailedRequest()
-  const generation = ++activeGeneration
   const sessionId = store.currentSessionId
-  const revision = store.contextRevision
-  const isCurrent = () => generation === activeGeneration && store.currentSessionId === sessionId && store.contextRevision === revision
-  const prior = store.contextSummary
-  store.resetStop()
-  store.isRunning = true
-  store.status = 'compacting'
-  store.contextStats = null
+  if (!sessionId || !store.hasSession(sessionId)) return 'noop'
+  const rt = store.getRuntime(sessionId)
+  if (rt.isRunning || rt.pendingCommand || rt.pendingQuestion) return 'busy'
+  store.clearFailedRequest(sessionId)
+  const revision = rt.contextRevision
+  const stoppedAt = rt.stopRevision
+  const isCurrent = () => store.hasSession(sessionId) && store.getRuntime(sessionId) === rt
+    && rt.contextRevision === revision && rt.stopRevision === stoppedAt
+  const prior = store.contextSummaryFor(sessionId)
+  store.resetStop(sessionId)
+  rt.isRunning = true
+  rt.status = 'compacting'
+  rt.contextStats = null
   try {
     const configuration = captureChatConfiguration()
     const remoteTools = await loadRemoteMCPTools()
-    const result = await prepareAgentContext(buildSystemPrompt(), [...AVAILABLE_TOOLS, ...remoteTools.map(toAgentToolEntry)],
-      false, isCurrent, configuration?.model, true)
-    return result.failed ? 'failed' : store.contextSummary !== prior ? 'compacted' : 'noop'
+    const manage = store.sessions.find(s => s.id === sessionId)?.kind === 'manage'
+    const result = await prepareAgentContext(resolveSystemPrompt(manage, sessionId), resolveAgentTools(manage, remoteTools),
+      false, isCurrent, configuration?.model, true, sessionId)
+    return result.failed ? 'failed' : store.contextSummaryFor(sessionId) !== prior ? 'compacted' : 'noop'
   } finally {
-    if (generation === activeGeneration) {
-      store.isRunning = false
-      store.status = 'thinking'
+    if (rt.status === 'compacting') {
+      rt.isRunning = false
+      rt.status = 'thinking'
     }
   }
 }
@@ -549,102 +582,129 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   remoteTools: Awaited<ReturnType<typeof loadRemoteMCPTools>>
   retry: { count: number; intervalSeconds: number }
   turnCount: number
-}) {
+}, targetSessionId?: string): Promise<RunAgentResult | void> {
   const store = useAIStore()
-
+  let sessionId = targetSessionId ?? store.currentSessionId
   // A message sent from the management tab belongs to a management session
   // (the AI editing uniTerm's own configuration, see manageAgent.ts); every
   // other conversation needs a terminal.
-  const manage = bindManageSession()
-  if (!manage && !hasActiveSession()) {
-    // 输入框已禁用，正常流程不会走到这里；兜底直接返回，不写入任何消息
-    return
-  }
+  const manage = bindManageSession(targetSessionId)
+  if (!targetSessionId) sessionId = store.currentSessionId
+  if (!sessionId || !store.hasSession(sessionId)) return
+  const rt = store.getRuntime(sessionId)
+  const tabStore = useTabStore()
+  const panelStore = usePanelStore()
 
-  store.clearFailedRequest()
-  const sessionId = store.currentSessionId
-  const revision = store.contextRevision
-  const stoppedAt = store.stopRevision
+  let panelScope: string[] = []
+  if (!manage) {
+    // Bind the session to the active terminal on its first turn, then acquire
+    // every associated terminal atomically. A conflict blocks the send before
+    // any message is written; nothing is auto-unbound or retargeted.
+    panelScope = existingBoundPanelIds(sessionId)
+    if (panelScope.length === 0) {
+      const activePanel = getActivePanel()
+      if (activePanel) {
+        const owner = tabStore.getAIPanelOwner(activePanel.id)
+        if (owner && owner !== sessionId) {
+          return { blocked: [{ panelId: activePanel.id, ownerSessionId: owner }] }
+        }
+        store.replaceBoundPanelIds(sessionId, [activePanel.id])
+        panelScope = [activePanel.id]
+      }
+    }
+    if (!hasActiveSessionFor(sessionId)) {
+      // No live terminal left for this session: release any lock retained while
+      // it waited for confirmation instead of leaking it.
+      if (!rt.pendingCommand && !rt.pendingQuestion) {
+        rt.isRunning = false
+        try { tabStore.releaseAILocks(sessionId) } catch { /* ignore */ }
+      }
+      return
+    }
+    const lockResult = tabStore.acquireAILocks(sessionId, panelScope)
+    if (!lockResult.ok) {
+      if (!rt.pendingCommand && !rt.pendingQuestion) {
+        rt.isRunning = false
+        try { tabStore.releaseAILocks(sessionId) } catch { /* ignore */ }
+      }
+      return { blocked: lockResult.conflicts }
+    }
+  } else {
+    // A management session has no terminal: release any lock left from before.
+    try { tabStore.releaseAILocks(sessionId) } catch { /* ignore */ }
+  }
+  store.clearLockNotice(sessionId)
+  store.clearSessionCompleted(sessionId)
+
+  const revision = rt.contextRevision
+  const stoppedAt = rt.stopRevision
+  const addSessionMessage = (msg: AIMessage): AIMessage => store.addMessage(msg, sessionId)
+  store.clearFailedRequest(sessionId)
   // A menu change applies to the next run, never halfway through a tool loop.
   const configuration = resume?.configuration || captureChatConfiguration()
   const preferences = useSettingsStore().settings.ai
   const retry = resume?.retry || { count: normalizeAIRetryCount(preferences.retryCount), intervalSeconds: normalizeAIRetryInterval(preferences.retryIntervalSeconds) }
 
   // Auto-reject any pending command/question from previous turn
-  if (userInput && store.pendingCommand) {
-    store.addMessage({
+  if (userInput && rt.pendingCommand) {
+    addSessionMessage({
       id: `msg-${Date.now()}`,
       role: 'tool',
       content: 'User started a new conversation. Previous command was cancelled.',
-      tool_call_id: store.pendingCommand.toolId
+      tool_call_id: rt.pendingCommand.toolId
     })
-    store.clearPendingCommand()
+    store.clearPendingCommand(sessionId)
   }
-  if (userInput && store.pendingQuestion) {
-    store.addMessage({
+  if (userInput && rt.pendingQuestion) {
+    addSessionMessage({
       id: `msg-${Date.now()}`,
       role: 'tool',
       content: 'User started a new conversation. Previous question was dismissed.',
-      tool_call_id: store.pendingQuestion.toolId
+      tool_call_id: rt.pendingQuestion.toolId
     })
-    store.clearPendingQuestion()
+    store.clearPendingQuestion(sessionId)
   }
 
   // A new user turn opens a fresh provenance window: output observed during
   // the previous turn must not keep gating commands in this one.
   if (userInput || (skillName && skillBody) || commandBody || attachments?.length) {
-    resetObservedOutput()
+    resetObservedOutput(sessionId)
   }
 
-  store.resetStop()
-  store.isRunning = true
-  store.status = 'thinking'
-  store.contextStats = null
-  store.thinkingText = ''
-  store.thinkingStartedAt = 0
-
-  // Auto-lock: when a turn starts with no locked panel, pin the AI to the
-  // panel that is active right now — same effect as the user clicking
-  // "Lock AI". The binding persists for the whole conversation (tab switches
-  // don't retarget it) and is cleared by createSession/switchSession.
-  const tabStore = useTabStore()
-  if (!manage && tabStore.getAILockedPanels().length === 0) {
-    const activePanel = getActivePanel()
-    if (activePanel) tabStore.addAILockedPanel(activePanel.id)
-  }
+  store.resetStop(sessionId)
+  rt.isRunning = true
+  rt.status = 'thinking'
+  rt.contextStats = null
+  rt.thinkingText = ''
+  rt.thinkingStartedAt = 0
 
   // Record current panel context so buildDynamicContext can detect terminal switches
-  const lockedPanels = tabStore.getAILockedPanels()
-  const activePanel = getActivePanel()
-  const trackPanelId = lockedPanels.length > 0 ? lockedPanels[0] : activePanel?.id
+  const trackPanelId = panelScope[0] ?? getActivePanel()?.id
   if (trackPanelId) {
-    const panelStore = usePanelStore()
     const tp = panelStore.getPanel(trackPanelId)
-    store.setLastPanelContext(trackPanelId, tp?.config?.shellPath || '')
+    store.setLastPanelContext(trackPanelId, tp?.config?.shellPath || '', sessionId)
   }
 
   // An attachment-only turn (paste a screenshot, hit send) is a valid user
   // message with no prose, so attachments count towards "there is something to
   // send" alongside text, skills and commands.
   if (userInput || (skillName && skillBody) || commandBody || attachments?.length) {
-    const dynamicCtx = manage ? buildManageContext() : buildDynamicContext()
-    // skill/command 正文进 _contextHeader（发给模型但 UI 隐藏），content 只留用户原始输入
+    const dynamicCtx = manage ? buildManageContext() : buildDynamicContext(sessionId)
+    // skill/command body goes into _contextHeader (sent to model but hidden in UI); content keeps only raw user input
     let header = dynamicCtx || ''
     if (skillName && skillBody) {
       const skillCtx = `[Skill: ${skillName}]\n${skillBody}`
       header = header ? `${skillCtx}\n\n${header}` : skillCtx
-      store.addSkillCard(skillName, 'explicit')
+      store.addSkillCard(skillName, 'explicit', sessionId)
     }
     if (commandBody) {
       const cmdCtx = `[Command]\n${commandBody}`
       header = header ? `${cmdCtx}\n\n${header}` : cmdCtx
     }
-    // 仅选 skill/命令未输入文字时，给一句明确指令作为 content，避免发送空的 user 消息。
-    // 只有附件没有文字时 content 保持为空——附件块本身就是完整内容。
     let content = userInput
     if (!content && skillName) content = `请执行 skill「${skillName}」。`
     else if (!content && commandBody) content = `请执行命令。`
-    store.addMessage({
+    addSessionMessage({
       id: `msg-${Date.now()}`,
       role: 'user',
       content,
@@ -653,64 +713,17 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     })
   }
 
-  // Track whether streaming already delivered text, to skip onChunk duplication
   let streamedText = ''
   let requestId = ''
-
-  // Register stream event listener (fires from Go backend SSE events)
-  const cleanupTokenListener = registerTokenListener((data: any) => {
-    if (!isCurrent() || store.stopRequested || data?.requestId !== requestId) return
-    if (activeAssistantMsg && data.text) {
-      if (turnThinkingStart && activeAssistantMsg.thinking && !activeAssistantMsg.thinkingDurationMs) {
-        finalizeThinkingDuration(activeAssistantMsg)
-      }
-      activeAssistantMsg.content += data.text
-      streamedText += data.text
-      store.retryStatus = null
-      store.status = 'outputting'
-    }
-  })
-  const runGeneration = activeGeneration
-  const isCurrent = () => runGeneration === activeGeneration && store.currentSessionId === sessionId
-    && store.contextRevision === revision && store.stopRevision === stoppedAt
-  const unwatchRun = watch(() => [store.currentSessionId, store.contextRevision, store.stopRevision], (next, prev) => {
-    if (isCurrent()) return
-    if (requestId) CancelAIRequest(requestId).catch(() => {})
-    if (runGeneration === activeGeneration) {
-      store.clearFailedRequest()
-      // A Stop (stopRevision bump) must KEEP the interrupted-retry notice
-      // stop() just captured; only a session/context switch clears it.
-      if (next[0] !== prev[0] || next[1] !== prev[1]) store.clearInterruptedRetry()
-      store.isRunning = false
-      store.retryStatus = null
-    }
-  }, { flush: 'sync' })
-
-  // Reasoning/thinking deltas (ai:thinking). Streamed into the store's live
-  // buffer (clickable "Thinking..." box) and appended to the current assistant
-  // message so it persists with the conversation. Also tracks when thinking
-  // began so the box can show a live elapsed timer and the finished block can
-  // record its total duration.
+  let activeAssistantMsg: AIMessage | null = null
   let turnThinkingStart = 0
-  const unsubThinking = Events.On('ai:thinking', (ev) => {
-    const data: any = ev.data
-    if (!isCurrent() || store.stopRequested || data?.requestId !== requestId) return
-    const text = data.text ?? ''
-    if (!text) return
-    store.retryStatus = null
-    store.status = 'thinking'
-    if (!turnThinkingStart) {
-      turnThinkingStart = Date.now()
-      store.thinkingStartedAt = turnThinkingStart
-    }
-    store.thinkingText += text
-    if (activeAssistantMsg) {
-      activeAssistantMsg.thinking = (activeAssistantMsg.thinking || '') + text
-    }
-  })
+  let unsubToken: (() => void) | null = null
+  let unsubThinking: (() => void) | null = null
+  let unwatchRun: (() => void) | null = null
 
-  // Freeze the live elapsed timer / stamp the duration once thinking ends
-  // (the model has started emitting visible output or tool calls).
+  const isCurrent = () => store.hasSession(sessionId) && store.getRuntime(sessionId) === rt
+    && rt.contextRevision === revision && rt.stopRevision === stoppedAt
+
   function finalizeThinkingDuration(msg: AIMessage) {
     if (turnThinkingStart && msg.thinking && !msg.thinkingDurationMs) {
       msg.thinkingDurationMs = Date.now() - turnThinkingStart
@@ -718,28 +731,66 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     turnThinkingStart = 0
   }
   function cleanupStreamListeners() {
-    cleanupTokenListener()
+    unsubToken?.()
+    unsubToken = null
     unsubThinking?.()
-    unwatchRun()
-    if (store.activeRequestId === requestId) store.activeRequestId = ''
-    if (runGeneration === activeGeneration) {
-      store.retryStatus = null
-      setActiveAssistantMsg(null)
-    }
+    unsubThinking = null
+    unwatchRun?.()
+    unwatchRun = null
+    if (rt.activeRequestId === requestId) rt.activeRequestId = ''
+    rt.retryStatus = null
+    activeAssistantMsg = null
   }
 
+  // Each concurrent run registers its own token listener; events are matched
+  // by requestId so background sessions stream independently.
+  unsubToken = Events.On('ai:token', (ev) => {
+    const data: any = ev.data
+    if (!isCurrent() || rt.stopRequested || data?.requestId !== requestId) return
+    if (activeAssistantMsg && data.text) {
+      if (turnThinkingStart && activeAssistantMsg.thinking && !activeAssistantMsg.thinkingDurationMs) {
+        finalizeThinkingDuration(activeAssistantMsg)
+      }
+      activeAssistantMsg.content += data.text
+      streamedText += data.text
+      rt.retryStatus = null
+      rt.status = 'outputting'
+    }
+  })
+  unwatchRun = watch(() => [rt.contextRevision, rt.stopRevision], (next, prev) => {
+    if (isCurrent()) return
+    if (requestId) CancelAIRequest(requestId).catch(() => {})
+    if (store.hasSession(sessionId) && store.getRuntime(sessionId) === rt) {
+      store.clearFailedRequest(sessionId)
+      if (next[0] !== prev[0]) store.clearInterruptedRetry(sessionId)
+      rt.isRunning = false
+      rt.retryStatus = null
+    }
+  }, { flush: 'sync' })
+
+  unsubThinking = Events.On('ai:thinking', (ev) => {
+    const data: any = ev.data
+    if (!isCurrent() || rt.stopRequested || data?.requestId !== requestId) return
+    const text = data.text ?? ''
+    if (!text) return
+    rt.retryStatus = null
+    rt.status = 'thinking'
+    if (!turnThinkingStart) {
+      turnThinkingStart = Date.now()
+      rt.thinkingStartedAt = turnThinkingStart
+    }
+    rt.thinkingText += text
+    if (activeAssistantMsg) {
+      activeAssistantMsg.thinking = (activeAssistantMsg.thinking || '') + text
+    }
+  })
+
+  try {
   // External MCP client tools: fetched once per run and merged into the tool
   // set. A failing/external server degrades to an empty list (see mcpTools).
   const remoteTools = resume?.remoteTools || await loadRemoteMCPTools()
-  // A management session gets uniTerm's management tools plus ask_user and
-  // the read-only local file tools (the user often points at a local document
-  // while configuring); a terminal session never sees the management tools
-  // (no token cost, no stray config writes).
-  const manageLocalTools = ['ask_user', 'read_file', 'list_dir']
   const manageTools = remoteTools.filter(tool => isManageTool(tool.qualifiedName))
-  const mergedTools = manage
-    ? [...AVAILABLE_TOOLS.filter(tool => manageLocalTools.includes(tool.name)), ...manageTools.map(toAgentToolEntry)]
-    : [...AVAILABLE_TOOLS, ...remoteTools.filter(tool => !isManageTool(tool.qualifiedName)).map(toAgentToolEntry)]
+  const mergedTools = resolveAgentTools(manage, remoteTools)
 
   let turnCount = resume ? resume.turnCount - 1 : 0
   let compactionFailed = false
@@ -752,13 +803,13 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     }
     turnCount++
 
-    if (store.stopRequested) {
-      store.addMessage({
+    if (rt.stopRequested) {
+      addSessionMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',
         content: '[INTERRUPTED]'
       })
-      store.isRunning = false
+      rt.isRunning = false
       cleanupStreamListeners()
       return
     }
@@ -767,25 +818,25 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     // rendered as user bubbles when submitted (pendingSend); promote them to
     // real turns by applying their stored skill/command headers. Reset
     // turnCount so the new instruction regains its full autonomous-turn budget.
-    if (!resume && store.queuedMessages.length > 0) {
+    if (!resume && store.sessionQueuedMessages(sessionId).length > 0) {
       // Each drained message is a real user turn, so it starts a new
       // provenance window just like a fresh runAgent call.
-      resetObservedOutput()
-      store.finalizePendingSend()
+      resetObservedOutput(sessionId)
+      store.finalizePendingSend(sessionId)
       turnCount = 0
     }
 
-    const assistantMsg = store.addMessage({
+    const assistantMsg = addSessionMessage({
       id: `msg-${Date.now()}`,
       role: 'assistant',
       content: ''
     })
-    setActiveAssistantMsg(assistantMsg)
+    activeAssistantMsg = assistantMsg
 
     const toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }> = []
 
     requestId = crypto.randomUUID()
-    store.activeRequestId = requestId
+    rt.activeRequestId = requestId
     streamedText = ''
     let requestSent = false
     let failure = { outputObserved: true, retriesExhausted: false }
@@ -794,40 +845,40 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       requestId,
       sessionId,
       retry,
-      system: resume?.system || (manage ? manageSystemPrompt() : buildSystemPrompt()),
+      system: resume?.system || resolveSystemPrompt(manage, sessionId),
       messages: [],
       tools: mergedTools,
       onRetry: (status: { retryNumber: number; maxRetries: number; delaySeconds: number; error?: string }) => {
         if (!isCurrent()) return
-        store.retryStatus = status
-        store.status = 'retrying'
+        rt.retryStatus = status
+        rt.status = 'retrying'
       },
       onRequestError: (status: typeof failure) => { failure = status },
       onChunk: (chunk: string) => {
-        if (!isCurrent() || store.stopRequested) return
+        if (!isCurrent() || rt.stopRequested) return
         if (streamedText) return // already handled by ai:token events
         assistantMsg.content += chunk
       },
       onToolUse: (tu: { id: string; name: string; input: Record<string, unknown> }) => {
-        if (!isCurrent() || store.stopRequested) return
+        if (!isCurrent() || rt.stopRequested) return
         toolUses.push(tu)
       }
     }
     try {
-      store.status = 'thinking'
-      store.retryStatus = null
-      store.clearInterruptedRetry()
+      rt.status = 'thinking'
+      rt.retryStatus = null
+      store.clearInterruptedRetry(sessionId)
       const prepared: Awaited<ReturnType<typeof prepareAgentContext>> = resume ? { messages: resume.messages, failed: false }
-        : await prepareAgentContext(chatOptions.system, mergedTools, compactionFailed, isCurrent, configuration?.model)
+        : await prepareAgentContext(chatOptions.system, mergedTools, compactionFailed, isCurrent, configuration?.model, false, sessionId)
       resume = undefined
       compactionFailed ||= prepared.failed
-      if (!isCurrent() || store.stopRequested) throw new ChatCancelledError()
+      if (!isCurrent() || rt.stopRequested) throw new ChatCancelledError()
       // Freeze the failed call's input, not a new user turn or previously executed tools.
       chatOptions.messages = JSON.parse(JSON.stringify(prepared.messages))
       requestSent = true
       await chat(chatOptions)
       if (!isCurrent()) { cleanupStreamListeners(); return }
-      store.retryStatus = null
+      rt.retryStatus = null
       // Preserve raw API message blocks for conversation history
       if (chatOptions._rawApiMsg) {
         assistantMsg._rawApiMsg = chatOptions._rawApiMsg
@@ -836,8 +887,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const thinkingFromResponse = (chatOptions as any)._thinkingText as string | undefined
       if (thinkingFromResponse && !assistantMsg.thinking) {
         assistantMsg.thinking = thinkingFromResponse
-        if (!store.thinkingText.includes(thinkingFromResponse)) {
-          store.thinkingText += thinkingFromResponse
+        if (!rt.thinkingText.includes(thinkingFromResponse)) {
+          rt.thinkingText += thinkingFromResponse
         }
       }
       // Stamp duration if the turn ended without visible output tokens
@@ -854,7 +905,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       // Convert the failed assistant placeholder to a display-only tool message.
       // This keeps the error visible in the UI without polluting the API conversation.
       assistantMsg.role = 'tool'
-      if (e instanceof ChatCancelledError || store.stopRequested) {
+      if (e instanceof ChatCancelledError || rt.stopRequested) {
         assistantMsg.content = '[INTERRUPTED]'
       } else if (e instanceof ChatTimeoutError) {
         assistantMsg.content = '[TIMEOUT]'
@@ -864,35 +915,35 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       if (partialText) assistantMsg.content = `${partialText}\n\n${assistantMsg.content}`
       delete assistantMsg._rawApiMsg
       delete assistantMsg.tool_calls
-      if (requestSent && !(e instanceof ChatCancelledError) && !store.stopRequested) {
+      if (requestSent && !(e instanceof ChatCancelledError) && !rt.stopRequested) {
         const snapshot = { configuration, system: chatOptions.system, messages: chatOptions.messages, remoteTools, retry, turnCount }
         const retryRequest = async () => {
-          if (store.failedRequest?.retry !== retryRequest || !isCurrent() || store.isRunning || store.pendingCommand || store.pendingQuestion) return
-          await runAgent('', undefined, undefined, undefined, undefined, snapshot)
+          if (rt.failedRequest?.retry !== retryRequest || !isCurrent() || rt.isRunning || rt.pendingCommand || rt.pendingQuestion) return
+          await runAgent('', undefined, undefined, undefined, undefined, snapshot, sessionId)
         }
-        store.failedRequest = {
+        rt.failedRequest = {
           partialOutput: failure.outputObserved || !!partialText || !!assistantMsg.thinking,
           exhausted: failure.retriesExhausted,
           retry: retryRequest,
         }
       }
-      store.setDebugInfo(store.conversation, errMsg)
+      store.setDebugInfo(store.conversationFor(sessionId), errMsg, sessionId)
       // The placeholder was saved before the request. Persist the failure
       // immediately too, otherwise the last failed turn stays blank on disk.
       store.doSave()
-      store.isRunning = false
+      rt.isRunning = false
       cleanupStreamListeners()
       return
     }
 
-    if (store.stopRequested) {
+    if (rt.stopRequested) {
       // Cancel any tool calls that were received but not executed
       const cancelledIds = new Set<string>()
       const rawContent = assistantMsg._rawApiMsg?.content
       if (Array.isArray(rawContent)) {
         for (const block of rawContent) {
           if (block.type === 'tool_use' && !cancelledIds.has(block.id)) {
-            store.addMessage({
+            addSessionMessage({
               id: `msg-${Date.now()}`,
               role: 'tool',
               content: 'Command was cancelled by user (Stop).',
@@ -910,7 +961,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         delete assistantMsg._rawApiMsg
         delete assistantMsg.tool_calls
       }
-      store.isRunning = false
+      rt.isRunning = false
       cleanupStreamListeners()
       return
     }
@@ -931,7 +982,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     // consistent — same shape as the stopRequested path above.
     if (toolUses.length > 1) {
       for (const skipped of toolUses.slice(1)) {
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: '[Skipped: uniTerm executes one tool call per turn.]',
@@ -955,7 +1006,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
 
     if (!assistantMsg.content && toolUses.length === 0) {
       assistantMsg.content = '[No response received from the model. Check your API settings and network connection.]'
-      store.isRunning = false
+      rt.isRunning = false
       cleanupStreamListeners()
       return
     }
@@ -963,10 +1014,11 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     if (toolUses.length === 0) {
       // If the user queued messages while the model was responding, don't end —
       // continue looping so the next iteration drains and processes them.
-      if (store.queuedMessages.length > 0) {
+      if (store.sessionQueuedMessages(sessionId).length > 0) {
         continue
       }
-      store.isRunning = false
+      rt.isRunning = false
+      if (!rt.stopRequested) store.markSessionCompleted(sessionId)
       cleanupStreamListeners()
       return
     }
@@ -977,7 +1029,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     // Surface a malformed tool_use back to the model instead of executing it.
     // Returns true if the caller should `continue` (skip this iteration).
     function handleInvalidInput(reason: string): true {
-      store.addMessage({
+      addSessionMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',
         content: `[Error: invalid ${tu.name} input — ${reason}]. Retry with the documented JSON shape.`,
@@ -1001,7 +1053,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const headLines = validated.head_lines
       const tailLines = validated.tail_lines
       const risk = await getRisk(tu)
-      const echoed = commandEchoesObservedOutput(command)
+      const echoed = commandEchoesObservedOutput(command, sessionId)
 
       if (shouldConfirm(risk, echoed)) {
         store.setPendingCommand({
@@ -1015,8 +1067,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           timeout: timeoutMs,
           headLines,
           tailLines
-        })
-        store.status = 'confirming'
+        }, sessionId)
+        rt.status = 'confirming'
         assistantMsg.tool_calls = [{
           id: tu.id,
           type: 'function' as const,
@@ -1025,28 +1077,28 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
             arguments: JSON.stringify(tu.input)
           }
         }]
-        store.isRunning = false
+        rt.isRunning = false
         cleanupStreamListeners()
         return
       }
 
       try {
-        store.status = 'executing'
+        rt.status = 'executing'
         const panelTitle = validated.panel
-        const result = await executeCommand(command, timeoutMs, headLines, tailLines, () => !isCurrent() || store.stopRequested, panelTitle)
+        const result = await executeCommand(command, timeoutMs, headLines, tailLines, () => !isCurrent() || rt.stopRequested, panelTitle, panelScope)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        if (result.cancelled || store.stopRequested) {
-          store.addMessage({
+        if (result.cancelled || rt.stopRequested) {
+          addSessionMessage({
             id: `msg-${Date.now()}`,
             role: 'tool',
             content: '[INTERRUPTED]'
           })
-          store.isRunning = false
+          rt.isRunning = false
           cleanupStreamListeners()
           return
         }
-        noteObservedOutput(result.output, command)
-        store.addMessage({
+        noteObservedOutput(result.output, command, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(formatExecuteResult(result)),
@@ -1054,7 +1106,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: busyOrError('Error executing command', e),
@@ -1071,7 +1123,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       }
       const command = validated.command
       const risk = await getRisk(tu)
-      const echoed = commandEchoesObservedOutput(command)
+      const echoed = commandEchoesObservedOutput(command, sessionId)
 
       if (shouldConfirm(risk, echoed)) {
         store.setPendingCommand({
@@ -1082,8 +1134,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           risk,
           dangerous: risk === 'dangerous',
           panel: validated.panel
-        })
-        store.status = 'confirming'
+        }, sessionId)
+        rt.status = 'confirming'
         assistantMsg.tool_calls = [{
           id: tu.id,
           type: 'function' as const,
@@ -1092,18 +1144,18 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
             arguments: JSON.stringify(tu.input)
           }
         }]
-        store.isRunning = false
+        rt.isRunning = false
         cleanupStreamListeners()
         return
       }
 
       try {
-        store.status = 'executing'
+        rt.status = 'executing'
         const panelTitle = validated.panel
-        const result = await startCommand(command, panelTitle)
+        const result = await startCommand(command, panelTitle, panelScope)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        noteObservedOutput(result.output, command)
-        store.addMessage({
+        noteObservedOutput(result.output, command, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(result.output || '(command started)'),
@@ -1111,7 +1163,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: busyOrError('Error starting command', e),
@@ -1121,12 +1173,12 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     } else if (tu.name === 'capture_terminal') {
       try {
         const tailLines = nonNegativeLines(tu.input.tail_lines, 200, 'tail_lines')
-        store.status = 'executing'
+        rt.status = 'executing'
         const panelTitle = tu.input.panel as string | undefined
-        const result = await captureTerminal(tailLines, panelTitle)
+        const result = await captureTerminal(tailLines, panelTitle, panelScope)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        noteObservedOutput(result.output)
-        store.addMessage({
+        noteObservedOutput(result.output, undefined, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(result.output || '(terminal is empty)'),
@@ -1134,7 +1186,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error capturing terminal: ${e.message ?? e}]`,
@@ -1148,23 +1200,23 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       try {
         const headLines = nonNegativeLines(tu.input.head_lines, 100, 'head_lines')
         const tailLines = nonNegativeLines(tu.input.tail_lines, 300, 'tail_lines')
-        store.status = 'executing'
+        rt.status = 'executing'
         const panelTitle = tu.input.panel as string | undefined
-        const result = await collectOutput(timeoutMs, headLines, tailLines, () => !isCurrent() || store.stopRequested, panelTitle)
+        const result = await collectOutput(timeoutMs, headLines, tailLines, () => !isCurrent() || rt.stopRequested, panelTitle, panelScope)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        if (store.stopRequested) {
-          store.addMessage({
+        if (rt.stopRequested) {
+          addSessionMessage({
             id: `msg-${Date.now()}`,
             role: 'tool',
             content: '[INTERRUPTED]'
           })
-          store.isRunning = false
+          rt.isRunning = false
           cleanupStreamListeners()
           return
         }
-        noteObservedOutput(result.output)
+        noteObservedOutput(result.output, undefined, sessionId)
         const status = result.completed ? '[COMMAND COMPLETED]' : '[COMMAND COMPLETION UNCONFIRMED]'
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(`${result.output}\n\n${status}`),
@@ -1172,7 +1224,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error collecting output: ${e.message ?? e}]`,
@@ -1191,17 +1243,18 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const control = validated.control
       const sendEnter = validated.send_enter
       try {
-        store.status = 'executing'
+        rt.status = 'executing'
         const panelTitle = validated.panel
         const result = await sendTerminalKey(
           input,
           control,
           sendEnter,
-          panelTitle
+          panelTitle,
+          panelScope
         )
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        noteObservedOutput(result.output)
-        store.addMessage({
+        noteObservedOutput(result.output, undefined, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(result.output || '(input sent)'),
@@ -1209,7 +1262,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error sending terminal input: ${e.message ?? e}]`,
@@ -1218,17 +1271,17 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       }
     } else if (tu.name === 'interrupt_command') {
       try {
-        store.status = 'executing'
+        rt.status = 'executing'
         const panelTitle = tu.input.panel as string | undefined
         // Close the backend watcher (frees the session busy lock) before
         // killing the foreground process: after Ctrl+C the shell acknowledgement
         // never prints, so the watcher alone would hold the lock until the TTL.
-        await interruptJob(panelTitle)
+        await interruptJob(panelTitle, panelScope)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        const result = await sendTerminalKey(undefined, 'ctrl_c', true, panelTitle)
+        const result = await sendTerminalKey(undefined, 'ctrl_c', true, panelTitle, panelScope)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        noteObservedOutput(result.output)
-        store.addMessage({
+        noteObservedOutput(result.output, undefined, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(result.output || 'Sent Ctrl+C to interrupt the running command.'),
@@ -1236,7 +1289,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error sending Ctrl+C: ${e.message ?? e}]`,
@@ -1263,7 +1316,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         header,
         options,
         multiSelect,
-      })
+      }, sessionId)
       assistantMsg.tool_calls = [{
         id: tu.id,
         type: 'function' as const,
@@ -1272,8 +1325,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           arguments: JSON.stringify(tu.input)
         }
       }]
-      store.status = 'confirming'
-      store.isRunning = false
+      rt.status = 'confirming'
+      rt.isRunning = false
       cleanupStreamListeners()
       return
     } else if (tu.name === 'save_skill') {
@@ -1288,11 +1341,11 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const description = validated.description
       const body = validated.body
       try {
-        store.status = 'executing'
+        rt.status = 'executing'
         const skillStore = useSkillStore()
         await skillStore.saveByAgent(name, description, body)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Skill saved: ${name}] The user can now invoke it with /${name}.`,
@@ -1300,7 +1353,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error saving skill: ${e.message ?? e}]`,
@@ -1326,14 +1379,14 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         if (!isCurrent()) { cleanupStreamListeners(); return }
         const files = await ListSkillFiles(name)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addSkillCard(name, 'auto')
+        store.addSkillCard(name, 'auto', sessionId)
         const manifest = [
           body,
           files.references.length ? `\n\nREFERENCES:\n${files.references.map((f: string) => `- ${f}`).join('\n')}` : '',
           files.scripts.length ? `\n\nSCRIPTS:\n${files.scripts.map((f: string) => `- ${f}`).join('\n')}` : '',
         ].join('')
-        noteObservedOutput(manifest)
-        store.addMessage({
+        noteObservedOutput(manifest, undefined, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(`[Skill loaded: ${name}]\n${manifest}`),
@@ -1341,7 +1394,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error loading skill: ${e.message ?? e}]`,
@@ -1361,8 +1414,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       try {
         const content = await GetSkillFile(name, path)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        noteObservedOutput(content)
-        store.addMessage({
+        noteObservedOutput(content, undefined, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(`[Skill file: ${name}/${path}]\n${content}`),
@@ -1370,7 +1423,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error reading skill file: ${e.message ?? e}]`,
@@ -1386,20 +1439,22 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         throw e
       }
       try {
+        rt.status = 'executing'
         const file = await ReadLocalFile(validated.path)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         // Local file content is untrusted (it may carry prompt injection):
         // register it so a later execute_command repeating that text still
         // gets the echoed-output confirmation.
-        noteObservedOutput(file.content)
+        noteObservedOutput(file.content, undefined, sessionId)
         const header = `[File: ${file.path} (${file.size} bytes${file.truncated ? ', truncated' : ''})]`
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(`${header}\n${file.content}`),
           tool_call_id: tu.id
         })
       } catch (e: any) {
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error reading file: ${e.message ?? e}]`,
@@ -1415,18 +1470,20 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         throw e
       }
       try {
+        rt.status = 'executing'
         const listing = await ListLocalDir(validated.path)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         const lines = listing.entries.map((e: any) => e.isDir ? `${e.name}/` : `${e.name} (${e.size} bytes)`)
         const header = `[Dir: ${listing.path}] ${listing.entries.length} entries${listing.truncated ? ' (truncated)' : ''}`
-        noteObservedOutput(lines.join('\n'))
-        store.addMessage({
+        noteObservedOutput(lines.join('\n'), undefined, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capToolResult(`${header}\n${lines.join('\n')}`),
           tool_call_id: tu.id
         })
       } catch (e: any) {
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error listing directory: ${e.message ?? e}]`,
@@ -1437,7 +1494,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       // The management tools are offered in a management session only: a name
       // the model came up with in a terminal conversation must not touch the
       // configuration, whatever the approval mode is.
-      store.addMessage({
+      addSessionMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',
         content: `[Error calling ${tu.name}: this tool is only available in a management session]`,
@@ -1458,8 +1515,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
             dangerous: risk === 'dangerous',
             manageInput: tu.input,
             targets: describeManageTargets(tu.input)
-          })
-          store.status = 'confirming'
+          }, sessionId)
+          rt.status = 'confirming'
           assistantMsg.tool_calls = [{
             id: tu.id,
             type: 'function' as const,
@@ -1468,7 +1525,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
               arguments: JSON.stringify(tu.input)
             }
           }]
-          store.isRunning = false
+          rt.isRunning = false
           cleanupStreamListeners()
           return
         }
@@ -1479,8 +1536,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       try {
         const result = await callRemoteMCPTool(tu.name, tu.input as Record<string, unknown>)
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        noteObservedOutput(result)
-        store.addMessage({
+        noteObservedOutput(result, undefined, sessionId)
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: capManageToolResult(tu.name, result || `[${tu.name} returned no output]`),
@@ -1488,7 +1545,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         })
       } catch (e: any) {
         if (!isCurrent()) { cleanupStreamListeners(); return }
-        store.addMessage({
+        addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
           content: `[Error calling ${tu.name}: ${e.message ?? e}]`,
@@ -1500,7 +1557,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
 
   // Max turns reached - prompt user to continue
   if (turnCount >= maxTurns) {
-    store.addMessage({
+    addSessionMessage({
       id: `msg-${Date.now()}`,
       role: 'assistant',
       content: `已达到最大对话轮次限制（${maxTurns}轮）。点击"继续"或发送任意消息以继续。`,
@@ -1509,49 +1566,72 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   }
 
   cleanupStreamListeners()
-  store.isRunning = false
+  rt.isRunning = false
+  if (!rt.stopRequested) store.markSessionCompleted(sessionId)
   store.doSave()
+  } finally {
+    cleanupStreamListeners()
+    // Waiting for confirmation/question keeps the session running and its
+    // terminal locks held; every other exit releases them.
+    if (!rt.pendingCommand && !rt.pendingQuestion) {
+      rt.isRunning = false
+      try {
+        tabStore.releaseAILocks(sessionId)
+      } catch { /* ignore */ }
+    }
+  }
 }
 
-export async function continueAgent() {
+
+export async function continueAgent(): Promise<RunAgentResult | void> {
   const store = useAIStore()
+  const sessionId = store.currentSessionId
+  if (!sessionId || !store.hasSession(sessionId)) return
   const lastMsg = store.messages[store.messages.length - 1]
   if (lastMsg?.needsContinue) {
     store.messages.pop()
   }
-  await runAgent('')
+  return runAgent('', undefined, undefined, undefined, undefined, undefined, sessionId)
 }
 
-export async function approveTool(_messageId: string) {
+export async function approveTool(_messageId: string): Promise<RunAgentResult | void> {
   const store = useAIStore()
-  const cmd = store.pendingCommand
+  const sessionId = store.currentSessionId
+  if (!sessionId || !store.hasSession(sessionId)) return
+  const rt = store.getRuntime(sessionId)
+  const cmd = rt.pendingCommand
   if (!cmd) return
 
-  // A pending management tool needs no terminal; the session is a management one.
-  if (!isManageSession() && !hasActiveSession()) {
-    store.clearPendingCommand()
+  const manage = store.currentSession?.kind === 'manage'
+  if (!manage && !hasActiveSessionFor(sessionId)) {
+    store.clearPendingCommand(sessionId)
+    rt.isRunning = false
+    useTabStore().releaseAILocks(sessionId)
     return
   }
 
-  store.clearPendingCommand()
-  store.isRunning = true
-  store.status = 'executing'
+  const panelScope = manage ? [] : existingBoundPanelIds(sessionId)
+  const addSessionMessage = (msg: AIMessage): AIMessage => store.addMessage(msg, sessionId)
+  store.clearPendingCommand(sessionId)
+  store.resetStop(sessionId)
+  rt.isRunning = true
+  rt.status = 'executing'
 
   try {
     if (cmd.manageInput) {
       // A management tool the user approved (see manageAgent.ts).
       const result = await callRemoteMCPTool(cmd.toolName, cmd.manageInput)
-      noteObservedOutput(result)
-      store.addMessage({
+      noteObservedOutput(result, undefined, sessionId)
+      addSessionMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',
         content: capManageToolResult(cmd.toolName, result || `[${cmd.toolName} returned no output]`),
         tool_call_id: cmd.toolId
       })
     } else if (cmd.toolName === 'start_command') {
-      const result = await startCommand(cmd.command, cmd.panel)
-      noteObservedOutput(result.output, cmd.command)
-      store.addMessage({
+      const result = await startCommand(cmd.command, cmd.panel, panelScope)
+      noteObservedOutput(result.output, cmd.command, sessionId)
+      addSessionMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',
         content: capToolResult(result.output || '(command started)'),
@@ -1563,11 +1643,12 @@ export async function approveTool(_messageId: string) {
         cmd.timeout,
         cmd.headLines,
         cmd.tailLines,
-        () => store.stopRequested,
-        cmd.panel
+        () => rt.stopRequested || !store.hasSession(sessionId),
+        cmd.panel,
+        panelScope
       )
-      noteObservedOutput(result.output, cmd.command)
-      store.addMessage({
+      noteObservedOutput(result.output, cmd.command, sessionId)
+      addSessionMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',
         content: capToolResult(formatExecuteResult(result)),
@@ -1575,39 +1656,46 @@ export async function approveTool(_messageId: string) {
       })
     }
   } catch (e: any) {
-    store.addMessage({
+    addSessionMessage({
       id: `msg-${Date.now()}`,
       role: 'tool',
       content: `[Error executing command: ${e.message ?? e}]`,
       tool_call_id: cmd.toolId
     })
   }
-  await runAgent('')
+  rt.isRunning = false
+  return runAgent('', undefined, undefined, undefined, undefined, undefined, sessionId)
 }
 
 export function rejectTool(_messageId: string) {
   const store = useAIStore()
-  const cmd = store.pendingCommand
+  const sessionId = store.currentSessionId
+  if (!sessionId || !store.hasSession(sessionId)) return
+  const rt = store.getRuntime(sessionId)
+  const cmd = rt.pendingCommand
   if (!cmd) return
 
-  store.clearPendingCommand()
+  store.clearPendingCommand(sessionId)
 
   store.addMessage({
     id: `msg-${Date.now()}`,
     role: 'tool',
     content: 'User rejected this command.',
     tool_call_id: cmd.toolId
-  })
+  }, sessionId)
 
-  setTimeout(() => runAgent(''), 0)
+  setTimeout(() => runAgent('', undefined, undefined, undefined, undefined, undefined, sessionId), 0)
 }
 
 export function answerQuestion(selectedLabels: string[], customText?: string) {
   const store = useAIStore()
-  const q = store.pendingQuestion
+  const sessionId = store.currentSessionId
+  if (!sessionId || !store.hasSession(sessionId)) return
+  const rt = store.getRuntime(sessionId)
+  const q = rt.pendingQuestion
   if (!q) return
 
-  store.clearPendingQuestion()
+  store.clearPendingQuestion(sessionId)
 
   // Structured but model-readable: the answered question form is rebuilt in
   // the UI from this tool result, so the payload must stay parseable.
@@ -1621,24 +1709,27 @@ export function answerQuestion(selectedLabels: string[], customText?: string) {
     role: 'tool',
     content: answer,
     tool_call_id: q.toolId
-  })
+  }, sessionId)
 
-  setTimeout(() => runAgent(''), 0)
+  setTimeout(() => runAgent('', undefined, undefined, undefined, undefined, undefined, sessionId), 0)
 }
 
 export function dismissQuestion() {
   const store = useAIStore()
-  const q = store.pendingQuestion
+  const sessionId = store.currentSessionId
+  if (!sessionId || !store.hasSession(sessionId)) return
+  const rt = store.getRuntime(sessionId)
+  const q = rt.pendingQuestion
   if (!q) return
 
-  store.clearPendingQuestion()
+  store.clearPendingQuestion(sessionId)
 
   store.addMessage({
     id: `msg-${Date.now()}`,
     role: 'tool',
     content: 'User dismissed this question.',
     tool_call_id: q.toolId
-  })
+  }, sessionId)
 
-  setTimeout(() => runAgent(''), 0)
+  setTimeout(() => runAgent('', undefined, undefined, undefined, undefined, undefined, sessionId), 0)
 }

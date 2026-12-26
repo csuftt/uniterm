@@ -41,6 +41,7 @@ vi.mock('../services/attachments', () => ({
   formatBytes: (n: number) => String(n),
 }))
 vi.mock('../i18n', () => ({
+  t: (key: string) => key,
   useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh-CN' } }),
 }))
 
@@ -89,7 +90,8 @@ function block(root: Element) {
 
 // The store state of a turn that is streaming reasoning into `message`.
 function startThinking(store: ReturnType<typeof useAIStore>, ...messages: Message[]) {
-  store.messages = messages
+  if (!store.currentSession) store.createSession()
+  store.currentSession!.messages = messages
   store.isRunning = true
   store.status = 'thinking'
   store.thinkingStartedAt = Date.now()
@@ -122,7 +124,8 @@ describe('thought-process block', () => {
   it('is folded for a message whose thinking is already over', async () => {
     const store = useAIStore()
     const message = reactive(thinkingMessage({ thinkingDurationMs: 900 }))
-    store.messages = [message]
+    store.createSession()
+    store.currentSession!.messages = [message]
     const root = await mountMessage(message)
     expect(block(root).shown()).toBe(false)
   })

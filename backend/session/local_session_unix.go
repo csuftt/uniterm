@@ -123,6 +123,13 @@ func (s *LocalSession) ForegroundShell() string {
 	return strings.TrimSuffix(strings.ToLower(shellBasename(shell)), ".exe")
 }
 
+// ShellPath returns the shell executable path the session was started with.
+func (s *LocalSession) ShellPath() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.foregroundShell
+}
+
 func (s *LocalSession) Connect(config ConnectionConfig) error {
 	s.SetLogOnConnect(config.LogOnConnect)
 	s.setStatus(StatusConnecting)
@@ -462,7 +469,7 @@ func loginShellArgs(shellPath string) []string {
 }
 
 // ensureTerminalEnv guarantees the local shell starts with a usable terminal
-// environment: a UTF-8 locale and a valid TERM.
+// environment: a UTF-8 locale, a valid TERM, and a truecolor COLORTERM.
 //
 // When the app is launched from the macOS Finder/Dock (rather than a terminal),
 // it inherits no LANG/LC_* and no TERM. The PTY shell then runs in the C/POSIX
@@ -526,7 +533,7 @@ func ensureTerminalEnv(env []string, termOverride string) []string {
 	if runtime.GOOS == "android" && !hasPath {
 		cleaned = append(cleaned, "PATH=/system/bin:/system/xbin:/vendor/bin")
 	}
-	return cleaned
+	return ensureColorTermEnv(cleaned)
 }
 
 // preferredUTF8Locale returns a UTF-8 locale to use for the local shell,

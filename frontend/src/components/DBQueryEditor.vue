@@ -284,11 +284,8 @@
           <!-- ad-hoc queries only: browse paging signals truncation via the pager -->
           <span v-if="queryResult.hasMore && !browseMode" class="result-truncated">{{ t('db.resultTruncated') }}</span>
         </span>
-        <el-pagination
+        <SimplePagination
           v-if="browseMode"
-          size="small"
-          background
-          layout="sizes, prev, pager, next"
           :total="browsePageTotal"
           :page-size="pageSize"
           :current-page="page + 1"
@@ -414,6 +411,7 @@ import DBResultGrid from './DBResultGrid.vue'
 import DbClauseInput from './DbClauseInput.vue'
 import { fmtCellValue } from '../utils/dbCellValue'
 import { firstSqlStatement, hasMultipleStatements, isQuerySql } from '../utils/sqlStatements'
+import SimplePagination from './SimplePagination.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'

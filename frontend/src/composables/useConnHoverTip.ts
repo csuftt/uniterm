@@ -108,11 +108,15 @@ export function useConnHoverTip(options: { suppressedId?: Ref<string | null> } =
     return c.host
   })
   // Port gets its own row (issue #1717 #1); shell-type connections carry a
-  // meaningless 0, and Kafka/Pulsar's port is just the form default beside
-  // the real address.
+  // meaningless 0, Kafka/Pulsar's port is just the form default beside the
+  // real address, and URL-hosted types (webdav/s3/web) carry their port inside
+  // the URL (a leftover default like 22 would be misleading here).
+  const URL_HOSTED_TYPES = ['webdav', 's3', 'web']
   const tipPort = computed(() => {
     const c = tipConn.value
-    if (!c || c.type === 'kafka' || c.type === 'pulsar') return ''
+    if (!c) return ''
+    if (c.type === 'kafka' || c.type === 'pulsar') return ''
+    if (URL_HOSTED_TYPES.includes(c.type)) return ''
     return c.port ? String(c.port) : ''
   })
   const tipUser = computed(() => {

@@ -56,12 +56,15 @@
         <div
           v-if="groupStyle === 'accordion'"
           class="qc-group-header"
-          :class="{ 'drag-over': dragOverGroupId === group.id }"
+          :class="[groupDropClasses(group.id), { 'drag-over': dragOverGroupId === group.id }]"
+          draggable="true"
+          @dragstart.stop="onGroupDragStart($event, group)"
+          @dragend="onDragEnd"
           @click="toggleGroup(group.id)"
           @contextmenu.prevent="onGroupContextMenu($event, group)"
-          @dragover.prevent="onGroupDragOver($event, group.id)"
-          @dragleave="onGroupDragLeave(group.id)"
-          @drop.prevent="onGroupDrop(group.id, $event)"
+          @dragover="onGroupHeaderDragOver($event, group.id)"
+          @dragleave="onGroupHeaderDragLeave($event, group.id)"
+          @drop="onGroupHeaderDrop($event, group.id)"
         >
           <span class="qc-group-arrow">
             <el-icon size="0.875rem" v-if="expandedGroups.has(group.id)"><ChevronDown /></el-icon>
@@ -76,10 +79,14 @@
             v-for="cmd in store.getCommandsByGroup(group.id).filter(matchesSearch)"
             :key="cmd.id"
             class="qc-item"
-            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }]"
-            :title="isButtonMode ? cmd.command : undefined"
+            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }, commandDropClasses(cmd.id)]"
+            :title="isButtonMode ? displayCommand(cmd) : undefined"
             draggable="true"
             @dragstart="onCommandDragStart($event, cmd)"
+            @dragend="onDragEnd"
+            @dragover="onCommandDragOver($event, cmd)"
+            @dragleave="onCommandDragLeave($event, cmd.id)"
+            @drop="onCommandDrop($event, cmd)"
             @click="selectCommand(cmd.id)"
             @dblclick="runCommand(cmd)"
             @contextmenu.prevent="onCommandContextMenu($event, cmd)"
@@ -89,8 +96,7 @@
             <template v-if="!isButtonMode">
             <div class="qc-item-content">
               <div v-if="cmd.name" class="qc-item-name"><HighlightText :text="cmd.name" :query="searchQuery" /></div>
-              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="cmd.command" :query="searchQuery" /></div>
-            </div>
+              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="displayCommand(cmd)" :query="searchQuery" /></div>            </div>
             <div v-if="selectedId === cmd.id || hoveredId === cmd.id" class="qc-item-actions">
               <button class="btn btn-ghost btn-icon qc-action-btn run" @click.stop="runCommand(cmd)" :title="t('quickCommands.run')">
                 <Play :size="'1rem'" />
@@ -103,8 +109,7 @@
               </button>
             </div>
             </template>
-            <HighlightText v-else class="qc-chip-label" :text="cmd.name || cmd.command" :query="searchQuery" />
-          </div>
+            <HighlightText v-else class="qc-chip-label" :text="cmd.name || displayCommand(cmd)" :query="searchQuery" />          </div>
         </template>
       </template>
 
@@ -114,10 +119,14 @@
           v-for="cmd in store.getCommandsByGroup(undefined).filter(matchesSearch)"
           :key="cmd.id"
           class="qc-item"
-          :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode }]"
-          :title="isButtonMode ? cmd.command : undefined"
+          :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode }, commandDropClasses(cmd.id)]"
+          :title="isButtonMode ? displayCommand(cmd) : undefined"
           draggable="true"
           @dragstart="onCommandDragStart($event, cmd)"
+          @dragend="onDragEnd"
+          @dragover="onCommandDragOver($event, cmd)"
+          @dragleave="onCommandDragLeave($event, cmd.id)"
+          @drop="onCommandDrop($event, cmd)"
           @click="selectCommand(cmd.id)"
           @dblclick="runCommand(cmd)"
           @contextmenu.prevent="onCommandContextMenu($event, cmd)"
@@ -127,8 +136,7 @@
           <template v-if="!isButtonMode">
           <div class="qc-item-content">
             <div v-if="cmd.name" class="qc-item-name"><HighlightText :text="cmd.name" :query="searchQuery" /></div>
-            <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="cmd.command" :query="searchQuery" /></div>
-          </div>
+            <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="displayCommand(cmd)" :query="searchQuery" /></div>          </div>
           <div v-if="selectedId === cmd.id || hoveredId === cmd.id" class="qc-item-actions">
             <button class="btn btn-ghost btn-icon qc-action-btn run" @click.stop="runCommand(cmd)" :title="t('quickCommands.run')">
               <Play :size="'1rem'" />
@@ -141,8 +149,7 @@
             </button>
           </div>
           </template>
-          <HighlightText v-else class="qc-chip-label" :text="cmd.name || cmd.command" :query="searchQuery" />
-        </div>
+          <HighlightText v-else class="qc-chip-label" :text="cmd.name || displayCommand(cmd)" :query="searchQuery" />        </div>
       </template>
 
       <!-- Virtual (No Group) group - only when real groups exist -->
@@ -150,11 +157,11 @@
         <div
           v-if="groupStyle === 'accordion'"
           class="qc-group-header"
-          :class="{ 'drag-over': dragOverGroupId === '__ungrouped__' }"
+          :class="[{ 'drag-over': dragOverGroupId === '__ungrouped__' }]"
           @click="toggleGroup('__ungrouped__')"
-          @dragover.prevent="onGroupDragOver($event, '__ungrouped__')"
-          @dragleave="onGroupDragLeave('__ungrouped__')"
-          @drop.prevent="onGroupDrop('__ungrouped__', $event)"
+          @dragover="onGroupHeaderDragOver($event, '__ungrouped__')"
+          @dragleave="onGroupHeaderDragLeave($event, '__ungrouped__')"
+          @drop="onGroupHeaderDrop($event, '__ungrouped__')"
         >
           <span class="qc-group-arrow">
             <el-icon size="0.875rem" v-if="expandedGroups.has('__ungrouped__')"><ChevronDown /></el-icon>
@@ -167,10 +174,14 @@
             v-for="cmd in store.getCommandsByGroup(undefined).filter(matchesSearch)"
             :key="cmd.id"
             class="qc-item"
-            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }]"
-            :title="isButtonMode ? cmd.command : undefined"
+            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }, commandDropClasses(cmd.id)]"
+            :title="isButtonMode ? displayCommand(cmd) : undefined"
             draggable="true"
             @dragstart="onCommandDragStart($event, cmd)"
+            @dragend="onDragEnd"
+            @dragover="onCommandDragOver($event, cmd)"
+            @dragleave="onCommandDragLeave($event, cmd.id)"
+            @drop="onCommandDrop($event, cmd)"
             @click="selectCommand(cmd.id)"
             @dblclick="runCommand(cmd)"
             @contextmenu.prevent="onCommandContextMenu($event, cmd)"
@@ -180,8 +191,7 @@
             <template v-if="!isButtonMode">
             <div class="qc-item-content">
               <div v-if="cmd.name" class="qc-item-name"><HighlightText :text="cmd.name" :query="searchQuery" /></div>
-              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="cmd.command" :query="searchQuery" /></div>
-            </div>
+              <div class="qc-item-cmd" :class="{ 'qc-item-cmd-only': !cmd.name }"><HighlightText :text="displayCommand(cmd)" :query="searchQuery" /></div>            </div>
             <div v-if="selectedId === cmd.id || hoveredId === cmd.id" class="qc-item-actions">
               <button class="btn btn-ghost btn-icon qc-action-btn run" @click.stop="runCommand(cmd)" :title="t('quickCommands.run')">
                 <Play :size="'1rem'" />
@@ -194,8 +204,7 @@
               </button>
             </div>
             </template>
-            <HighlightText v-else class="qc-chip-label" :text="cmd.name || cmd.command" :query="searchQuery" />
-          </div>
+            <HighlightText v-else class="qc-chip-label" :text="cmd.name || displayCommand(cmd)" :query="searchQuery" />          </div>
         </template>
       </template>
 
@@ -261,6 +270,7 @@
       :initial-command="editingCmdCommand"
       :initial-group-id="editingCmdGroupId"
       :initial-remark="editingCmdRemark"
+      :initial-cursor-pos="editingCmdCursorPos"
     />
   </div>
 </template>
@@ -284,6 +294,7 @@ import { useI18n } from '../i18n'
 import { msg } from '../services/message'
 import { focusActivePanelTerminal } from '../composables/useFocusTerminal'
 import { writeClipboard } from '../composables/useClipboardWrite'
+import { buildPastePayload, formatCommandWithCursor } from '../utils/quickCommandCursor'
 import QuickCommandEditDialog from './QuickCommandEditDialog.vue'
 import HighlightText from './HighlightText.vue'
 import Menu from './Menu.vue'
@@ -380,6 +391,15 @@ function focusSearch() {
 defineExpose({ focusSearch })
 
 const dragOverGroupId = ref<string | null>(null)
+// Drag-and-drop state for reordering groups and commands. The dragged id is
+// tracked in component state because dataTransfer payloads are unreadable
+// during dragover.
+type DropPosition = 'before' | 'after'
+const draggingCommandId = ref<string | null>(null)
+const draggingGroupId = ref<string | null>(null)
+const groupDropIndicator = ref<{ id: string; position: DropPosition } | null>(null)
+const commandDropIndicator = ref<{ id: string; position: DropPosition } | null>(null)
+const isSearchActive = computed(() => searchQuery.value.trim().length > 0)
 
 // All expandable ids: group ids plus the "__ungrouped__" sentinel.
 function allExpandableIds(): string[] {
@@ -414,6 +434,7 @@ const editingCmdName = ref<string | undefined>(undefined)
 const editingCmdCommand = ref('')
 const editingCmdGroupId = ref<string | undefined>(undefined)
 const editingCmdRemark = ref<string | undefined>(undefined)
+const editingCmdCursorPos = ref<number | undefined>(undefined)
 
 onMounted(async () => {
   await store.load()
@@ -430,6 +451,12 @@ function toggleGroup(id: string) {
   if (expandedGroups.value.has(id)) expandedGroups.value.delete(id)
   else expandedGroups.value.add(id)
   persistCollapsedGroups()
+}
+
+// Display-only command text with the cursor marker rendered at its landing
+// spot; stored/copied/sent commands stay clean.
+function displayCommand(cmd: QuickCommand): string {
+  return formatCommandWithCursor(cmd.command, cmd.cursorPos)
 }
 
 function matchesSearch(cmd: QuickCommand): boolean {
@@ -533,8 +560,10 @@ async function sendCommand(cmd: QuickCommand, mode: 'run' | 'paste') {
   if (sids.length === 0) return
 
   for (const sid of sids) {
-    if (mode === 'paste') {
-      queuedSessionWrite(sid, cmd.command)
+    // A command with a cursor landing spot always pastes without executing,
+    // even from the run action: the user still has to fill the blank.
+    if (mode === 'paste' || cmd.cursorPos !== undefined) {
+      queuedSessionWrite(sid, buildPastePayload(cmd.command, cmd.cursorPos))
       continue
     }
     const text = cmd.command.replace(/\r\n?/g, '\n')
@@ -574,6 +603,7 @@ function editCommand(cmd: QuickCommand) {
   editingCmdCommand.value = cmd.command
   editingCmdGroupId.value = cmd.groupId
   editingCmdRemark.value = cmd.remark
+  editingCmdCursorPos.value = cmd.cursorPos
   editDialogVisible.value = true
   ctxMenuVisible.value = false
 }
@@ -591,6 +621,7 @@ function addCommand(groupId?: string) {
   editingCmdCommand.value = ''
   editingCmdGroupId.value = groupId
   editingCmdRemark.value = undefined
+  editingCmdCursorPos.value = undefined
   editDialogVisible.value = true
   ctxMenuVisible.value = false
 }
@@ -648,34 +679,142 @@ function doDeleteGroup(deleteCommands: boolean) {
 }
 
 // Drag and drop
+function clearDragState() {
+  draggingCommandId.value = null
+  draggingGroupId.value = null
+  dragOverGroupId.value = null
+  groupDropIndicator.value = null
+  commandDropIndicator.value = null
+}
+
+function onDragEnd() {
+  clearDragState()
+}
+
+function groupDropClasses(groupId: string) {
+  const ind = groupDropIndicator.value
+  if (!ind || ind.id !== groupId) return {}
+  return { 'drop-before': ind.position === 'before', 'drop-after': ind.position === 'after' }
+}
+
+function commandDropClasses(cmdId: string) {
+  const ind = commandDropIndicator.value
+  if (!ind || ind.id !== cmdId) return {}
+  return { 'drop-before': ind.position === 'before', 'drop-after': ind.position === 'after' }
+}
+
+function dropPosition(e: DragEvent, el: HTMLElement): DropPosition {
+  const rect = el.getBoundingClientRect()
+  // Chips wrap horizontally in button mode, so the split axis follows X.
+  if (isButtonMode.value) {
+    return e.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+  }
+  return e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+}
+
 function onCommandDragStart(e: DragEvent, cmd: QuickCommand) {
   if (!e.dataTransfer) return
+  draggingCommandId.value = cmd.id
   e.dataTransfer.setData('application/qc-id', cmd.id)
   e.dataTransfer.effectAllowed = 'move'
 }
 
-function onGroupDragOver(e: DragEvent, groupId: string) {
+function onGroupDragStart(e: DragEvent, group: QuickCommandGroup) {
+  if (!e.dataTransfer) return
+  draggingGroupId.value = group.id
+  e.dataTransfer.setData('application/qc-group-id', group.id)
+  e.dataTransfer.effectAllowed = 'move'
+}
+
+function onGroupHeaderDragOver(e: DragEvent, groupId: string) {
+  if (draggingGroupId.value) {
+    // Groups reorder among real groups only; the virtual ungrouped header and
+    // the dragged group itself are not drop targets.
+    if (groupId === '__ungrouped__' || groupId === draggingGroupId.value || isSearchActive.value) {
+      groupDropIndicator.value = null
+      return
+    }
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    dragOverGroupId.value = null
+    groupDropIndicator.value = { id: groupId, position: dropPosition(e, e.currentTarget as HTMLElement) }
+    return
+  }
+  if (draggingCommandId.value) {
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    groupDropIndicator.value = null
+    dragOverGroupId.value = groupId
+  }
+}
+
+function onGroupHeaderDragLeave(e: DragEvent, groupId: string) {
+  const related = e.relatedTarget as Node | null
+  if (related && (e.currentTarget as HTMLElement).contains(related)) return
+  if (dragOverGroupId.value === groupId) dragOverGroupId.value = null
+  if (groupDropIndicator.value?.id === groupId) groupDropIndicator.value = null
+}
+
+function onGroupHeaderDrop(e: DragEvent, groupId: string) {
+  if (draggingGroupId.value) {
+    e.preventDefault()
+    const srcId = draggingGroupId.value
+    const position = groupDropIndicator.value?.id === groupId
+      ? groupDropIndicator.value.position
+      : dropPosition(e, e.currentTarget as HTMLElement)
+    clearDragState()
+    if (groupId === '__ungrouped__' || groupId === srcId || isSearchActive.value) return
+    const rest = store.groups.filter(g => g.id !== srcId)
+    const idx = rest.findIndex(g => g.id === groupId)
+    if (idx < 0) return
+    const beforeId = position === 'before' ? groupId : rest[idx + 1]?.id
+    store.moveGroup(srcId, beforeId)
+    return
+  }
+  if (draggingCommandId.value) {
+    e.preventDefault()
+    const cmdId = draggingCommandId.value
+    clearDragState()
+    const targetGroupId = groupId === '__ungrouped__' ? undefined : groupId
+    store.moveCommand(cmdId, targetGroupId)
+  }
+}
+
+function onCommandDragOver(e: DragEvent, cmd: QuickCommand) {
+  // Reordering is disabled while a search filter hides part of the list: the
+  // visible neighbors would not match the real sort order.
+  if (!draggingCommandId.value || isSearchActive.value) return
+  if (cmd.id === draggingCommandId.value) {
+    commandDropIndicator.value = null
+    return
+  }
   e.preventDefault()
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-  dragOverGroupId.value = groupId
-}
-
-function onGroupDragLeave(groupId: string) {
-  if (dragOverGroupId.value === groupId) {
-    dragOverGroupId.value = null
-  }
-}
-
-async function onGroupDrop(groupId: string, e: DragEvent) {
-  e.preventDefault()
   dragOverGroupId.value = null
-  const cmdId = e.dataTransfer?.getData('application/qc-id')
-  if (!cmdId) return
-  const targetGroupId = groupId === '__ungrouped__' ? undefined : groupId
-  const cmd = store.commands.find(c => c.id === cmdId)
-  if (cmd) {
-    store.updateCommand(cmd.id, cmd.name, cmd.command, targetGroupId, cmd.remark)
-  }
+  commandDropIndicator.value = { id: cmd.id, position: dropPosition(e, e.currentTarget as HTMLElement) }
+}
+
+function onCommandDragLeave(e: DragEvent, cmdId: string) {
+  const related = e.relatedTarget as Node | null
+  if (related && (e.currentTarget as HTMLElement).contains(related)) return
+  if (commandDropIndicator.value?.id === cmdId) commandDropIndicator.value = null
+}
+
+function onCommandDrop(e: DragEvent, cmd: QuickCommand) {
+  if (!draggingCommandId.value || isSearchActive.value) return
+  e.preventDefault()
+  const srcId = draggingCommandId.value
+  const position = commandDropIndicator.value?.id === cmd.id
+    ? commandDropIndicator.value.position
+    : dropPosition(e, e.currentTarget as HTMLElement)
+  clearDragState()
+  if (cmd.id === srcId) return
+  const targetGroupId = cmd.groupId || undefined
+  const siblings = store.getCommandsByGroup(targetGroupId).filter(c => c.id !== srcId)
+  const idx = siblings.findIndex(c => c.id === cmd.id)
+  if (idx < 0) return
+  const beforeId = position === 'before' ? cmd.id : siblings[idx + 1]?.id
+  store.moveCommand(srcId, targetGroupId, beforeId)
 }
 
 // Search: in accordion mode expand all groups so matches are visible; in tab
@@ -828,6 +967,17 @@ watch(searchQuery, (q) => {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
+/* Insertion line shown while dragging a group or command to reorder. */
+.qc-group-header.drop-before,
+.qc-item.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.qc-group-header.drop-after,
+.qc-item.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
 .qc-group-arrow {
   display: inline-flex;
   align-items: center;
@@ -950,6 +1100,15 @@ watch(searchQuery, (q) => {
   margin: 0;
   padding: 0.125rem 0.5rem;
   cursor: pointer;
+}
+
+/* Chips wrap horizontally, so the insertion line sits on the left/right. */
+.qc-list.qc-buttons .qc-item.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.qc-list.qc-buttons .qc-item.drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
 }
 
 .qc-chip-label {

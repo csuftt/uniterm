@@ -2,7 +2,6 @@ package localsrv
 
 import (
 	"fmt"
-	"net"
 	"os"
 
 	"github.com/smallfz/libnfs-go/auth"
@@ -32,8 +31,8 @@ func (m *Manager) StartNFSServer(cfg NFSConfig) (string, error) {
 
 	b := backend.New(func() fs.FS { return mfs }, auth.Null)
 
-	addr := fmt.Sprintf(":%d", cfg.Port)
-	ln, err := net.Listen("tcp", addr)
+	addr := m.listenAddr(cfg.Port)
+	ln, err := listenTCP(ctx, "tcp", addr)
 	if err != nil {
 		m.finish(id)
 		return "", fmt.Errorf("failed to listen on TCP port %d: %w", cfg.Port, err)

@@ -44,6 +44,11 @@ const (
 
 	// RemoteOS value reported to the frontend when the marker matches.
 	remoteOSWindowsOpenSSH = "windows-openssh"
+
+	// RemoteOS value used when the probed remote is a macOS host (uname -s
+	// reports Darwin), where the Linux /proc- and GNU-tool based collectors do
+	// not apply.
+	remoteOSDarwin = "darwin"
 )
 
 type SSHSession struct {
@@ -331,6 +336,21 @@ func (s *SSHSession) SetOnDistroDetected(cb func(string)) {
 	s.onDistroDetected = cb
 }
 
+// HasConfirmedShell requires this channel's own PTY, not a shell name
+// inherited from a clone's source or an SSH server banner.
+func (s *SSHSession) HasConfirmedShell() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.connConfig.SSHDiscoveryOn() || s.status != StatusConnected || s.cwdTarget.pid == 0 {
+		return false
+	}
+	switch shellBasename(s.detectedShell) {
+	case "sh", "bash", "dash", "ash", "zsh", "ksh", "mksh", "fish", "csh", "tcsh":
+		return true
+	}
+	return false
+}
+
 // detectRemoteDistro refines the banner-based classification with an
 // /etc/os-release probe on the existing connection's exec channel — no new
 // handshake, never touches the interactive terminal. Runs async after attach;
@@ -339,7 +359,9 @@ func (s *SSHSession) detectRemoteDistro() {
 	s.mu.RLock()
 	ref, distro := s.clientRef, s.remoteDistro
 	s.mu.RUnlock()
-	if distro != "" || ref == nil {
+	// CLI-only appliances can drop the entire transport on exec, even with
+	// a generic SSH banner or a PTY running a vendor CLI.
+	if distro != "" || ref == nil || !s.HasConfirmedShell() {
 		return
 	}
 	select {
@@ -466,13 +488,14 @@ func (s *SSHSession) Connect(config ConnectionConfig) error {
 	addr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 	newConfig := func(challenge ssh.KeyboardInteractiveChallenge) sshClientConfigFactory {
 		return func() (*ssh.ClientConfig, func(), error) {
-			authMethods, cleanup, err := makeSSHAuthMethodsForAttempt(config, challenge)
+			authMethods, cleanup, authCallback, err := makeSSHAuthMethodsForAttemptWithCallback(config, challenge)
 			if err != nil {
 				return nil, nil, err
 			}
 			return &ssh.ClientConfig{
 				User:            config.User,
 				Auth:            authMethods,
+				AuthCallback:    authCallback,
 				Timeout:         30 * time.Second,
 				HostKeyCallback: HostKeyCallback(config.Host, strconv.Itoa(config.Port), s.id),
 			}, cleanup, nil
@@ -509,7 +532,7 @@ func (s *SSHSession) Connect(config ConnectionConfig) error {
 	}
 	// Distro/vendor classification from the same identification string — free
 	// and reliable for Windows and most network-device vendors. Generic
-	// banners stay empty here and get the async /etc/os-release probe below.
+	// banners may be refined after shell discovery.
 	if s.remoteOS == remoteOSWindowsOpenSSH {
 		s.remoteDistro = "windows"
 	} else {
@@ -518,6 +541,7 @@ func (s *SSHSession) Connect(config ConnectionConfig) error {
 
 	s.mu.Lock()
 	s.clientRef = newSSHClientRef(client)
+	s.clientRef.cwd.endpoint = cwdEndpointFor(config)
 	s.mu.Unlock()
 	if err := s.attach(client, config); err != nil {
 		// The dial path owns the whole client: a failed attach tears it down
@@ -528,7 +552,9 @@ func (s *SSHSession) Connect(config ConnectionConfig) error {
 		client.Close()
 		return err
 	}
-	go s.detectRemoteDistro()
+	if config.SSHDiscoveryOn() {
+		go s.detectRemoteDistro()
+	}
 	return nil
 }
 
@@ -546,6 +572,15 @@ func (s *SSHSession) attach(client *ssh.Client, config ConnectionConfig) error {
 
 	session, err := client.NewSession()
 	if err != nil {
+		// openChannel reports a bare io.EOF both when the mux was already
+		// closed and when the connection dropped while waiting for the reply.
+		// The real transport error lives in client.Wait(); log it so logs can
+		// distinguish a disconnect reason from a silent peer close.
+		if errors.Is(err, io.EOF) {
+			go func() {
+				log.Writef("ssh: transport closed before opening session: %v", client.Wait())
+			}()
+		}
 		s.setStatus(StatusError)
 		return fmt.Errorf("new session: %w", err)
 	}
@@ -660,6 +695,10 @@ func (s *SSHSession) attach(client *ssh.Client, config ConnectionConfig) error {
 	go s.readStderr()
 	go s.startKeepAlive()
 	go s.runPostLoginAutomation(config)
+
+	if !config.SSHDiscoveryOn() {
+		return nil
+	}
 
 	// A probe on this authenticated transport can identify sibling PTY
 	// processes. Bind before allowing another clone to start its shell.
@@ -1105,15 +1144,14 @@ func encodingByName(name string) encoding.Encoding {
 //  1. The server identification string exchanged at handshake
 //     ("SSH-2.0-<software>") classifies Windows OpenSSH and most
 //     network-device vendors with zero extra round-trips.
-//  2. Everything else falls back to a one-shot /etc/os-release probe on the
+//  2. Sessions with a discovered PTY can run a one-shot /etc/os-release probe on the
 //     existing connection's exec channel (runCwdExec) — no new handshake,
 //     never touches the interactive terminal. Vendor banner matches skip the
 //     probe entirely: it would fail and devices with AAA logging would emit
 //     one log entry per connect.
 //
 // Vendor banner rules follow the patterns catalogued by Nmap's
-// service-probe database and ssh-audit. Unknown OpenSSH/Dropbear banners
-// intentionally fall through to the os-release probe.
+// service-probe database and ssh-audit.
 
 const distroProbeTimeout = 8 * time.Second
 

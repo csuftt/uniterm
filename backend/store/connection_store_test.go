@@ -105,7 +105,6 @@ func TestConnectionStoreImportPlainRejectsGarbage(t *testing.T) {
 	}
 }
 
-
 func TestConnectionStoreDesktopRegions(t *testing.T) {
 	s := mustConnStore(t)
 	view := &session.DesktopView{
@@ -144,7 +143,6 @@ func TestConnectionStoreDesktopRegions(t *testing.T) {
 		t.Fatalf("region deletion did not persist: %+v", loaded.Connections[0].DesktopView)
 	}
 }
-
 
 func TestConnectionStoreDesktopPreferences(t *testing.T) {
 	for _, protocol := range []string{"vnc", "rdp", "spice"} {
@@ -193,7 +191,6 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 		})
 	}
 }
-
 
 // fakeLegacyKC is a LegacyPasswordSource keyed by connection ID, mimicking the
 // pre-enc:v1 keychain (conn/<id>) holding plaintext passwords. DeletePassword
@@ -341,7 +338,6 @@ func mustWriteConnections(t *testing.T, dir string, data session.ConnectionStore
 		t.Fatalf("writeJSONFile: %v", err)
 	}
 }
-
 
 // enc returns the fakeCipherStore encoding of pw (used to seed encrypted fields).
 func enc(pw string) string {
@@ -648,7 +644,6 @@ func TestConnectionStore_SaveSkipsUnchangedContent(t *testing.T) {
 	}
 }
 
-
 func TestConnectionTOTPVaultAndSync(t *testing.T) {
 	const secret = "JBSWY3DPEHPK3PXP"
 	a := mustConnStore(t)
@@ -712,5 +707,46 @@ func TestConnectionTOTPRefusesPlaintextWithoutVault(t *testing.T) {
 	data.Connections[0].TOTPSecret = "invalid!"
 	if err := s.Save(data); err == nil {
 		t.Fatal("saved invalid enabled secret")
+	}
+}
+
+// TestConnectionStoreEncryptsRecentlyDeletedSecrets pins the undo trash to
+// the same encrypted store as live connections: secrets in deleted configs
+// must never land in connections.json in plaintext.
+func TestConnectionStoreEncryptsRecentlyDeletedSecrets(t *testing.T) {
+	s := mustConnStore(t)
+	seed := session.ConnectionStoreData{
+		Groups:      []session.ConnectionGroup{},
+		Connections: []session.ConnectionConfig{},
+		RecentlyDeleted: []session.DeletedConnection{{
+			Config: session.ConnectionConfig{
+				ID: "c-deleted", Type: "ssh", AuthType: "keyText",
+				Password: "trash-pass", KeyContent: "trash-key", TOTPSecret: "trash-totp",
+			},
+			DeletedAt: 42,
+		}},
+	}
+	if err := s.Save(seed); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.configDir, storeFileName))
+	if err != nil {
+		t.Fatalf("read connections.json: %v", err)
+	}
+	for _, secret := range []string{"trash-pass", "trash-key", "trash-totp"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("deleted connection secret %q persisted in plaintext: %s", secret, raw)
+		}
+	}
+	got, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(got.RecentlyDeleted) != 1 {
+		t.Fatalf("recentlyDeleted lost: %+v", got.RecentlyDeleted)
+	}
+	c := got.RecentlyDeleted[0].Config
+	if c.ID != "c-deleted" || c.Password != "trash-pass" || c.KeyContent != "trash-key" || c.TOTPSecret != "trash-totp" {
+		t.Fatalf("deleted connection not round-tripped: %+v", c)
 	}
 }

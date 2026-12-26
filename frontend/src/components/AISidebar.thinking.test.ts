@@ -85,6 +85,8 @@ afterEach(() => {
 })
 
 function mountSidebar() {
+  const store = useAIStore()
+  if (!store.currentSession) store.createSession()
   root = document.createElement('div')
   document.body.appendChild(root)
   app = createApp(AISidebar)
@@ -96,6 +98,7 @@ function mountSidebar() {
 // message holds thinking and nothing else yet.
 function startThinking(id: string, thinking: string) {
   const store = useAIStore()
+  if (!store.currentSession) store.createSession()
   store.isRunning = true
   store.status = 'thinking'
   const message = store.addMessage({ id, role: 'assistant', content: '' })
@@ -121,7 +124,8 @@ describe('thought process in the transcript', () => {
 
   it('lists the round after a tool call the same way', async () => {
     const store = useAIStore()
-    store.messages = [
+    store.createSession()
+    store.currentSession!.messages = [
       { id: 'ask', role: 'user', content: '帮我看下容器连接有哪些', createdAt: 1 },
       {
         id: 'first', role: 'assistant', content: '', createdAt: 2,

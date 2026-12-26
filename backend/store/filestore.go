@@ -49,7 +49,10 @@ type SecretFile struct {
 // seed; pulsarToken holds the Pulsar cluster's JWT bearer token. All are
 // secrets regardless of auth type.
 var SecretFiles = []SecretFile{
-	{File: "connections.json", Paths: []string{"connections.*.password", "connections.*.keyContent", "connections.*.totpSecret", "connections.*.pulsarToken"}},
+	{File: "connections.json", Paths: []string{
+		"connections.*.password", "connections.*.keyContent", "connections.*.totpSecret", "connections.*.pulsarToken",
+		"recentlyDeleted.*.config.password", "recentlyDeleted.*.config.keyContent", "recentlyDeleted.*.config.totpSecret", "recentlyDeleted.*.config.pulsarToken",
+	}},
 	{File: "identities.json", Paths: []string{"identities.*.password", "identities.*.keyContent"}},
 	{File: "proxies.json", Paths: []string{"proxies.*.pass"}},
 	// tunnels.json: the upstream SOCKS proxy a tunnel may ride on carries its

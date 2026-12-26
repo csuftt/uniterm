@@ -90,8 +90,9 @@ func (s *ConnectionStore) save(data session.ConnectionStoreData, force bool) err
 	}
 
 	saveData := session.ConnectionStoreData{
-		Groups:      data.Groups,
-		Connections: connections,
+		Groups:          data.Groups,
+		Connections:     connections,
+		RecentlyDeleted: data.RecentlyDeleted,
 	}
 	// Shared Save envelope (filestore.go): hash-skip, encrypt, atomic write.
 	skip := s.lastSavedHash

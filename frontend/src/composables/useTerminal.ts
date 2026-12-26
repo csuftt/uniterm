@@ -378,12 +378,12 @@ export function getXtermTheme(name: string, customThemes?: CustomTerminalTheme[]
         background: '#1e1e1e', foreground: '#ececec', cursor: '#b4b4c0',
         selectionBackground: 'rgba(236,236,236,0.2)',
         black: '#1e1e1e', red: '#ff6060', green: '#0eb16c', yellow: '#dedc12',
-        blue: '#1296be', magenta: '#ff4dff', cyan: '#54ccef', white: '#cccccc',
+        blue: '#1296be', magenta: '#ff4dff', cyan: '#36ffff', white: '#cccccc',
         brightBlack: '#808080', brightRed: '#ff8080', brightGreen: '#18ed93',
         brightYellow: '#ffff36', brightBlue: '#1bbae9', brightMagenta: '#ff7dff',
         brightCyan: '#8eddf4', brightWhite: '#cccccc'
       }
-    // MobaXterm / GNOME Ubuntu terminal style (common built-in alternative)
+    // Ubuntu default (Tango palette on aubergine background)
     case 'mobaxterm-ubuntu':
       return {
         background: '#300a24', foreground: '#eeeeec', cursor: '#ffffff',

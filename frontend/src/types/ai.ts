@@ -83,12 +83,18 @@ export interface AIMessage {
   }
 }
 
+export type AISessionStatus = 'blank' | 'active' | 'running'
+
 export interface AISession {
   id: string
   name: string
   createdAt: number
   updatedAt: number
   messages: AIMessage[]
+  // Terminals associated with this conversation. The association survives
+  // after a run ends (and across restarts) so the next turn re-locks the same
+  // terminals; the runtime occupancy lock itself lives in tabStore.
+  boundPanelIds?: string[]
   contextSummary?: AIContextSummary
   // What the conversation drives. 'manage' is a management session: the AI
   // edits uniTerm's own configuration (see services/manageAgent.ts) with the

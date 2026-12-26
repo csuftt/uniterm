@@ -73,6 +73,20 @@ export const useConnectionStore = defineStore('connection', () => {
       }
       groups.value = loadedGroups
       connections.value = migrateLegacyDatabaseTypes((data.connections || []) as ConnectionConfig[])
+      recentlyDeleted.value = Array.isArray((data as any).recentlyDeleted)
+        ? ((data as any).recentlyDeleted as DeletedConnectionEntry[]).slice(0, TRASH_CAP)
+        : []
+      // One-time migration from the old plaintext localStorage trash. Move
+      // the records into the encrypted connection store and drop the local key.
+      const legacy = readLegacyTrash()
+      if (legacy.length) {
+        const seen = new Set(recentlyDeleted.value.map(e => `${e.config.id}|${e.deletedAt}`))
+        recentlyDeleted.value = [...recentlyDeleted.value, ...legacy.filter(e => !seen.has(`${e.config.id}|${e.deletedAt}`))]
+          .sort((a, b) => b.deletedAt - a.deletedAt)
+          .slice(0, TRASH_CAP)
+        try { localStorage.removeItem(TRASH_KEY) } catch { /* ignore */ }
+        await save()
+      }
     } catch (e) {
       console.error('Failed to load connections:', e)
     } finally {
@@ -84,7 +98,8 @@ export const useConnectionStore = defineStore('connection', () => {
     try {
       await SaveConnections({
         groups: groups.value,
-        connections: connections.value
+        connections: connections.value,
+        recentlyDeleted: recentlyDeleted.value,
       } as any)
       return true
     } catch (e) {
@@ -130,12 +145,12 @@ export const useConnectionStore = defineStore('connection', () => {
 
   // ── Recently-deleted (undo support) ──
   // Deleted connections land here (config + timestamp) so the delete can be
-  // undone from the toast or the "recently deleted" dialog. Persisted in
-  // localStorage so records survive a restart; capped at 50 entries.
+  // undone from the toast or the "recently deleted" dialog. Persisted in the
+  // encrypted connection store (never plaintext localStorage); capped at 50.
   const TRASH_KEY = 'uniterm.recentlyDeleted'
   const TRASH_CAP = 50
 
-  function loadRecentlyDeleted(): DeletedConnectionEntry[] {
+  function readLegacyTrash(): DeletedConnectionEntry[] {
     try {
       const raw = localStorage.getItem(TRASH_KEY)
       const list = raw ? JSON.parse(raw) : []
@@ -145,15 +160,7 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
-  const recentlyDeleted = ref<DeletedConnectionEntry[]>(loadRecentlyDeleted())
-
-  function persistRecentlyDeleted() {
-    try {
-      localStorage.setItem(TRASH_KEY, JSON.stringify(recentlyDeleted.value))
-    } catch {
-      // localStorage full/unavailable — the in-memory list still works.
-    }
-  }
+  const recentlyDeleted = ref<DeletedConnectionEntry[]>([])
 
   function recordDeletions(configs: ConnectionConfig[]) {
     if (!configs.length) return
@@ -162,45 +169,77 @@ export const useConnectionStore = defineStore('connection', () => {
       ...configs.map(c => ({ config: c, deletedAt: now })),
       ...recentlyDeleted.value,
     ].slice(0, TRASH_CAP)
-    persistRecentlyDeleted()
+  }
+
+  // Snapshot before a mutation so a failed backend save can roll back both the
+  // connection list and the undo trash (they must never diverge on disk).
+  function snapshotState() {
+    return {
+      connections: connections.value.map(c => ({ ...c })),
+      groups: groups.value.map(g => ({ ...g })),
+      deleted: recentlyDeleted.value.map(e => ({ ...e, config: { ...e.config } })),
+    }
+  }
+
+  function restoreState(snap: ReturnType<typeof snapshotState>) {
+    connections.value = snap.connections
+    groups.value = snap.groups
+    recentlyDeleted.value = snap.deleted
   }
 
   async function undoDelete(entries: DeletedConnectionEntry[]): Promise<number> {
     const existing = new Set(connections.value.map(c => c.id))
-    const restored = entries
-      .filter(e => !existing.has(e.config.id))
-      .map(e => {
-        const c = { ...e.config }
-        // The group may have been deleted after the connection was — drop
-        // the stale reference instead of resurrecting an orphan grouping.
-        if (c.groupId && !groups.value.some(g => g.id === c.groupId)) c.groupId = undefined
-        return c
-      })
+    const candidates = entries.filter(e => !existing.has(e.config.id))
+    const restored = candidates.map(e => {
+      const c = { ...e.config }
+      // The group may have been deleted after the connection was — drop
+      // the stale reference instead of resurrecting an orphan grouping.
+      if (c.groupId && !groups.value.some(g => g.id === c.groupId)) c.groupId = undefined
+      return c
+    })
     if (!restored.length) return 0
+    const snap = snapshotState()
     connections.value = [...connections.value, ...restored]
-    const ids = new Set(entries.map(e => e.config.id))
-    recentlyDeleted.value = recentlyDeleted.value.filter(e => !ids.has(e.config.id))
-    persistRecentlyDeleted()
-    await save()
+    const restoredIds = new Set(candidates.map(e => e.config.id))
+    recentlyDeleted.value = recentlyDeleted.value.filter(e => !restoredIds.has(e.config.id))
+    if (!(await save())) {
+      restoreState(snap)
+      return 0
+    }
     return restored.length
   }
 
-  function clearRecentlyDeleted() {
+  async function clearRecentlyDeleted(): Promise<boolean> {
+    const snap = snapshotState()
     recentlyDeleted.value = []
-    persistRecentlyDeleted()
+    if (!(await save())) {
+      restoreState(snap)
+      return false
+    }
+    return true
   }
 
   async function remove(id: string) {
+    const snap = snapshotState()
     recordDeletions(connections.value.filter(c => c.id === id))
     connections.value = connections.value.filter(c => c.id !== id)
-    await save()
+    if (!(await save())) {
+      restoreState(snap)
+      return false
+    }
+    return true
   }
 
   async function removeMany(ids: string[]) {
     const set = new Set(ids)
+    const snap = snapshotState()
     recordDeletions(connections.value.filter(c => set.has(c.id)))
     connections.value = connections.value.filter(c => !set.has(c.id))
-    await save()
+    if (!(await save())) {
+      restoreState(snap)
+      return false
+    }
+    return true
   }
 
   // ── Group CRUD ──
@@ -236,6 +275,7 @@ export const useConnectionStore = defineStore('connection', () => {
   async function deleteGroup(id: string, connAction: 'delete-connections' | 'move-out', childAction: 'move-up' | 'delete-all' = 'move-up') {
     const targetGroup = groups.value.find(g => g.id === id)
     const parentId = targetGroup?.parentId
+    const snap = snapshotState()
 
     // Handle child groups
     if (childAction === 'move-up') {
@@ -245,7 +285,8 @@ export const useConnectionStore = defineStore('connection', () => {
         }
       }
     } else {
-      // Cascade delete: collect all descendant group IDs
+      // Cascade delete: collect all descendant group IDs. Connections in
+      // every deleted group go to the undo trash as well.
       const toDelete = new Set<string>()
       function collectDescendants(gid: string) {
         for (const g of groups.value) {
@@ -257,13 +298,17 @@ export const useConnectionStore = defineStore('connection', () => {
       }
       toDelete.add(id)
       collectDescendants(id)
+      recordDeletions(connections.value.filter(c => !!c.groupId && toDelete.has(c.groupId)))
       connections.value = connections.value.filter(c => {
         const gid = c.groupId
         return !gid || !toDelete.has(gid)
       })
       groups.value = groups.value.filter(g => !toDelete.has(g.id))
-      await save()
-      return
+      if (!(await save())) {
+        restoreState(snap)
+        return false
+      }
+      return true
     }
 
     // Handle connections
@@ -278,7 +323,11 @@ export const useConnectionStore = defineStore('connection', () => {
       }
     }
     groups.value = groups.value.filter(g => g.id !== id)
-    await save()
+    if (!(await save())) {
+      restoreState(snap)
+      return false
+    }
+    return true
   }
 
   async function reparentGroup(groupId: string, newParentId: string | undefined) {
