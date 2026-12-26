@@ -181,7 +181,7 @@
             v-model:visible="importMenuVisible"
             align="end"
           >
-            <MenuItem @click="openCSVImport">CSV</MenuItem>
+            <MenuItem iconic :icon="Upload" @click="openCSVImport">CSV</MenuItem>
           </Menu>
           <button
             ref="exportBtnRef"
@@ -196,21 +196,23 @@
             v-model:visible="exportMenuVisible"
             align="end"
           >
-            <MenuItem @click="onExportResults('csv')">CSV</MenuItem>
-            <MenuItem @click="onExportResults('txt')">TXT</MenuItem>
-            <MenuItem @click="onExportResults('json')">JSON</MenuItem>
+            <MenuItem iconic :icon="Download" @click="onExportResults('csv')">CSV</MenuItem>
+            <MenuItem iconic :icon="Download" @click="onExportResults('txt')">TXT</MenuItem>
+            <MenuItem iconic :icon="Download" @click="onExportResults('json')">JSON</MenuItem>
             <!-- SQL INSERT/UPDATE need a source table (and its primary keys
                  when present) — table docs only, not query consoles. -->
             <template v-if="props.tableName">
               <MenuDivider />
-              <MenuItem @click="onExportResults('sql-insert')">SQL INSERT</MenuItem>
-              <MenuItem @click="onExportResults('sql-update')">SQL UPDATE</MenuItem>
+              <MenuItem iconic :icon="FileText" @click="onExportResults('sql-insert')">SQL INSERT</MenuItem>
+              <MenuItem iconic :icon="FileText" @click="onExportResults('sql-update')">SQL UPDATE</MenuItem>
             </template>
             <!-- Full-result export: streams all rows matching the applied
                  WHERE / ORDER BY directly to disk. -->
             <template v-if="canExportAll">
               <MenuDivider />
               <MenuItem
+                iconic
+                :icon="Download"
                 :class="{ 'export-all-busy': exportAllRunning }"
                 :title="t('db.exportAllHint')"
                 @click="onExportAllResults"
@@ -394,14 +396,14 @@
         </template>
       </el-dialog>
     <Menu ref="errorCopyMenuRef" v-model:visible="errorCopyMenuVisible">
-      <MenuItem @click="onErrorCopyMenu">{{ t('common.copy') }}</MenuItem>
+      <MenuItem iconic :icon="Copy" @click="onErrorCopyMenu">{{ t('common.copy') }}</MenuItem>
     </Menu>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, X } from '@lucide/vue'
+import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, ListFilter, X, Copy, FileText } from '@lucide/vue'
 import { isNarrowScreen, detectPlatformSync } from '../utils/platform'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
