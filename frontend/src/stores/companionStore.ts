@@ -57,10 +57,15 @@ export const useCompanionStore = defineStore('companion', () => {
   const entries = ref<Record<string, CompanionEntry>>({})
   const fileViewCache = ref<Record<string, FileViewCache>>({})
   const monitorViewCache = ref<Record<string, MonitorViewCache>>({})
-  // Per-files-panel "follow terminal path" flag (sidebar navigates when the
-  // terminal's shell reports a cwd change). Ephemeral by design: never
-  // persisted, resets with the session.
+  // Per-files-panel "follow terminal path" override (sidebar navigates when
+  // the terminal's shell reports a cwd change). Absence means "use the global
+  // followTerminalPath setting"; an explicit toggle in the sidebar records a
+  // per-panel override. Ephemeral by design: never persisted, resets with the
+  // session.
   const followPathByPanel = ref<Record<string, boolean>>({})
+  // Local/WSL terminal sessions that already confirmed cwd-hook injection.
+  // Keyed by terminal session so the sidebar can remount without re-asking.
+  const cwdHookRequested = new Set<string>()
   // Last cwd each terminal session reported (terminal:cwd, OSC 7). Recorded
   // globally — independent of the follow toggle and of the sidebar being
   // open — so enabling follow or opening an SFTP view can jump straight to
@@ -357,20 +362,29 @@ export const useCompanionStore = defineStore('companion', () => {
     }
   }
 
-  // Follow-terminal-path defaults: SSH companions ON (cwd polling is
-  // read-only, nothing is typed into the shell), WSL/local companions OFF —
-  // following them needs a prompt hook typed into the shell, which only
-  // happens on explicit opt-in with confirmation (issue #1388 keeps it out
-  // of session start). The record stores explicit overrides; absence means
-  // the per-type default.
-  function isFollowPathActive(panelId: string | null): boolean {
+  // Follow-terminal-path defaults to the global setting; an explicit sidebar
+  // toggle stores a per-panel override until the panel is disposed.
+  function isFollowPathEnabled(panelId: string | null | undefined): boolean {
     if (!panelId) return false
-    if (isLocalPanel(panelId)) return followPathByPanel.value[panelId] === true
-    return followPathByPanel.value[panelId] !== false
+    const override = followPathByPanel.value[panelId]
+    if (override !== undefined) return override
+    return settingsStore.settings.terminal.followTerminalPath ?? false
   }
+
+  function setFollowPath(panelId: string, enabled: boolean) {
+    followPathByPanel.value = { ...followPathByPanel.value, [panelId]: enabled }
+  }
+
   function toggleFollowPath(panelId: string) {
-    const next = !isFollowPathActive(panelId)
-    followPathByPanel.value = { ...followPathByPanel.value, [panelId]: next }
+    setFollowPath(panelId, !isFollowPathEnabled(panelId))
+  }
+
+  function isCwdHookRequested(sessionId: string): boolean {
+    return cwdHookRequested.has(sessionId)
+  }
+
+  function markCwdHookRequested(sessionId: string) {
+    cwdHookRequested.add(sessionId)
   }
 
   async function disposeForPanel(sshPanelId: string) {
@@ -384,7 +398,10 @@ export const useCompanionStore = defineStore('companion', () => {
     }
     delete followPathByPanel.value[sshPanelId]
     const owningSid = panelStore.getPanel(sshPanelId)?.sessionId
-    if (owningSid) delete sessionCwd.value[owningSid]
+    if (owningSid) {
+      cwdHookRequested.delete(owningSid)
+      delete sessionCwd.value[owningSid]
+    }
     if (!entry) return
     const sftpId = entry.sftpSessionId
     const monitorId = entry.monitorSessionId
@@ -434,7 +451,6 @@ export const useCompanionStore = defineStore('companion', () => {
     monitorWidth,
     entries,
     followPathByPanel,
-    isFollowPathActive,
     sessionCwd,
     recordSessionCwd,
     activeSshPanelId,
@@ -462,6 +478,10 @@ export const useCompanionStore = defineStore('companion', () => {
     setFileViewCache,
     getMonitorViewCache,
     setMonitorViewCache,
+    isFollowPathEnabled,
+    setFollowPath,
     toggleFollowPath,
+    isCwdHookRequested,
+    markCwdHookRequested,
   }
 })

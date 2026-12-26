@@ -4,8 +4,11 @@ import { Events } from '@wailsio/runtime'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => {} }) })
-  vi.stubGlobal('document', { createElement: () => ({}), documentElement: { dataset: {}, style: {} } })
-  vi.stubGlobal('localStorage', { setItem: () => {} })
+  vi.stubGlobal('document', {
+    createElement: () => ({}),
+    documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
+  })
+  vi.stubGlobal('localStorage', { setItem: () => {}, removeItem: () => {} })
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
 })
 vi.mock('@wailsio/runtime', () => ({ Events: { On: vi.fn(() => () => {}) } }))
@@ -174,5 +177,23 @@ describe('AI context preferences', () => {
     const listener = vi.mocked(Events.On).mock.calls.find(call => call[0] === 'store:ai:changed')![1]
     listener({ data: { models, maxTurns: 20, autoCompact: false, contextTokenBudget: 1000000, summaryModelId: 'b' } } as any)
     expect(store.ai).toMatchObject({ autoCompact: false, contextTokenBudget: 1000000, summaryModelId: 'b' })
+  })
+})
+
+describe('follow terminal path preference', () => {
+  it('defaults to disabled when the loaded settings omit the field', async () => {
+    const store = useSettingsStore()
+    await store.init()
+    expect(store.settings.terminal.followTerminalPath).toBe(false)
+  })
+
+  it('preserves an explicit enabled value from loaded settings', async () => {
+    vi.mocked(LoadSettings).mockResolvedValue({
+      ai: { maxTurns: 20, models: models.map(model => ({ ...model })) },
+      terminal: { followTerminalPath: true },
+    } as any)
+    const store = useSettingsStore()
+    await store.init()
+    expect(store.settings.terminal.followTerminalPath).toBe(true)
   })
 })

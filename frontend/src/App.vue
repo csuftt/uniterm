@@ -36,162 +36,162 @@
         />
         <div class="main-row">
           <div class="center-column">
-          <div class="tab-area" :class="{ frameless: tabAreaFrameless }">
-            <template v-if="activeTab">
-              <KeepAlive>
-                <TerminalTabContent
-                  v-if="activeTab.type === 'terminal'"
-                  :key="activeTab.id"
-                  :tab="activeTab"
-                  :mcp-session="!!tabStore.activeMcpTab"
-                  @close="closeTab"
-                />
-                <SettingsTabContent
-                  v-else-if="activeTab.type === 'settings'"
-                />
-                <ToolsTabContent
-                  v-else-if="activeTab.type === 'tools'"
-                />
-                <WorkspaceContent
-                  v-else-if="activeTab.type === 'workspace'"
-                  :tab="activeTab"
-                />
-                <FileTabContent
-                  v-else-if="activeTab.type === 'sftp'"
-                  :key="activeTab.id"
-                  :panel-id="activeTab.panelId"
-                />
-                <RDPTabContent
-                  v-else-if="activeTab.type === 'rdp'"
-                  :key="activeTab.id"
-                  :panel-id="activeTab.panelId"
-                  :config="getPanelConfig(activeTab.panelId)"
-                  :session-id="getPanelSessionId(activeTab.panelId)"
-                />
-                <VNCTabContent
-                  v-else-if="activeTab.type === 'vnc'"
-                  :key="activeTab.id"
-                  :panel-id="activeTab.panelId"
-                  :config="getPanelConfig(activeTab.panelId)"
-                  :session-id="getPanelSessionId(activeTab.panelId)"
-                />
-                <SPICETabContent
-                  v-else-if="activeTab.type === 'spice'"
-                  :key="activeTab.id"
-                  :panel-id="activeTab.panelId"
-                  :config="getPanelConfig(activeTab.panelId)"
-                  :session-id="getPanelSessionId(activeTab.panelId)"
-                />
-                <X11DesktopTabContent
-                  v-else-if="activeTab.type === 'x11-desktop'"
-                  :key="activeTab.id"
-                  :panel-id="activeTab.panelId"
-                  :config="getPanelConfig(activeTab.panelId)"
-                  :session-id="getPanelSessionId(activeTab.panelId)"
-                />
-                <!-- Browser tabs do NOT render here: see webBrowserTabs below. -->
-                <DBTabContent
-                  v-else-if="activeTab.type === 'database'"
-                  :key="activeTab.id"
-                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
-                  :connection-id="getPanelConfig(activeTab.panelId)?.id || ''"
-                  :host-name="getPanelConfig(activeTab.panelId)?.host || ''"
-                  :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
-                  :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
-                  :db-readonly="getPanelConfig(activeTab.panelId)?.dbReadonly ?? false"
-                />
-                <RedisTabContent
-                  v-else-if="activeTab.type === 'redis' || activeTab.type === 'valkey'"
-                  :key="activeTab.id"
-                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
-                  :key-separator="getPanelConfig(activeTab.panelId)?.redisKeySeparator ?? ''"
-                />
-                <MongoDBTabContent
-                  v-else-if="activeTab.type === 'mongodb'"
-                  :key="activeTab.id"
-                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
-                />
-                <ElasticsearchTabContent
-                  v-else-if="activeTab.type === 'elasticsearch' || activeTab.type === 'opensearch'"
-                  :key="activeTab.id"
-                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
-                />
-                <KafkaTabContent
-                  v-else-if="activeTab.type === 'kafka'"
-                  :key="activeTab.id"
-                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
-                />
-                <PulsarTabContent
-                  v-else-if="activeTab.type === 'pulsar'"
-                  :key="activeTab.id"
-                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
-                />
-                <MonitorTabContent
-                  v-else-if="activeTab.type === 'monitor'"
-                  :key="activeTab.id"
-                  :session-id="getPanelSessionId(activeTab.panelId) || ''"
-                />
-                <K8sTabContent
-                  v-else-if="activeTab.type === 'k8s'"
-                  :key="activeTab.id"
-                  :tab="activeTab"
-                  :connection="k8sConnectionForTab(activeTab)"
-                />
-                <ContainerTabContent
-                  v-else-if="activeTab.type === 'container'"
-                  :key="activeTab.id"
-                  :tab="activeTab"
-                />
-                <StartTabContent
-                  v-else-if="activeTab.type === 'start'"
-                  :key="activeTab.id"
-                  :tab="activeTab"
-                  @connect="onConnect"
-                  @connect-to-workspace="({ configs, workspaceId }: any) => { for (const c of configs) onConnect(c, undefined, undefined, true, workspaceId) }"
-                  @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)"
-                  @new-workspace="onNewWorkspace"
-                  @new-connection="onNewConnectionFromStart"
-                  @local-terminal="createLocalTerminalWithShell"
-                  @close-self="(tabId: string) => closeTab(tabId)"
-                  @edit-connection="onEditConnection"
-                  @change-group="onChangeGroupFromStart"
-                  @change-group-ids="onChangeGroupFromStartIds"
-                  @change-group-parent="onChangeGroupParentFromStart"
-                  @open-manage="openManage"
-                />
-                <ManagementTabContent
-                  v-else-if="activeTab.type === 'manage'"
-                  :key="activeTab.id"
-                  @new-connection="onNewConnectionFromStart"
-                  @open-settings="openSettings"
-                />
-              </KeepAlive>
-            </template>
-            <!-- Embedded browser tabs live OUTSIDE the KeepAlive switch.
-                 Detaching and re-inserting an iframe destroys its browsing
-                 context, so KeepAlive caching still reloads the page on every
-                 tab switch. Instead every open browser tab stays permanently
-                 mounted here and visibility is toggled with v-show — the iframe
-                 never moves in the DOM, so the page (and its login session)
-                 survives tab switches untouched. -->
-            <div
-              v-for="tab in webBrowserTabs"
-              :key="tab.id"
-              class="browser-tab-slot"
-              v-show="activeTab && activeTab.id === tab.id"
-            >
-              <BrowserTabContent
-                :panel-id="tab.panelId"
-                :config="getPanelConfig(tab.panelId)"
-              />
-            </div>
+      <div class="tab-area" :class="{ frameless: tabAreaFrameless }">
+        <template v-if="activeTab">
+          <KeepAlive>
+            <TerminalTabContent
+              v-if="activeTab.type === 'terminal'"
+              :key="activeTab.id"
+              :tab="activeTab"
+              @close="closeTab"
+            />
+            <SettingsTabContent
+              v-else-if="activeTab.type === 'settings'"
+            />
+            <ToolsTabContent
+              v-else-if="activeTab.type === 'tools'"
+            />
+            <WorkspaceContent
+              v-else-if="activeTab.type === 'workspace'"
+              :tab="activeTab"
+            />
+            <FileTabContent
+              v-else-if="activeTab.type === 'sftp'"
+              :key="activeTab.id"
+              :panel-id="activeTab.panelId"
+            />
+            <RDPTabContent
+              v-else-if="activeTab.type === 'rdp'"
+              :key="activeTab.id"
+              :panel-id="activeTab.panelId"
+              :config="getPanelConfig(activeTab.panelId)"
+              :session-id="getPanelSessionId(activeTab.panelId)"
+            />
+            <VNCTabContent
+              v-else-if="activeTab.type === 'vnc'"
+              :key="activeTab.id"
+              :panel-id="activeTab.panelId"
+              :config="getPanelConfig(activeTab.panelId)"
+              :session-id="getPanelSessionId(activeTab.panelId)"
+            />
+            <SPICETabContent
+              v-else-if="activeTab.type === 'spice'"
+              :key="activeTab.id"
+              :panel-id="activeTab.panelId"
+              :config="getPanelConfig(activeTab.panelId)"
+              :session-id="getPanelSessionId(activeTab.panelId)"
+            />
+            <X11DesktopTabContent
+              v-else-if="activeTab.type === 'x11-desktop'"
+              :key="activeTab.id"
+              :panel-id="activeTab.panelId"
+              :config="getPanelConfig(activeTab.panelId)"
+              :session-id="getPanelSessionId(activeTab.panelId)"
+            />
+            <!-- Browser tabs do NOT render here: see webBrowserTabs below. -->
+            <DBTabContent
+              v-else-if="activeTab.type === 'database'"
+              :key="activeTab.id"
+              :session-id="getPanelSessionId(activeTab.panelId) || ''"
+              :connection-id="getPanelConfig(activeTab.panelId)?.id || ''"
+              :host-name="getPanelConfig(activeTab.panelId)?.host || ''"
+              :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
+              :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
+              :db-readonly="getPanelConfig(activeTab.panelId)?.dbReadonly ?? false"
+            />
+            <RedisTabContent
+              v-else-if="activeTab.type === 'redis' || activeTab.type === 'valkey'"
+              :key="activeTab.id"
+              :session-id="getPanelSessionId(activeTab.panelId) || ''"
+              :key-separator="getPanelConfig(activeTab.panelId)?.redisKeySeparator ?? ''"
+            />
+            <MongoDBTabContent
+              v-else-if="activeTab.type === 'mongodb'"
+              :key="activeTab.id"
+              :session-id="getPanelSessionId(activeTab.panelId) || ''"
+            />
+            <ElasticsearchTabContent
+              v-else-if="activeTab.type === 'elasticsearch' || activeTab.type === 'opensearch'"
+              :key="activeTab.id"
+              :session-id="getPanelSessionId(activeTab.panelId) || ''"
+            />
+            <KafkaTabContent
+              v-else-if="activeTab.type === 'kafka'"
+              :key="activeTab.id"
+              :session-id="getPanelSessionId(activeTab.panelId) || ''"
+            />
+            <PulsarTabContent
+              v-else-if="activeTab.type === 'pulsar'"
+              :key="activeTab.id"
+              :session-id="getPanelSessionId(activeTab.panelId) || ''"
+            />
+            <MonitorTabContent
+              v-else-if="activeTab.type === 'monitor'"
+              :key="activeTab.id"
+              :session-id="getPanelSessionId(activeTab.panelId) || ''"
+            />
+            <K8sTabContent
+              v-else-if="activeTab.type === 'k8s'"
+              :key="activeTab.id"
+              :tab="activeTab"
+              :connection="k8sConnectionForTab(activeTab)"
+            />
+            <ContainerTabContent
+              v-else-if="activeTab.type === 'container'"
+              :key="activeTab.id"
+              :tab="activeTab"
+            />
+            <StartTabContent
+              v-else-if="activeTab.type === 'start'"
+              :key="activeTab.id"
+              :tab="activeTab"
+              @connect="onConnect"
+              @connect-to-workspace="({ configs, workspaceId }: any) => { for (const c of configs) onConnect(c, undefined, undefined, true, workspaceId) }"
+              @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)"
+              @new-workspace="onNewWorkspace"
+              @new-connection="onNewConnectionFromStart"
+              @local-terminal="createLocalTerminalWithShell"
+              @close-self="(tabId: string) => closeTab(tabId)"
+              @edit-connection="onEditConnection"
+              @change-group="onChangeGroupFromStart"
+              @change-group-ids="onChangeGroupFromStartIds"
+              @change-group-parent="onChangeGroupParentFromStart"
+              @open-manage="openManage"
+            />
+            <ManagementTabContent
+              v-else-if="activeTab.type === 'manage'"
+              :key="activeTab.id"
+              @new-connection="onNewConnectionFromStart"
+              @open-settings="openSettings"
+            />
+          </KeepAlive>
+        </template>
+        <!-- Embedded browser tabs live OUTSIDE the KeepAlive switch.
+             Detaching and re-inserting an iframe destroys its browsing
+             context, so KeepAlive caching still reloads the page on every
+             tab switch. Instead every open browser tab stays permanently
+             mounted here and visibility is toggled with v-show — the iframe
+             never moves in the DOM, so the page (and its login session)
+             survives tab switches untouched. -->
+        <div
+          v-for="tab in webBrowserTabs"
+          :key="tab.id"
+          class="browser-tab-slot"
+          v-show="activeTab && activeTab.id === tab.id"
+        >
+          <BrowserTabContent
+            :panel-id="tab.panelId"
+            :config="getPanelConfig(tab.panelId)"
+          />
+        </div>
+      </div>
+      <!-- Bottom + right docks: the same Sidebar shell as the left dock,
+           hosting the views docked there. Tab clicks route inside the shell
+           (active view + companion sessions); collapse hides the dock. -->
+      <Sidebar dock="bottom" body-id="bottom-panel-body" @collapse="uiLayout.setBottomPanelVisible(false)" />
           </div>
-          <!-- Bottom + right docks: the same Sidebar shell as the left dock,
-               hosting the views docked there. Tab clicks route inside the shell
-               (active view + companion sessions); collapse hides the dock. -->
-          <Sidebar dock="bottom" body-id="bottom-panel-body" @collapse="uiLayout.setBottomPanelVisible(false)" />
-          </div>
-          <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" />        </div>
+          <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" />
+        </div>
       </div>
     </div>
     <!-- Universal ＋ junctions: four-way grips wherever a vertical drag bar
@@ -224,6 +224,7 @@
     />
 
     <SyncConflictDialog />
+    <UpdateNotice />
     <UpdateDialog />
     <WorkspaceSaveDialog />
     <MultilinePasteDialog />
@@ -239,8 +240,7 @@
     <FirewallTabContent v-if="features.enabled('firewall')" v-model:visible="firewallVisible" />
     <LocalServices v-if="features.enabled('localServices')" v-model:visible="localServicesVisible" />
     <HostKeyChangedDialog />
-    <!-- Shared hover-details tooltip (connection sidebar, start page, tab
-         strip) — mounted once at the app root. -->
+    <!-- Single teleported connection hover tooltip for every view. -->
     <ConnHoverTip />
   </div>
   </el-config-provider>
@@ -271,6 +271,7 @@ import NetworkScanTabContent from './components/netscan/NetworkScanTabContent.vu
 import PacketCaptureTabContent from './components/packetcap/PacketCaptureTabContent.vue'
 import FirewallTabContent from './components/firewall/FirewallTabContent.vue'
 import HostKeyChangedDialog from './components/HostKeyChangedDialog.vue'
+import ConnHoverTip from './components/ConnHoverTip.vue'
 import LocalServices from './components/localsrv/LocalServices.vue'
 import WorkspaceContent from './components/WorkspaceContent.vue'
 import FileTabContent from './components/FileTabContent.vue'
@@ -292,12 +293,12 @@ import StartTabContent from './components/StartTabContent.vue'
 import ManagementTabContent from './components/ManagementTabContent.vue'
 import ConnectionForm from './components/ConnectionForm.vue'
 import SidebarPanels from './components/SidebarPanels.vue'
-import ConnHoverTip from './components/ConnHoverTip.vue'
 import SplitterCrossings from './components/SplitterCrossings.vue'
 import SyncConflictDialog from './components/SyncConflictDialog.vue'
 import WorkspaceSaveDialog from './components/WorkspaceSaveDialog.vue'
 import MultilinePasteDialog from './components/MultilinePasteDialog.vue'
 import UpdateDialog from './components/UpdateDialog.vue'
+import UpdateNotice from './components/UpdateNotice.vue'
 import DataDirDialog from './components/DataDirDialog.vue'
 import EncryptionModeDialog from './components/EncryptionModeDialog.vue'
 import CredentialUnlockDialog from './components/CredentialUnlockDialog.vue'
@@ -312,6 +313,7 @@ import { useConnectionStore } from './stores/connectionStore'
 import { useTabStore } from './stores/tabStore'
 import { usePanelStore } from './stores/panelStore'
 import { useSessionStore } from './stores/sessionStore'
+import { useMcpSessionStore } from './stores/mcpSessionStore'
 import { useAIStore } from './stores/aiStore'
 import { useCompanionStore } from './stores/companionStore'
 import { useSettingsStore } from './stores/settingsStore'
@@ -340,7 +342,7 @@ import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBa
 import { waitForTerminalSize } from './services/terminalManager'
 import { msg } from './services/message'
 import { unregisterTransferRoute } from './services/transferTaskCenter'
-import type { ConnectionConfig } from './types/session'
+import type { ConnectionConfig, SessionStatus } from './types/session'
 import type { PanelType } from './types/workspace'
 import { Application, Clipboard, Events } from '@wailsio/runtime'
 import { parseQuickConnect } from './utils/quickConnect'
@@ -414,6 +416,7 @@ const tabAreaFrameless = computed(() => {
 })
 const panelStore = usePanelStore()
 const sessionStore = useSessionStore()
+const mcpSessionStore = useMcpSessionStore()
 
 // ── Mobile key bar (app-level) ──
 // Soft keyboards lack Esc/Tab/arrows/Ctrl combos. The bar floats at the bottom
@@ -667,12 +670,13 @@ const mcpApprovalVisible = ref(false)
 const mcpApprovalRequest = ref<MCPApprovalRequest | null>(null)
 let unsubMcpApproval: (() => void) | null = null
 let unsubMcpSessionCreated: (() => void) | null = null
+let unsubMcpSessionStatus: (() => void) | null = null
 
-function onMcpApprovalResolve(approved: boolean, reason: string) {
+function onMcpApprovalResolve(approved: boolean, always: boolean, reason: string) {
   const req = mcpApprovalRequest.value
   mcpApprovalVisible.value = false
   mcpApprovalRequest.value = null
-  if (req) ResolveMCPApproval(req.id, approved, reason).catch(() => {})
+  if (req) ResolveMCPApproval(req.id, approved, always, reason).catch(() => {})
 }
 
 async function onMcpSessionCreated(payload: {
@@ -696,6 +700,20 @@ async function onMcpSessionCreated(payload: {
     if (!sessionStore.sessions.has(payload.sessionId)) sessionStore.initSession(payload.sessionId)
     const tab = tabStore.createMcpTab(panel.title, panel.id)
     panelStore.movePanelToTab(panel.id, tab.id)
+    const status = sessionStore.getStatus(payload.sessionId)
+    mcpSessionStore.onCreated({
+      sessionId: payload.sessionId,
+      tabId: tab.id,
+      name: title,
+      host: payload.host,
+      type: payload.type,
+      status
+    })
+    // A fast disconnect can beat the creation event. Reconcile here so the
+    // just-created hidden tab is reclaimed instead of leaking forever.
+    if (status === 'disconnected' || status === 'error') {
+      void autoCleanupMcpSession(payload.sessionId)
+    }
     return
   }
 
@@ -1173,6 +1191,17 @@ onMounted(async () => {
   unsubMcpSessionCreated = Events.On('mcp:session-created', (ev) => {
     void onMcpSessionCreated(ev.data)
   })
+  // Keep the MCP status view in sync with the authoritative backend state.
+  // Status can arrive before mcp:session-created; onCreated reconciles that
+  // case, so an unknown id here is simply not a tracked MCP session.
+  unsubMcpSessionStatus = Events.On('session:status', (ev) => {
+    const payload: { id?: string; status?: SessionStatus } = ev.data || {}
+    if (!payload.id || !payload.status) return
+    mcpSessionStore.onStatus(payload.id, payload.status)
+    if (payload.status === 'disconnected' || payload.status === 'error') {
+      void autoCleanupMcpSession(payload.id)
+    }
+  })
   // Remember every terminal session's last reported cwd (OSC 7) regardless of
   // the file sidebar's follow toggle — enabling follow or opening an SFTP view
   // jumps straight to this directory.
@@ -1511,6 +1540,7 @@ onUnmounted(() => {
   unsubDeepLink?.()
   unsubMcpApproval?.()
   unsubMcpSessionCreated?.()
+  unsubMcpSessionStatus?.()
   unsubTerminalCwd?.()
   settingsStore.dispose?.()
   connectionStore.dispose?.()
@@ -1594,7 +1624,6 @@ function openLocalServices() {
 }
 
 async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
-  if (tabStore.hideMcpTab(tabId)) return
   // Close session before removing panel to clean up Go-side resources
   const tab = tabStore.tabs.find(t => t.id === tabId)
   if (tab?.locked) return
@@ -1641,7 +1670,6 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
       }
     }
   }
-
   // Re-check after confirmation in case the tab was already closed while the dialog was open.
   const currentTab = tabStore.tabs.find(t => t.id === tabId)
   if (!currentTab || currentTab.locked) return
@@ -1675,7 +1703,8 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
     containerStore.close(currentTab.id)
   } else if (currentTab.type === 'workspace') {
     for (const pid of currentTab.panelIds) {
-      collectSession(pid)    }
+      collectSession(pid)
+    }
   } else if (
     currentTab.type === 'database' ||
     currentTab.type === 'redis' ||
@@ -1735,14 +1764,36 @@ async function disconnectMcpSession(tabId: string) {
     }
   }
   if (panelStore.getPanel(tab.panelId)?.sessionId !== sessionId || !tabStore.removeMcpTab(tabId)) return
-  if (sessionId) await CloseSession(sessionId).catch(() => {})
-  await companionStore.disposeForPanel(tab.panelId).catch(() => {})
+  await releaseMcpSession(tab.panelId, sessionId)
+}
+
+// Shared teardown for a background MCP session: close the backend session and
+// release its companion/transfer/panel state. The header status entry is
+// dropped explicitly so it cannot linger if no status event follows.
+async function releaseMcpSession(panelId: string, sessionId?: string | null) {
+  if (sessionId) {
+    mcpSessionStore.remove(sessionId)
+    await CloseSession(sessionId).catch(() => {})
+  }
+  await companionStore.disposeForPanel(panelId).catch(() => {})
   if (sessionId) {
     unregisterTransferRoute(sessionId)
     sessionStore.removeSession(sessionId)
   }
-  panelStore.removeTransferTasks(tab.panelId)
-  panelStore.removePanel(tab.panelId)
+  panelStore.removeTransferTasks(panelId)
+  panelStore.removePanel(panelId)
+}
+
+// A background MCP session is invisible once it disconnects: its tab has no
+// renderable output and the agent can no longer use it. Reclaim the panel and
+// buffered data automatically so the header status list cannot accumulate
+// dead entries. This mirrors the manual teardown without the confirm prompt.
+async function autoCleanupMcpSession(sessionId: string) {
+  const tab = [...tabStore.mcpTabs].find(t => panelStore.getPanel(t.panelId)?.sessionId === sessionId)
+  if (!tab) return
+  if (panelStore.getPanel(tab.panelId)?.sessionId !== sessionId) return
+  if (!tabStore.removeMcpTab(tab.id)) return
+  await releaseMcpSession(tab.panelId, sessionId)
 }
 
 // Batch close (close left/right/others). Consolidate the "has connected
@@ -1804,8 +1855,6 @@ function liveConnectionConfig(cfg: ConnectionConfig | null): ConnectionConfig | 
   if (!cfg?.id) return cfg
   return connectionStore.connections.find(c => c.id === cfg.id) ?? cfg
 }
-
-
 
 function getPanelSessionId(panelId: string): string | null {
   return panelStore.getPanel(panelId)?.sessionId || null
@@ -2317,28 +2366,6 @@ watch(
   z-index: 1;
 }
 
-/* Everything right of the left dock: the tab strip on top, and under it the
-   tab area (with the bottom dock) beside the right dock. */
-.main-column {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.main-row {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 0.25rem;
-}
-
-/* The left dock rises level with the tab strip; the row's padding still
-   keeps the gutter at its left and bottom. */
-.left-dock {
-  margin-top: 0.25rem;
-}
-
 .tab-area {
   flex: 1;
   display: flex;
@@ -2367,6 +2394,28 @@ watch(
   border: none;
   /* Keep the plain content floor here — only the gutter elements themselves
      are tinted chrome (see the per-view gutter rules) */
+}
+
+/* Everything right of the left dock: the tab strip on top, and under it the
+   tab area (with the bottom dock) beside the right dock. */
+.main-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.main-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0.25rem;
+}
+
+/* The left dock rises level with the tab strip; the row's padding still
+   keeps the gutter at its left and bottom. */
+.left-dock {
+  margin-top: 0.25rem;
 }
 
 /* Center column between the left sidebar and the AI sidebar: active tab

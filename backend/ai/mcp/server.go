@@ -84,8 +84,14 @@ type Env struct {
 	// OpenTerminal opens a saved terminal profile, or an ad hoc local/WSL terminal.
 	OpenTerminal func(connectionID, terminalType, shellPath string) (string, error)
 	// Approve surfaces a confirmation request to the user and waits for the
-	// verdict. err is non-nil on timeout/no-window.
-	Approve func(req ApprovalRequest) error
+	// verdict. remember is true when the user chose "always allow" (persist
+	// this decision in the in-memory approval cache). err is non-nil on
+	// denial, timeout or no-window.
+	Approve func(req ApprovalRequest) (remember bool, err error)
+	// ApprovalScope maps a session id to a stable per-connection key used to
+	// isolate the approval cache. Returns empty when the session is unknown,
+	// which disables caching for that call.
+	ApprovalScope func(sessionID string) string
 	// Audit appends one JSONL entry.
 	Audit func(entry AuditEntry)
 	// Policy returns the active approval policy.
@@ -95,6 +101,18 @@ type Env struct {
 	// take effect without a restart). "" = unknown token. When nil, the
 	// in-memory map from SetTokens is authoritative.
 	ResolveToken func(hash string) (name string)
+	// ResolveTokenInfo is the scope-aware variant of ResolveToken. When nil
+	// the server falls back to ResolveToken (name only) and the in-memory map.
+	ResolveTokenInfo func(hash string) TokenInfo
+	// AllowedHosts returns extra Host header values accepted while remote
+	// access is enabled (hostnames, case-insensitive; "*.example.com" matches
+	// subdomains). Loopback names and IP literals are always accepted. An
+	// empty list keeps the permissive remote behaviour.
+	AllowedHosts func() []string
+	// AllowedOrigins lists extra browser Origin values accepted in addition
+	// to same-origin requests (scheme + host, e.g. "http://localhost:3000").
+	// Entries with a path or wildcard are ignored.
+	AllowedOrigins func() []string
 	// FileSession resolves a live session id to its companion file-transfer
 	// executor (created lazily per the connection's file protocol); an
 	// error when the session is gone, not SSH, or the transfer session
@@ -208,32 +226,62 @@ const (
 	RiskDangerous
 )
 
+// Approval request kinds. The frontend renders a distinct dialog for each:
+// "connect" is a trust-establishing action, "exec" is a one-off command.
+const (
+	ApprovalKindConnect = "connect"
+	ApprovalKindExec    = "exec"
+)
+
+// ApprovalTarget is the safe, structured detail of the connection an agent
+// wants to open. It mirrors ConnectionSummary and never carries credentials.
+type ApprovalTarget struct {
+	Name string `json:"name"`
+	Type string `json:"type,omitempty"`
+	Host string `json:"host,omitempty"`
+	Port int    `json:"port,omitempty"`
+	User string `json:"user,omitempty"`
+}
+
 // ApprovalRequest is one confirmation dialog.
 type ApprovalRequest struct {
-	ID         string `json:"id"`
-	Client     string `json:"client"` // token name of the calling agent
-	Connection string `json:"connection"`
-	Command    string `json:"command"`
-	Cwd        string `json:"cwd,omitempty"`
+	ID         string          `json:"id"`
+	Kind       string          `json:"kind"`   // ApprovalKindConnect or ApprovalKindExec
+	Client     string          `json:"client"` // token name of the calling agent
+	Connection string          `json:"connection"`
+	Command    string          `json:"command"`
+	Target     *ApprovalTarget `json:"target,omitempty"`
+	Cwd        string          `json:"cwd,omitempty"`
 	// Purpose is the agent's own explanation of why it wants to run this.
 	// It is informational only — the risk class below is always computed
 	// locally from the command, never from this text.
-	Purpose    string `json:"purpose,omitempty"`
-	Risk       string `json:"risk,omitempty"` // read | write | dangerous; empty for connect
-	Timeout    int    `json:"timeout"`
-	CreatedAt  int64  `json:"createdAt"`
+	Purpose   string `json:"purpose,omitempty"`
+	Risk      string `json:"risk,omitempty"` // read | write | dangerous; empty for connect
+	Timeout   int    `json:"timeout"`
+	CreatedAt int64  `json:"createdAt"`
+	// Cacheable tells the UI whether an "always allow" choice can be honored.
+	// Dangerous commands are never cacheable, so the option is hidden.
+	Cacheable bool `json:"cacheable"`
 }
 
 // AuditEntry is one JSONL line in mcp-audit.log.
 type AuditEntry struct {
-	Time     string `json:"time"`
-	Token    string `json:"token"`
-	Tool     string `json:"tool"`
-	Session  string `json:"session,omitempty"`
-	Command  string `json:"command,omitempty"`
-	ExitCode int    `json:"exitCode,omitempty"`
-	Approved *bool  `json:"approved,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Time       string `json:"time"`
+	Token      string `json:"token"`
+	Tool       string `json:"tool"`
+	Kind       string `json:"kind,omitempty"`
+	Connection string `json:"connection,omitempty"`
+	Session    string `json:"session,omitempty"`
+	Command    string `json:"command,omitempty"`
+	ExitCode   int    `json:"exitCode,omitempty"`
+	Approved   *bool  `json:"approved,omitempty"`
+	// Source distinguishes a user decision from a cache hit ("cache").
+	Source string `json:"source,omitempty"`
+	Error  string `json:"error,omitempty"`
+	// Request origin metadata (loopback peer or forwarded client address and
+	// the client's User-Agent) kept for auditing remote access.
+	RemoteAddr string `json:"remoteAddr,omitempty"`
+	UserAgent  string `json:"userAgent,omitempty"`
 }
 
 // Server is the uniTerm MCP server: HTTP listener + SDK server + token auth.
@@ -248,7 +296,9 @@ type Server struct {
 	mu      sync.Mutex
 	tokens  map[string]TokenInfo // keyed by sha256(token)
 	handler *mcp.StreamableHTTPHandler
-	ln      net.Listener
+	// lns holds every active listener: loopback locals bind 127.0.0.1 and
+	// (when IPv6 is available) ::1; remote binds 0.0.0.0 and (when available) ::.
+	lns     []net.Listener
 	httpSrv *http.Server
 	port    int
 	started bool
@@ -256,12 +306,65 @@ type Server struct {
 	// uniterm_exec_result poll path (keyed by bg- jobId).
 	finishedBg       map[string]finishedBackground
 	foregroundOutput map[string]terminalOutputOptions
+	// lastErr holds the most recent listener start failure so the settings UI
+	// can show why the endpoint is down (port in use, permission, ...).
+	lastErr string
+
+	// approvalCache remembers "always allow" decisions in memory only.
+	// Keyed by client + connection scope + operation identity + risk + policy;
+	// every component must match for a hit so a decision never leaks to
+	// another client, another connection, another tool or a stricter policy.
+	approvalCache map[approvalCacheKey]time.Time
 }
+
+// approvalCacheOp identifies an approved operation independently of the
+// human-readable dialog text. kind names the tool/execution mode and args is
+// an unambiguous encoding of the operation's inputs.
+type approvalCacheOp struct {
+	kind string
+	args string
+}
+
+// approvalCacheKey is the exact identity of a remembered decision.
+type approvalCacheKey struct {
+	client string
+	scope  string
+	op     approvalCacheOp
+	risk   RiskClass
+	policy Policy
+}
+
+const (
+	// ApprovalCacheTTL bounds how long an "always allow" decision is honored.
+	ApprovalCacheTTL = 24 * time.Hour
+	// ApprovalCacheMax caps the number of remembered commands per process.
+	ApprovalCacheMax = 256
+)
 
 // TokenInfo is the stored form of one client token.
 type TokenInfo struct {
 	Name  string `json:"name"`
 	Scope string `json:"scope,omitempty"`
+}
+
+// Token scopes restrict what an MCP client token may call. An empty scope
+// (or "full") allows every tool; "read" allows read-only tools only.
+const (
+	TokenScopeFull = "full"
+	TokenScopeRead = "read"
+)
+
+// NormalizeTokenScope canonicalises a scope value. ok is false for unknown
+// scopes so callers can fail closed instead of silently granting full access.
+func NormalizeTokenScope(scope string) (normalized string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "", TokenScopeFull:
+		return "", true
+	case TokenScopeRead:
+		return TokenScopeRead, true
+	default:
+		return "", false
+	}
 }
 
 // NewServer builds a server (not yet listening).
@@ -281,6 +384,36 @@ func (s *Server) Running() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.started
+}
+
+// LastError reports the most recent start failure, or "" when the listener
+// is running or never failed to start.
+func (s *Server) LastError() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastErr
+}
+
+// AllowRemote reports whether the running listener accepts non-loopback
+// peers (bound to all interfaces).
+func (s *Server) AllowRemote() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.started && s.allowRemote
+}
+
+// BindHost reports the host the listener is bound to ("127.0.0.1" or
+// "0.0.0.0"), or "" while the endpoint is not running.
+func (s *Server) BindHost() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		return ""
+	}
+	if s.allowRemote {
+		return "0.0.0.0"
+	}
+	return "127.0.0.1"
 }
 
 // SetTokens replaces the token set (called when settings change).
@@ -315,12 +448,11 @@ func (s *Server) Start(port int, allowRemote bool) error {
 		return srv
 	}, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: allowRemote})
 
-	host := "127.0.0.1"
-	if allowRemote {
-		host = "0.0.0.0"
-	}
-	ln, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
+	lns, err := listenMCP(port, allowRemote)
 	if err != nil {
+		s.mu.Lock()
+		s.lastErr = err.Error()
+		s.mu.Unlock()
 		return fmt.Errorf("mcp: listen: %w", err)
 	}
 	mux := http.NewServeMux()
@@ -329,24 +461,66 @@ func (s *Server) Start(port int, allowRemote bool) error {
 
 	s.mu.Lock()
 	s.handler = handler
-	s.ln = ln
+	s.lns = lns
 	s.httpSrv = httpSrv
-	s.port = ln.Addr().(*net.TCPAddr).Port
+	s.port = lns[0].Addr().(*net.TCPAddr).Port
 	s.listenPort = port
 	s.allowRemote = allowRemote
 	s.started = true
+	s.lastErr = ""
 	s.mu.Unlock()
 
-	go func() {
-		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Writef("mcp: serve: %v", err)
-		}
-	}()
-	log.Writef("mcp: server listening on %s", ln.Addr())
+	for _, ln := range lns {
+		ln := ln
+		go func() {
+			if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+				log.Writef("mcp: serve %s: %v", ln.Addr(), err)
+			}
+		}()
+		log.Writef("mcp: server listening on %s", ln.Addr())
+	}
 	return nil
 }
 
-// Stop tears the listener down.
+// listenMCP binds the endpoint's listener set. Local mode binds IPv4 loopback
+// and, when the host supports IPv6, IPv6 loopback on the same port so
+// `localhost` works over either family. Remote mode binds all IPv4 interfaces
+// plus, when available, all IPv6 interfaces (as a separate tcp6 socket, so a
+// host with net.ipv6.bindv6only=1 still serves both). IPv6 listener failures
+// are non-fatal: an IPv4-only host still gets a working endpoint.
+func listenMCP(port int, allowRemote bool) ([]net.Listener, error) {
+	portStr := strconv.Itoa(port)
+	primaryHost, secondaryHost, primaryNet, secondaryNet := "127.0.0.1", "::1", "tcp4", "tcp6"
+	if allowRemote {
+		primaryHost, secondaryHost = "0.0.0.0", "::"
+	}
+	first, err := net.Listen(primaryNet, net.JoinHostPort(primaryHost, portStr))
+	if err != nil {
+		return nil, err
+	}
+	actualPort := first.Addr().(*net.TCPAddr).Port
+	lns := []net.Listener{first}
+	if second, err2 := net.Listen(secondaryNet, net.JoinHostPort(secondaryHost, strconv.Itoa(actualPort))); err2 == nil {
+		lns = append(lns, second)
+	}
+	return lns, nil
+}
+
+// BindHosts reports the host part of every active listener (empty while
+// stopped). Useful for diagnostics and tests.
+func (s *Server) BindHosts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hosts := make([]string, 0, len(s.lns))
+	for _, ln := range s.lns {
+		if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+			hosts = append(hosts, addr.IP.String())
+		}
+	}
+	return hosts
+}
+
+// Stop tears the listeners down.
 func (s *Server) Stop() {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
@@ -357,20 +531,62 @@ func (s *Server) Stop() {
 func (s *Server) stop() {
 	s.mu.Lock()
 	httpSrv := s.httpSrv
+	lns := s.lns
 	s.httpSrv = nil
-	s.ln = nil
+	s.lns = nil
 	s.handler = nil
 	s.port = 0
 	s.started = false
+	s.lastErr = ""
 	s.mu.Unlock()
 	if httpSrv != nil {
 		_ = httpSrv.Close()
+	}
+	for _, ln := range lns {
+		_ = ln.Close()
 	}
 }
 
 // tokenNameContextKey carries the resolved token name from the auth
 // middleware into tool handlers (the SDK passes req.Context() through).
 type tokenNameContextKey struct{}
+
+// tokenScopeContextKey carries the resolved token scope alongside the name.
+type tokenScopeContextKey struct{}
+
+// requestMeta carries connection metadata from authMiddleware to audit
+// writers. RemoteAddr is the TCP peer (loopback unless a tunnel forwards the
+// TCP connection, in which case it is the forwarder); UserAgent is clipped.
+type requestMeta struct {
+	RemoteAddr string
+	UserAgent  string
+}
+
+type requestMetaContextKey struct{}
+
+// requestMetaFromContext returns the peer metadata injected by
+// authMiddleware, or the zero value for direct handler tests.
+func requestMetaFromContext(ctx context.Context) requestMeta {
+	if ctx == nil {
+		return requestMeta{}
+	}
+	if meta, ok := ctx.Value(requestMetaContextKey{}).(requestMeta); ok {
+		return meta
+	}
+	return requestMeta{}
+}
+
+// clipMeta bounds an untrusted header/value before it reaches the audit log.
+func clipMeta(s string, maxRunes int) string {
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes])
+}
 
 // recoverMiddleware turns any unexpected panic inside an MCP request handler
 // into a JSON-RPC error instead of crashing the whole uniTerm process. The
@@ -399,32 +615,74 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Validate browser origins on every method, including GET streams.
 		// CLI clients and SSH forwarding normally send no Origin header.
-		if !validRequestOrigin(r) {
+		if !validRequestOrigin(r, s.allowedOrigins()...) {
 			http.Error(w, "Forbidden: invalid Origin header", http.StatusForbidden)
 			return
 		}
 		token := bearerToken(r)
 		key := HashToken(token)
-		name := ""
-		if s.env.ResolveToken != nil {
-			name = s.env.ResolveToken(key)
+		var info TokenInfo
+		if s.env.ResolveTokenInfo != nil {
+			info = s.env.ResolveTokenInfo(key)
+		} else if s.env.ResolveToken != nil {
+			info.Name = s.env.ResolveToken(key)
 		}
-		if name == "" {
+		if info.Name == "" {
 			s.mu.Lock()
-			info, ok := s.tokens[key]
+			entry, ok := s.tokens[key]
 			s.mu.Unlock()
 			if !ok {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="uniterm"`)
 				http.Error(w, "invalid or missing token", http.StatusUnauthorized)
 				return
 			}
-			name = info.Name
+			info = entry
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenNameContextKey{}, name)))
+		// Host allowlisting runs after authentication so unauthenticated
+		// probes still get 401 (matching the previous SDK-only behaviour).
+		if !validRequestHost(r, s.allowRemoteEnabled(), s.allowedHosts()) {
+			http.Error(w, "Forbidden: invalid Host header", http.StatusForbidden)
+			return
+		}
+		ctx := context.WithValue(r.Context(), tokenNameContextKey{}, info.Name)
+		ctx = context.WithValue(ctx, tokenScopeContextKey{}, info.Scope)
+		ctx = context.WithValue(ctx, requestMetaContextKey{}, requestMeta{
+			RemoteAddr: clipMeta(r.RemoteAddr, 128),
+			UserAgent:  clipMeta(r.UserAgent(), 256),
+		})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func validRequestOrigin(r *http.Request) bool {
+// allowedOrigins returns the configured extra Origin allowlist (nil when unset).
+func (s *Server) allowedOrigins() []string {
+	if s.env.AllowedOrigins == nil {
+		return nil
+	}
+	return s.env.AllowedOrigins()
+}
+
+// allowRemoteEnabled reports whether the current listener opted into remote
+// access (reads the field under the state mutex).
+func (s *Server) allowRemoteEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.allowRemote
+}
+
+// allowedHosts returns the configured host allowlist (nil when unset).
+func (s *Server) allowedHosts() []string {
+	if s.env.AllowedHosts == nil {
+		return nil
+	}
+	return s.env.AllowedHosts()
+}
+
+// validRequestOrigin accepts requests with no Origin header (CLI clients),
+// same-origin browser requests, and origins explicitly listed in the optional
+// allowlist (scheme + host exact match). Requests carrying multiple origins,
+// credentials, a path/query or an unknown origin are rejected.
+func validRequestOrigin(r *http.Request, allowedOrigins ...string) bool {
 	origins := r.Header.Values("Origin")
 	if len(origins) == 0 {
 		return true
@@ -433,12 +691,141 @@ func validRequestOrigin(r *http.Request) bool {
 		return false
 	}
 	origin, err := url.Parse(origins[0])
+	if err != nil || origin.Scheme == "" || origin.Host == "" {
+		return false
+	}
+	if origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
+		return false
+	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	return err == nil && origin.Scheme == scheme && strings.EqualFold(origin.Host, r.Host) &&
-		origin.User == nil && origin.Path == "" && origin.RawQuery == "" && !origin.ForceQuery && origin.Fragment == ""
+	if origin.Scheme == scheme && strings.EqualFold(origin.Host, r.Host) {
+		return true
+	}
+	for _, entry := range allowedOrigins {
+		if originMatchesAllowlist(origin, entry) {
+			return true
+		}
+	}
+	return false
+}
+
+// validRequestHost validates the Host header. Loopback names and IP literals
+// are always accepted; hostnames require remote access enabled and, when an
+// allowlist is configured, must match it (exact or "*.suffix"). An empty
+// allowlist in remote mode keeps the previous permissive behaviour.
+func validRequestHost(r *http.Request, allowRemote bool, allowed []string) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() {
+			return true
+		}
+		return allowRemote
+	}
+	if !allowRemote {
+		return false
+	}
+	if len(allowed) == 0 {
+		return true
+	}
+	for _, entry := range allowed {
+		pattern := normalizeHostPattern(entry)
+		if pattern == "" {
+			continue
+		}
+		if pattern == host {
+			return true
+		}
+		if strings.HasPrefix(pattern, "*.") {
+			suffix := pattern[1:] // ".example.com"
+			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// normalizeHostPattern canonicalises one allowlist entry: trims whitespace,
+// drops an accidental scheme/path/port, lowercases, and strips IPv6 brackets.
+func normalizeHostPattern(entry string) string {
+	e := strings.TrimSpace(entry)
+	if e == "" {
+		return ""
+	}
+	if strings.Contains(e, "://") {
+		u, err := url.Parse(e)
+		if err != nil {
+			return ""
+		}
+		e = u.Host
+	}
+	if h, _, err := net.SplitHostPort(e); err == nil {
+		e = h
+	}
+	e = strings.TrimSuffix(strings.TrimPrefix(e, "["), "]")
+	e = strings.ToLower(strings.TrimSuffix(e, "."))
+	return e
+}
+
+// tokenScopeFromContext returns the calling token's raw scope.
+func tokenScopeFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	scope, _ := ctx.Value(tokenScopeContextKey{}).(string)
+	return scope
+}
+
+// requireScope enforces the token scope at tool entry. need is "read" for
+// read-only tools and "write" for anything that changes state. Unknown scopes
+// fail closed.
+func (s *Server) requireScope(ctx context.Context, need string) error {
+	raw := tokenScopeFromContext(ctx)
+	scope, ok := NormalizeTokenScope(raw)
+	if !ok {
+		return fmt.Errorf("token scope %q is not allowed", raw)
+	}
+	if scope == "" {
+		return nil
+	}
+	if scope == TokenScopeRead && need == "read" {
+		return nil
+	}
+	return fmt.Errorf("token scope %q does not allow this tool", scope)
+}
+
+// originMatchesAllowlist compares a parsed request Origin against one
+// configured entry. Only scheme + host are significant; an entry must be a
+// bare origin (no path/query/userinfo) — "*" wildcards are intentionally
+// unsupported.
+func originMatchesAllowlist(origin *url.URL, entry string) bool {
+	entry = strings.TrimSpace(entry)
+	if entry == "" || entry == "*" || strings.Contains(entry, "*") {
+		return false
+	}
+	entry = strings.TrimSuffix(entry, "/")
+	u, err := url.Parse(entry)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return false
+	}
+	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	return strings.EqualFold(origin.Scheme, u.Scheme) && strings.EqualFold(origin.Host, u.Host)
 }
 
 // bearerToken extracts the Authorization: Bearer value.

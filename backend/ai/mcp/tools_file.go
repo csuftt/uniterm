@@ -67,6 +67,9 @@ func (s *Server) registerFileTools(srv *mcp.Server) {
 }
 
 func (s *Server) toolListRemoteDir(ctx context.Context, req *mcp.CallToolRequest, in listDirIn) (*mcp.CallToolResult, listDirOut, error) {
+	if err := s.requireScope(ctx, "read"); err != nil {
+		return nil, listDirOut{}, err
+	}
 	if strings.TrimSpace(in.SessionID) == "" {
 		return nil, listDirOut{}, fmt.Errorf("sessionId is required")
 	}
@@ -84,6 +87,9 @@ func (s *Server) toolListRemoteDir(ctx context.Context, req *mcp.CallToolRequest
 }
 
 func (s *Server) toolUploadFile(ctx context.Context, req *mcp.CallToolRequest, in uploadIn) (*mcp.CallToolResult, uploadOut, error) {
+	if err := s.requireScope(ctx, "write"); err != nil {
+		return nil, uploadOut{}, err
+	}
 	if strings.TrimSpace(in.SessionID) == "" {
 		return nil, uploadOut{}, fmt.Errorf("sessionId is required")
 	}
@@ -92,7 +98,7 @@ func (s *Server) toolUploadFile(ctx context.Context, req *mcp.CallToolRequest, i
 		return nil, uploadOut{}, err
 	}
 	// Upload mutates the remote host: write-level risk.
-	if err := s.gateExec(ctx, req, in.SessionID, "upload "+in.LocalPath+" → "+in.RemotePath, RiskWrite); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("upload_file", in.LocalPath, in.RemotePath), "upload "+in.LocalPath+" → "+in.RemotePath, RiskWrite, ""); err != nil {
 		return nil, uploadOut{}, err
 	}
 	n, err := fe.MCPWriteFile(in.LocalPath, in.RemotePath)
@@ -101,6 +107,9 @@ func (s *Server) toolUploadFile(ctx context.Context, req *mcp.CallToolRequest, i
 }
 
 func (s *Server) toolDownloadFile(ctx context.Context, req *mcp.CallToolRequest, in downloadIn) (*mcp.CallToolResult, downloadOut, error) {
+	if err := s.requireScope(ctx, "write"); err != nil {
+		return nil, downloadOut{}, err
+	}
 	if strings.TrimSpace(in.SessionID) == "" {
 		return nil, downloadOut{}, fmt.Errorf("sessionId is required")
 	}
@@ -111,7 +120,7 @@ func (s *Server) toolDownloadFile(ctx context.Context, req *mcp.CallToolRequest,
 	// Download overwrites a local file at an unconstrained path — that is a
 	// local mutation, so it grades as write and goes through the approval
 	// dialog like upload does.
-	if err := s.gateExec(ctx, req, in.SessionID, "download "+in.RemotePath+" → "+in.LocalPath, RiskWrite); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("download_file", in.RemotePath, in.LocalPath), "download "+in.RemotePath+" → "+in.LocalPath, RiskWrite, ""); err != nil {
 		return nil, downloadOut{}, err
 	}
 	n, err := fe.MCPReadRemoteToFile(in.RemotePath, in.LocalPath)

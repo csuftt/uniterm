@@ -172,7 +172,7 @@ type App struct {
 	mcpApprovals   map[string]chan mcpApprovalVerdict
 	mcpApprovalsMu stdsync.Mutex
 	// Token hot-reload cache: mcp.json mtime → parsed token map.
-	mcpTokenCacheMu    stdsync.Mutex
+	mcpTokenCacheMu    stdsync.RWMutex
 	mcpTokenCache      map[string]mcp.TokenInfo
 	mcpTokenCacheMtime time.Time
 
@@ -220,6 +220,7 @@ type App struct {
 	customLogDir         string
 	sessionLogFilename   string
 	sessionLogAutoStart  bool
+	sessionLogTimestamps bool
 	sessionLogSettingsMu stdsync.RWMutex
 
 	// errCh accumulates non-fatal init failures during startup() so the
@@ -484,6 +485,7 @@ func (a *App) initStores(dataDir string, upgrade bool) {
 			a.SetDefaultSessionLogDir(settings.Terminal.SessionLogDir)
 			a.setSessionLogFilename(settings.Terminal.SessionLogFilename)
 			a.setSessionLogAutoStart(settings.Terminal.SessionLogAutoStart != nil && *settings.Terminal.SessionLogAutoStart)
+			a.setSessionLogTimestamps(settings.Terminal.SessionLogTimestamps != nil && *settings.Terminal.SessionLogTimestamps)
 		}
 	}
 
@@ -1756,8 +1758,15 @@ func (a *App) SaveLocalState(state store.LocalState) error {
 	if a.localStateStore == nil {
 		return fmt.Errorf("local state store not initialized")
 	}
+	// A policy change must invalidate remembered "always allow" decisions:
+	// a decision made under a looser policy cannot carry over to a stricter
+	// one, and vice versa. Capture the old value before saving.
+	oldPolicy := a.mcpPolicy()
 	err := a.localStateStore.Save(state)
 	if err == nil {
+		if a.mcpPolicy() != oldPolicy && a.mcpServer != nil {
+			a.mcpServer.ClearApprovalCache()
+		}
 		// MCP endpoint follows the enabled switch / port without a restart.
 		if mcpErr := a.StartMCP(); mcpErr != nil {
 			log.Writef("mcp: restart after local state save failed: %v", mcpErr)
@@ -2218,6 +2227,7 @@ func (a *App) SaveSettings(settings store.AppSettings) error {
 		a.SetDefaultSessionLogDir(settings.Terminal.SessionLogDir)
 		a.setSessionLogFilename(settings.Terminal.SessionLogFilename)
 		a.setSessionLogAutoStart(settings.Terminal.SessionLogAutoStart != nil && *settings.Terminal.SessionLogAutoStart)
+		a.setSessionLogTimestamps(settings.Terminal.SessionLogTimestamps != nil && *settings.Terminal.SessionLogTimestamps)
 		a.triggerAutoSync()
 		// Re-apply the global show/hide hotkey so binding changes (and the
 		// enable switch) take effect immediately. No-op when unchanged.
@@ -3765,11 +3775,23 @@ func (a *App) testContainerConnection(config session.ConnectionConfig) (string, 
 		return "", err
 	}
 	rt := container.Runtime(config.ContainerRuntime)
+	mode, err := container.ParseRunMode(config.ContainerRunMode)
+	if err != nil {
+		return "", err
+	}
 
 	if config.ContainerTransport == "local" {
+		if mode.UsesSudo() && goruntime.GOOS != "linux" {
+			return "", fmt.Errorf("sudo run mode is only supported for local container connections on Linux")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		runner := container.NewLocalRunner()
+		runner := container.NewLocalRunnerWithMode(mode)
+		if mode.UsesSudo() {
+			if err := container.ValidateSudo(ctx, runner); err != nil {
+				return "", err
+			}
+		}
 		if err := container.ValidateRuntime(ctx, rt, runner); err != nil {
 			return "", err
 		}
@@ -3820,7 +3842,12 @@ func (a *App) testContainerConnection(config session.ConnectionConfig) (string, 
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	runner := container.NewSSHRunner(client)
+	runner := container.NewSSHRunnerWithMode(client, mode)
+	if mode.UsesSudo() {
+		if err := container.ValidateSudo(ctx, runner); err != nil {
+			return "", err
+		}
+	}
 	if err := container.ValidateRuntime(ctx, rt, runner); err != nil {
 		return "", err
 	}

@@ -513,6 +513,15 @@
               <el-form-item v-if="form.containerTransport === 'local'">
                 <div class="field-hint">{{ t('conn.containerLocalHint') }}</div>
               </el-form-item>
+              <el-form-item
+                v-if="form.containerTransport === 'ssh' || (form.containerTransport === 'local' && platform === 'linux')"
+                :label="t('conn.containerRunMode')"
+              >
+                <el-select v-model="form.containerRunMode" style="width: 100%">
+                  <el-option :label="t('conn.containerRunModeUser')" value="user" />
+                  <el-option :label="t('conn.containerRunModeSudo')" value="sudo" />
+                </el-select>
+              </el-form-item>
             </template>
             <template v-if="form.type === 'web'">
               <el-form-item :label="t('conn.webInsecureTls')">
@@ -1005,7 +1014,7 @@ import {
 } from '../services/webSftpBridge'
 import { RDP_RESOLUTION_PRESETS } from '../utils/rdpResolutions'
 import { TAB_COLOR_OPTIONS } from '../utils/tabColors'
-import { CATEGORY_META, CATEGORY_ORDER, CONNECTION_TYPES, connectionTypeFormLabel, connectionTypeInfo, defaultPortFor, setJDBCPluginLabels } from '../utils/connectionTypes'
+import { brandIcon, CATEGORY_META, CATEGORY_ORDER, CONNECTION_TYPES, connectionTypeFormLabel, connectionTypeInfo, defaultPortFor, setJDBCPluginLabels } from '../utils/connectionTypes'
 import { JdbcGetPlugins } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { backendErrorText } from '../utils/backendError'
@@ -1070,7 +1079,7 @@ const categories = computed(() => CATEGORY_ORDER.map(key => ({
 
 // Configured JDBC plugins register database types at runtime (dbType
 // "jdbc_<id>"); the form appends them to the SQL "more" grid.
-const jdbcPlugins = ref<{ dbType: string; name: string; defaultPort?: number }[]>([])
+const jdbcPlugins = ref<{ dbType: string; name: string; icon?: string; defaultPort?: number }[]>([])
 // In server mode the form hides plugin management surfaces (jars are
 // provisioned on the host by the operator); pre-configured plugin types above
 // stay selectable. `webServerMode` is declared near the top of setup.
@@ -1080,7 +1089,7 @@ const jdbcPlugins = ref<{ dbType: string; name: string; defaultPort?: number }[]
 // fetch would never see plugins configured after launch.
 async function reloadJdbcPlugins() {
   try {
-    type JdbcPluginInfo = { dbType: string; name: string; defaultPort?: number }
+    type JdbcPluginInfo = { dbType: string; name: string; icon?: string; defaultPort?: number }
     const plugins = ((await JdbcGetPlugins()) || []) as JdbcPluginInfo[]
     jdbcPlugins.value = plugins
     setJDBCPluginLabels(plugins)
@@ -1124,7 +1133,7 @@ const allSubTypes = computed((): Record<string, SubTypeInfo[]> => {
         type: 'database',
         dbType: pl.dbType,
         label: pl.name,
-        icon: Database,
+        icon: brandIcon(pl.icon) ?? Database,
         pinned: false,
       })
     }
@@ -1612,6 +1621,7 @@ const form = reactive<ConnectionConfig>({
   containerTransport: 'ssh',
   containerSSHConnId: undefined,
   containerRuntime: 'docker',
+  containerRunMode: 'user',
   proxyId: undefined,
   x11DesktopDesktopType: 'gnome',
   x11DesktopCustomCmd: '',
@@ -1903,6 +1913,7 @@ watch(() => props.editConfig, (config) => {
     if (config.type === 'container') {
       form.containerTransport = config.containerTransport ?? 'ssh'
       form.containerRuntime = config.containerRuntime ?? 'docker'
+      form.containerRunMode = config.containerRunMode ?? 'user'
     }
     if (config.type === 'x11-desktop') {
       form.x11DesktopDesktopType = config.x11DesktopDesktopType ?? 'gnome'
@@ -2124,6 +2135,7 @@ function resetForm() {
   form.containerTransport = 'ssh'
   form.containerSSHConnId = undefined
   form.containerRuntime = 'docker'
+  form.containerRunMode = 'user'
   k8sSourceMode.value = 'inline'
   k8sContexts.value = []
   k8sContextsLoading.value = false

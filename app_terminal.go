@@ -81,6 +81,9 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 	if setter, ok := s.(interface{ SetLogIdentity(string, string) }); ok {
 		setter.SetLogIdentity(config.Name, config.Host)
 	}
+	if setter, ok := s.(interface{ SetConnectionProfileID(string) }); ok {
+		setter.SetConnectionProfileID(config.ID)
+	}
 	log.Writef("[CreateSession] session created, id=%s", s.ID())
 	// Record the LogOnConnect preference synchronously so the frontend's
 	// subsequent RegisterSessionForPanel can consult it — the actual
@@ -475,6 +478,7 @@ func (a *App) DuplicateSSHChannel(sourceSessionID string, config session.Connect
 
 	s := session.NewSSHChannelSession(uuid.New().String(), srcSSH)
 	s.SetLogIdentity(config.Name, config.Host)
+	s.SetConnectionProfileID(config.ID)
 	s.SetLogOnConnect(config.LogOnConnect)
 	if config.InitialCols > 0 && config.InitialRows > 0 {
 		s.SetPendingSize(config.InitialCols, config.InitialRows)
@@ -1374,6 +1378,7 @@ func (a *App) EnableSessionOutputLog(panelID, dir string) (string, error) {
 	name, host, protocol := a.panelLogTitle(panelID)
 	a.sessionLogSettingsMu.RLock()
 	filenameTemplate := a.sessionLogFilename
+	timestamps := a.sessionLogTimestamps
 	a.sessionLogSettingsMu.RUnlock()
 
 	a.panelLogMu.Lock()
@@ -1394,6 +1399,7 @@ func (a *App) EnableSessionOutputLog(panelID, dir string) (string, error) {
 	}
 	a.panelLogMu.Unlock()
 
+	logger.SetTimestamps(timestamps)
 	path, err := logger.Enable(dir, filenameTemplate, name, host, protocol)
 	if err != nil {
 		return "", err
@@ -1490,6 +1496,25 @@ func (a *App) setSessionLogAutoStart(v bool) {
 	a.sessionLogSettingsMu.Lock()
 	a.sessionLogAutoStart = v
 	a.sessionLogSettingsMu.Unlock()
+}
+
+// setSessionLogTimestamps installs the per-line timestamp preference and
+// applies it to any logs that are already open.
+func (a *App) setSessionLogTimestamps(v bool) {
+	a.sessionLogSettingsMu.Lock()
+	a.sessionLogTimestamps = v
+	a.sessionLogSettingsMu.Unlock()
+	a.panelLogMu.Lock()
+	loggers := make([]*session.OutputLogger, 0, len(a.panelLogs))
+	for _, l := range a.panelLogs {
+		if l != nil {
+			loggers = append(loggers, l)
+		}
+	}
+	a.panelLogMu.Unlock()
+	for _, l := range loggers {
+		l.SetTimestamps(v)
+	}
 }
 
 // autoLogRequested reports whether a freshly created session should have

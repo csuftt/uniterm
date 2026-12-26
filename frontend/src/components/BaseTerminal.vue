@@ -225,7 +225,7 @@ import {
 } from '../services/terminalManager'
 import { getXtermTheme } from '../composables/useTerminal'
 import { createKeystrokeReorder } from '../utils/imeKeystrokeOrder'
-import { installGhostText, pickGhostSuggestion, type GhostText } from '../utils/terminalGhostText'
+import { cursorCellHasContent, installGhostText, pickGhostSuggestion, type GhostText } from '../utils/terminalGhostText'
 import { resolveXtermBackground, applyTerminalBgVar, resolveTerminalThemeName } from '../composables/useTerminalTheme'
 import { stripCursorBlink } from '../utils/cursor'
 import { applyBackspaceKey } from '../utils/terminalOptions'
@@ -359,6 +359,13 @@ const suggestions = useSuggestions()
 let terminalInput: ReturnType<typeof useTerminalInput> | null = null
 let terminal: Terminal | null = null
 let ghostText: GhostText | null = null
+// Steady-state inline hint: show only after the user stops typing for a beat,
+// never re-slice stale candidates against a moving line buffer on each key.
+const GHOST_SHOW_DELAY = 300
+let ghostTimer: ReturnType<typeof setTimeout> | null = null
+// The candidate currently drawn in the overlay. Right-arrow accepts exactly
+// this candidate, never a re-computed one the user has not seen.
+let ghostShown: SuggestionItem | null = null
 let processTerminalData: (data: string) => void = () => {}
 // Input methods can deliver a rewrite's delete and its replacement out of
 // order; this restores the intent before anything downstream sees it.
@@ -759,8 +766,12 @@ function getSelection(): string {
 // onMounted, and a computed first read before that would cache null with no
 // reactive dependencies and never re-evaluate.
 function ghostSuggestion(): SuggestionItem | null {
-  if (!terminalInput) return null
+  if (!terminalInput || !terminal) return null
   if (!terminalInput.isAtLineEnd() || terminalInput.isPasswordMode()) return null
+  // The line model can lag behind the shell (prefix history recall keeps the
+  // cursor mid-line, shells draw their own inline suggestion at the cursor).
+  // Never paint over text the screen already holds.
+  if (cursorCellHasContent(terminal)) return null
   // The popup and the hint coexist: the list floats below (or above) the
   // cursor line, the hint draws after the cursor on the line itself, so
   // neither covers the other.
@@ -773,27 +784,54 @@ function ghostSuggestion(): SuggestionItem | null {
 // Re-created per attach: the overlay lives inside the terminal's own screen
 // element, so switching this panel to another session needs a new one.
 function mountGhostText() {
+  clearGhostText()
   ghostText?.dispose()
   ghostText = terminal ? installGhostText(terminal) : null
 }
 
+// Drop the hint immediately on a keystroke. The key fix: never re-slice stale
+// candidates against the moving line buffer, which is what made the hint
+// flicker on every character.
+function clearGhostText() {
+  if (ghostTimer) {
+    clearTimeout(ghostTimer)
+    ghostTimer = null
+  }
+  ghostShown = null
+  ghostText?.set('')
+}
+
+// Show the hint only once typing has paused. Drop any previously drawn hint
+// immediately so a moving line buffer never leaves stale text behind.
+function scheduleGhostText() {
+  clearGhostText()
+  ghostTimer = setTimeout(() => {
+    ghostTimer = null
+    refreshGhostText()
+  }, GHOST_SHOW_DELAY)
+}
+
 function refreshGhostText() {
-  if (!ghostText) return
+  if (!ghostText) {
+    ghostShown = null
+    return
+  }
   const item = ghostSuggestion()
   const typedLength = terminalInput?.lineBuffer.value.length ?? 0
-  ghostText.set(item ? item.value.slice(typedLength) : '')
+  const suffix = item ? item.value.slice(typedLength) : ''
+  ghostShown = suffix ? item : null
+  ghostText.set(suffix)
 }
 
 // The popup keeps its pre-hint behaviour: it opens on its own when items
-// arrive. The inline hint runs alongside it (see ghostSuggestion). Tab only
-// applies a popup selection the user has explicitly navigated to; otherwise
-// it reaches the shell's own completion, whose echo is re-read into the line
-// model so the hint matches the post-completion text (see noteTabPress).
-
-// Suggestions land 150ms after the last keystroke; the hint must follow them.
-// close() assigns a fresh empty array, so this clears the hint too.
-watch(() => suggestions.state.value.items, () => {
-  refreshGhostText()
+// arrive. The inline hint is deliberately decoupled — candidate updates do
+// not refresh it (which showed stale matches before the typing pause). Only
+// drop it when the candidate currently drawn is gone (popup closed, item
+// removed), so the overlay cannot linger.
+watch(() => suggestions.state.value.items, (items) => {
+  if (ghostShown && !items.includes(ghostShown)) {
+    clearGhostText()
+  }
 })
 
 // One keystroke stream out, whether this panel is alone or broadcasting.
@@ -821,11 +859,18 @@ function syncLineTo(value: string) {
 // already on the line, so there is nothing to erase. The extra bytes are
 // indistinguishable from typing the rest of the command.
 function acceptGhostSuggestion(item: SuggestionItem) {
-  if (!terminalInput) return
-  const suffix = item.value.slice(terminalInput.lineBuffer.value.length)
-  if (!suffix) return
-  writeToSessions(suffix)
+  if (!terminalInput) {
+    clearGhostText()
+    return
+  }
+  const typed = terminalInput.lineBuffer.value
+  if (!item.value.startsWith(typed) || item.value.length <= typed.length) {
+    clearGhostText()
+    return
+  }
+  writeToSessions(item.value.slice(typed.length))
   syncLineTo(item.value)
+  clearGhostText()
   suggestions.close()
 }
 
@@ -844,6 +889,7 @@ function replaceLineWith(value: string) {
 
 async function applySuggestion(item: ReturnType<typeof suggestions.getSelectedItem>) {
   if (!item || !terminal || !terminalInput) return
+  clearGhostText()
 
   if (item.type === 'ai-preview') {
     // Step 1: Generate AI suggestion
@@ -1516,16 +1562,11 @@ onMounted(() => {
     terminalInput = useTerminalInput(terminal, {
       mode: props.mode,
       sessionId: props.sessionId,
-      enableHistory: true,  // was: smartOn
-      onHistoryExtract: (command: string) => {
-        suggestions.addHistoryCommand(command)
-        passwordOffer.recordCommand(command)
-      },
       onResetSuppress: () => {
         suggestions.resetSuppress()
       },
       onLineResync: () => {
-        refreshGhostText()
+        scheduleGhostText()
       },
     })
     suggestions.loadHistory()
@@ -1631,7 +1672,15 @@ onMounted(() => {
     // consistent order.
     processTerminalData = (data: string) => {
       if (props.mode === 'ssh' || props.mode === 'local') {
-      if (retryOnEnter && (data === '\r' || data === '\n')) {
+      const isEnter = data === '\r' || data === '\n'
+      // Capture what is being submitted before handleInput clears the local
+      // line model. It is recorded only once Enter is actually written to the
+      // session below: an open suggestion popup can consume Enter instead.
+      let submittedCommand: string | null = null
+      if (isEnter && terminalInput && !terminalInput.isInAlternateScreen()) {
+        submittedCommand = terminalInput.getSubmittedCommand()
+      }
+      if (retryOnEnter && isEnter) {
         retryOnEnter = false
         if (props.onSessionStatus) {
           props.onSessionStatus('retry')
@@ -1642,7 +1691,7 @@ onMounted(() => {
       // Detect rz/sz command to hint zmodem transfer direction.
       // Must happen BEFORE terminalInput.handleInput because handleInput
       // clears the line buffer on Enter.
-      if ((data === '\r' || data === '\n') && terminalInput && !terminalInput.isInAlternateScreen()) {
+      if (isEnter && terminalInput && !terminalInput.isInAlternateScreen()) {
         // Stamp the command line with the moment it was executed (timestamp
         // column). Must happen before handleInput clears the line buffer.
         if (props.sessionId) stampCommandLine(props.sessionId, Date.now())
@@ -1699,25 +1748,19 @@ onMounted(() => {
       }
 
       // Handle suggestions input (skip in alternate screen apps like vim/k9s)
+      const pastedCommands: string[] = []
       if (terminalInput && !terminalInput.isInAlternateScreen() && (props.mode === 'ssh' || props.mode === 'local')) {
-        terminalInput.handleInput(data)
-        // Before the 150ms suggestion debounce, so a keystroke that breaks the
-        // match drops the hint immediately instead of leaving stale text on the
-        // line for a sixth of a second.
-        refreshGhostText()
-
-        // Right arrow at end of line accepts the inline hint, fish-style. The
-        // hint and the popup can be visible together (the hint sits on the
-        // cursor line, the list floats beside it); Tab/Enter still apply a
-        // selected popup item. readline does nothing for → at end of line, so
-        // swallowing the key costs bash/zsh nothing either.
-        if (data === '\x1b[C') {
-          const ghost = ghostSuggestion()
-          if (ghost) {
-            acceptGhostSuggestion(ghost)
-            return
-          }
+        terminalInput.handleInput(data, isEnter ? undefined : pastedCommands)
+        // Steady-state hint: a keystroke drops the hint at once and re-shows
+        // it only after typing pauses. No re-slicing on every key.
+        // Right arrow accepts exactly the hint currently drawn, never a
+        // re-computed candidate the user has not seen.
+        const displayedGhost = data === '\x1b[C' ? ghostShown : null
+        if (displayedGhost) {
+          acceptGhostSuggestion(displayedGhost)
+          return
         }
+        scheduleGhostText()
 
         // When suggestions are visible, intercept certain keys synchronously
         if (suggestions.isVisible()) {
@@ -1744,11 +1787,11 @@ onMounted(() => {
         // Tab always reaches the shell's own completion. Its echo never passes
         // through handleInput, so the local lineBuffer would stay at the
         // pre-Tab keystrokes and the inline hint would keep matching the
-        // un-completed input. noteTabPress arms a resync: once the completion
+        // un-completed input. noteLineResync arms a resync: once the completion
         // echo arrives, syncFromTerminal re-reads the real line from the
         // terminal buffer so hint and token match the completed text.
         if (data === '\t' && terminalInput) {
-          terminalInput.noteTabPress()
+          terminalInput.noteLineResync()
         }
 
         // Defer suggestion update/close so SessionWrite is not blocked
@@ -1784,6 +1827,15 @@ onMounted(() => {
       const sid = props.sessionId
       const inAlt = terminalInput?.isInAlternateScreen() ?? false
       if (sid) {
+        // Enter reaches the session here, after the suggestion popup and
+        // retry-on-Enter paths above had their chance to consume it. Record
+        // only what was actually sent, never text read back from the screen.
+        if (submittedCommand && isEnter) {
+          suggestions.addHistoryCommand(submittedCommand)
+        }
+        for (const command of pastedCommands) {
+          suggestions.addHistoryCommand(command)
+        }
         // The suggestion buffer is only an estimate: native paste, shell
         // completion/history, and interactive programs can bypass it. Always
         // deliver Backspace and let the remote line editor enforce its bounds.
@@ -2329,16 +2381,11 @@ watch(() => props.sessionId, (newId, oldId) => {
       terminalInput = useTerminalInput(terminal, {
         mode: props.mode,
         sessionId: newId,
-        enableHistory: true,  // was: smartOn
-        onHistoryExtract: (command: string) => {
-          suggestions.addHistoryCommand(command)
-          passwordOffer.recordCommand(command)
-        },
         onResetSuppress: () => {
           suggestions.resetSuppress()
         },
         onLineResync: () => {
-          refreshGhostText()
+          scheduleGhostText()
         },
       })
       suggestions.loadHistory()
@@ -2531,6 +2578,10 @@ onUnmounted(() => {
   imeOrder.dispose()
   // The terminal instance can outlive this component, so the overlay has to go
   // with the component or it would linger in the shared screen element.
+  if (ghostTimer) {
+    clearTimeout(ghostTimer)
+    ghostTimer = null
+  }
   ghostText?.dispose()
   ghostText = null
   resizeObserver?.disconnect()

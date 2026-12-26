@@ -367,7 +367,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, onDeactivated } from 'vue'
 import Menu from './Menu.vue'
 import { useConnHoverTip, hideConnTip } from '../composables/useConnHoverTip'
 import { msg } from '../services/message'
@@ -755,6 +755,8 @@ function onQuickClick() {
 }
 
 function onCardDblClick(config: ConnectionConfig, e?: { ctrlKey?: boolean; metaKey?: boolean }) {
+  // Clear any tooltip timer re-armed by cursor jitter during the double-click.
+  hideConnTip()
   emit('connect', config, e ? !!(e.ctrlKey || e.metaKey) : false)
 }
 
@@ -1163,6 +1165,13 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   resizeObserver?.disconnect()
+  hideConnTip()
+})
+
+// KeepAlive deactivation does not remove the teleported tooltip; hide it
+// explicitly when the start tab is switched away.
+onDeactivated(() => {
+  hideConnTip()
 })
 
 // Context menu actions
@@ -1180,6 +1189,7 @@ const ctxTargets = computed<ConnectionConfig[]>(() => {
 // still ride the app:connect-* window events (App owns the launcher wiring);
 // plain connects emit to App with ctrl/meta = keep the start tab open.
 function onCtxConnect(targets: ConnectionConfig[], kind: 'file' | 'wsl-file' | 'monitor' | undefined, event?: MouseEvent) {
+  hideConnTip()
   for (const c of targets) {
     if (kind === 'file') window.dispatchEvent(new CustomEvent('app:connect-sftp', { detail: c }))
     else if (kind === 'monitor') window.dispatchEvent(new CustomEvent('app:connect-monitor', { detail: c }))
