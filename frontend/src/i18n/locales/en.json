@@ -147,6 +147,8 @@
   "conn.categoryTerminal": "Terminal",
   "conn.categoryRemote": "Remote Desktop",
   "conn.host": "Host",
+
+  "conn.address": "Address",
   "conn.hostPlaceholder": "e.g. 192.168.1.1",
   "conn.redisMode": "Mode",
   "conn.redisModeStandalone": "Standalone",

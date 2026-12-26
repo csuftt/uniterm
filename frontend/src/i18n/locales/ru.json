@@ -144,6 +144,8 @@
   "conn.categoryTerminal": "Терминал",
   "conn.categoryRemote": "Удаленный рабочий стол",
   "conn.host": "Хост",
+
+  "conn.address": "Адрес",
   "conn.hostPlaceholder": "например, 192.168.1.1",
   "conn.redisMode": "Режим",
   "conn.redisModeStandalone": "Автономный",

@@ -5,6 +5,7 @@
     <div v-if="tipVisible && tipConn" class="conn-hover-tip" :style="tipStyle">
       <div class="tip-name">{{ tipConn.name }}</div>
       <div v-if="tipType" class="tip-line"><span class="tip-label">{{ t('conn.type') }}</span><span class="tip-value">{{ tipType }}</span></div>
+      <div v-if="tipAddress" class="tip-line"><span class="tip-label">{{ t('conn.address') }}</span><span class="tip-value tip-value-wrap">{{ tipAddress }}</span></div>
       <div v-if="tipHost" class="tip-line"><span class="tip-label">{{ t('conn.host') }}</span><span class="tip-value">{{ tipHost }}</span></div>
       <div v-if="tipPort" class="tip-line"><span class="tip-label">{{ t('conn.port') }}</span><span class="tip-value">{{ tipPort }}</span></div>
       <div v-if="tipUser" class="tip-line"><span class="tip-label">{{ t('conn.user') }}</span><span class="tip-value">{{ tipUser }}</span></div>
@@ -18,7 +19,7 @@ import { useConnHoverTip } from '../composables/useConnHoverTip'
 import { useI18n } from '../i18n'
 
 const { t } = useI18n()
-const { tipConn, tipVisible, tipStyle, tipType, tipHost, tipPort, tipUser } = useConnHoverTip()
+const { tipConn, tipVisible, tipStyle, tipType, tipAddress, tipHost, tipPort, tipUser } = useConnHoverTip()
 </script>
 
 <!-- Teleported markup + a global class, so the styles stay unscoped. -->
@@ -61,5 +62,10 @@ const { tipConn, tipVisible, tipStyle, tipType, tipHost, tipPort, tipUser } = us
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-secondary);
+}
+/* Broker lists / service URLs can be long: wrap rather than cut them off. */
+.conn-hover-tip .tip-value-wrap {
+  white-space: normal;
+  word-break: break-all;
 }
 </style>

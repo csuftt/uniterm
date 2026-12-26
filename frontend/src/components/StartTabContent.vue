@@ -363,17 +363,12 @@
       </MenuItem>
     </Menu>
 
-    <!-- Hover details tooltip on connection cards, same singleton as the
-         connection sidebar (useConnHoverTip). -->
-    <ConnHoverTip />
-
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import Menu from './Menu.vue'
-import ConnHoverTip from './ConnHoverTip.vue'
 import { useConnHoverTip, hideConnTip } from '../composables/useConnHoverTip'
 import { msg } from '../services/message'
 import TypeFilterMenu from './TypeFilterMenu.vue'

@@ -46,6 +46,32 @@ watch(() => props.modelValue, () => { void nextTick(syncScroll) })
 interface Suggestion { name: string; detail?: string }
 const suggestions = ref<Suggestion[]>([])
 
+// The popup is positioned under the caret: the visible text is painted by the
+// highlight layer, so measure the text before the caret with a canvas, apply
+// the input's horizontal scroll, then clamp inside the input so a long value
+// can't push the popup off-screen.
+const suggestEl = ref<HTMLElement | null>(null)
+const suggestLeft = ref(0)
+const measureCanvas = document.createElement('canvas')
+
+function updateSuggestPosition() {
+  const el = inputEl.value
+  const wrap = el?.parentElement
+  if (!el || !wrap) return
+  const cs = getComputedStyle(el)
+  const caret = el.selectionStart ?? el.value.length
+  const ctx = measureCanvas.getContext('2d')
+  let textWidth = 0
+  if (ctx) {
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    textWidth = ctx.measureText(el.value.slice(0, caret)).width
+  }
+  const padLeft = parseFloat(cs.paddingLeft) || 0
+  const popupWidth = suggestEl.value?.offsetWidth ?? 0
+  const maxX = Math.max(0, wrap.clientWidth - popupWidth)
+  suggestLeft.value = Math.min(Math.max(0, padLeft + textWidth - el.scrollLeft), maxX)
+}
+
 const MAX_SUGGESTIONS = 60
 
 // The word being completed: everything from the last non-word char to the
@@ -97,6 +123,7 @@ function onInput(e: Event) {
   buildSuggestions(el.value, caret)
   open.value = suggestions.value.length > 0
   activeIdx.value = 0
+  if (open.value) void nextTick(updateSuggestPosition)
 }
 
 function accept(viaTab: boolean, item?: Suggestion) {
@@ -255,7 +282,7 @@ function onBlur() {
         @mousedown.prevent
         @click="clearInput"
       ><X :size="'0.75rem'" /></button>
-      <ul v-if="open" class="clause-suggest">
+      <ul v-if="open" ref="suggestEl" class="clause-suggest" :style="{ left: `${suggestLeft}px` }">
         <li
           v-for="(s, i) in suggestions"
           :key="s.name + i"

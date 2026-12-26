@@ -144,6 +144,8 @@
   "conn.categoryTerminal": "終端機",
   "conn.categoryRemote": "遠端桌面",
   "conn.host": "主機",
+
+  "conn.address": "位址",
   "conn.hostPlaceholder": "例如 192.168.1.1",
   "conn.redisMode": "模式",
   "conn.redisModeStandalone": "單機",

@@ -239,6 +239,9 @@
     <FirewallTabContent v-if="features.enabled('firewall')" v-model:visible="firewallVisible" />
     <LocalServices v-if="features.enabled('localServices')" v-model:visible="localServicesVisible" />
     <HostKeyChangedDialog />
+    <!-- Shared hover-details tooltip (connection sidebar, start page, tab
+         strip) — mounted once at the app root. -->
+    <ConnHoverTip />
   </div>
   </el-config-provider>
 </template>
@@ -289,6 +292,7 @@ import StartTabContent from './components/StartTabContent.vue'
 import ManagementTabContent from './components/ManagementTabContent.vue'
 import ConnectionForm from './components/ConnectionForm.vue'
 import SidebarPanels from './components/SidebarPanels.vue'
+import ConnHoverTip from './components/ConnHoverTip.vue'
 import SplitterCrossings from './components/SplitterCrossings.vue'
 import SyncConflictDialog from './components/SyncConflictDialog.vue'
 import WorkspaceSaveDialog from './components/WorkspaceSaveDialog.vue'

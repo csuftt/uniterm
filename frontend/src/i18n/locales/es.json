@@ -144,6 +144,8 @@
   "conn.categoryTerminal": "Terminal",
   "conn.categoryRemote": "Escritorio Remoto",
   "conn.host": "Host",
+
+  "conn.address": "Dirección",
   "conn.hostPlaceholder": "p. ej. 192.168.1.1",
   "conn.redisMode": "Modo",
   "conn.redisModeStandalone": "Independiente",

@@ -26,6 +26,18 @@ export function hideConnTip() {
   tipConnId = null
 }
 
+// Show the shared tooltip for a caller that already holds the connection
+// config (the tab strip) instead of resolving it from a data-conn-id row.
+export function showConnHoverTip(conn: ConnectionConfig, clientX: number, clientY: number) {
+  if (tipTimer) { clearTimeout(tipTimer); tipTimer = null }
+  tipVisible.value = false
+  tipConnId = null
+  tipConn.value = conn
+  tipX.value = clientX + 14
+  tipY.value = clientY + 16
+  tipTimer = setTimeout(() => { tipVisible.value = true }, 450)
+}
+
 function getShellLabel(path: string): string {
   // Same labels as the start-page dropdown, connection form and settings,
   // including the Cygwin/MSYS2 bash.exe disambiguation.
@@ -78,17 +90,30 @@ export function useConnHoverTip(options: { suppressedId?: Ref<string | null> } =
   }
 
   const tipType = computed(() => (tipConn.value ? tipTypeLabel(tipConn.value) : ''))
+  // Kafka/Pulsar keep their real endpoint in a dedicated field (the shared
+  // host/port only carry the form's default port); show that instead of the
+  // empty host row.
+  const tipAddress = computed(() => {
+    const c = tipConn.value
+    if (!c) return ''
+    if (c.type === 'kafka') return (c.kafkaBrokers || c.host || '').trim()
+    if (c.type === 'pulsar') return (c.pulsarAdminUrl || c.pulsarBinaryUrl || c.host || '').trim()
+    return ''
+  })
   const tipHost = computed(() => {
     const c = tipConn.value
     if (!c) return ''
+    if (c.type === 'kafka' || c.type === 'pulsar') return ''
     if (c.type === 'local' || c.type === 'wsl') return c.shellPath ? getShellLabel(c.shellPath) : c.host
     return c.host
   })
   // Port gets its own row (issue #1717 #1); shell-type connections carry a
-  // meaningless 0.
+  // meaningless 0, and Kafka/Pulsar's port is just the form default beside
+  // the real address.
   const tipPort = computed(() => {
     const c = tipConn.value
-    return c?.port ? String(c.port) : ''
+    if (!c || c.type === 'kafka' || c.type === 'pulsar') return ''
+    return c.port ? String(c.port) : ''
   })
   const tipUser = computed(() => {
     const c = tipConn.value
@@ -107,5 +132,5 @@ export function useConnHoverTip(options: { suppressedId?: Ref<string | null> } =
     top: Math.max(0, Math.min(tipY.value, window.innerHeight - 190)) + 'px',
   }))
 
-  return { tipConn, tipVisible, tipStyle, tipType, tipHost, tipPort, tipUser, onMouseOver, hideConnTip }
+  return { tipConn, tipVisible, tipStyle, tipType, tipAddress, tipHost, tipPort, tipUser, onMouseOver, hideConnTip }
 }

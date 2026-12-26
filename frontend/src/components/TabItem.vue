@@ -7,8 +7,8 @@
     @click="$emit('activate', tab.id)"
     @mousedown.middle.prevent
     @auxclick.middle.prevent="$emit('close', tab.id)"
-    @mouseenter="hovered = true"
-    @mouseleave="hovered = false"
+    @mouseenter="onTabMouseEnter"
+    @mouseleave="onTabMouseLeave"
     draggable="true"
     @dragstart="onDragStart"
     @dragend="onDragEnd"
@@ -45,7 +45,7 @@
       />
       <span v-else-if="!isActive && hasNotification && !tab.locked" class="tab-notification-dot" />
     </span>
-    <span v-if="!editing" class="tab-name" :class="{ 'tab-disconnected': isDisconnected }" :title="tabHoverTitle" @dblclick.stop="startEdit">
+    <span v-if="!editing" class="tab-name" :class="{ 'tab-disconnected': isDisconnected }" @dblclick.stop="startEdit">
       <ArrowDownUp v-if="hasActiveTransfers" class="transfer-indicator" :size="'1rem'" title="Transferring..." />
       <span class="tab-name-text">{{ tab.name }}</span>
     </span>
@@ -188,7 +188,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useSessionStore } from '../stores/sessionStore'
@@ -209,6 +209,8 @@ import { connectionTypeIcon, connectionTypeIconOfKind, connectionDisplayIcon, co
 import DbTypeIcon from './icons/DbTypeIcon.vue'
 import { tabColorRgb, TAB_COLOR_OPTIONS } from '../utils/tabColors'
 import { useConnectionStore } from '../stores/connectionStore'
+import { showConnHoverTip, hideConnTip } from '../composables/useConnHoverTip'
+import type { ConnectionConfig } from '../types/session'
 import { useDuplicateSession } from '../composables/useDuplicateSession'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -575,19 +577,31 @@ const serverHost = computed(() => {
 })
 const hasServerHost = computed(() => !!serverHost.value)
 
-// Hover tooltip: tab name + the connection address (host:port), so two
-// same-named tabs can be told apart without opening them.
-const tabHoverTitle = computed(() => {
-  let title = props.tab.name
-  const cfg = 'panelId' in props.tab ? panelStore.getPanel(props.tab.panelId)?.config : null
-  if (cfg?.host) {
-    let addr = cfg.host
-    if (cfg.port) addr += `:${cfg.port}`
-    title += ` · ${addr}`
+// Hover details: the shared connection tooltip (same card as the sidebar
+// rows), anchored to the whole tab so hovering the icon/padding works too.
+// Uses the panel's connection snapshot with the tab's (possibly renamed)
+// name; pure UI tabs without a connection show just the name.
+function tabTipConfig(): ConnectionConfig {
+  const t = props.tab
+  const panelIds = t.type === 'workspace' ? t.panelIds : 'panelId' in t ? [t.panelId] : []
+  for (const pid of panelIds) {
+    const cfg = panelStore.getPanel(pid)?.config
+    if (cfg) return { ...cfg, name: t.name }
   }
-  if (props.shortcut) title += ` (${props.shortcut})`
-  return title
-})
+  // Empty type keeps the type row hidden.
+  return { id: t.id, name: t.name, type: '' as ConnectionConfig['type'], host: '', port: 0, user: '', authType: 'password' }
+}
+
+function onTabMouseEnter(e: MouseEvent) {
+  hovered.value = true
+  if (isTouch || editing.value) return
+  showConnHoverTip(tabTipConfig(), e.clientX, e.clientY)
+}
+
+function onTabMouseLeave() {
+  hovered.value = false
+  hideConnTip()
+}
 
 // "标签" submenu visibility: true when at least one of its children (copy
 // host, lock AI, rename, locate, lock) is shown. The rename/lock pair covers
@@ -600,6 +614,7 @@ const hasTabMenu = computed(() => {
 })
 
 function onDragStart(e: DragEvent) {
+  hideConnTip()
   e.dataTransfer?.setData('application/tab-id', props.tab.id)
   e.dataTransfer?.setData('application/tab-type', props.tab.type)
   if (props.isActive) {
@@ -629,6 +644,7 @@ function onDragEnd() {
 function onContextMenu(e: MouseEvent) {
   e.preventDefault()
   e.stopPropagation()
+  hideConnTip()
   ctxMenuRef.value?.openAt(e.clientX, e.clientY, props.tab)
   if (supportsOutputLog.value) {
     refreshOutputLogState()
@@ -642,6 +658,7 @@ function closeContextMenu() {
 
 function startEdit() {
   closeContextMenu()
+  hideConnTip()
   editName.value = props.tab.name
   editing.value = true
   nextTick(() => {
@@ -903,6 +920,8 @@ onMounted(async () => {
     await refreshOutputLogState()
   }
 })
+
+onBeforeUnmount(() => { hideConnTip() })
 </script>
 
 <style scoped>
