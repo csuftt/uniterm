@@ -1039,6 +1039,27 @@ func (a *App) SetMonitorSections(sessionID string, sections map[string]bool) err
 	return nil
 }
 
+// SetMonitorDiskIOTarget selects the mount point whose block-device I/O is
+// embedded in performance payloads. An empty mountPoint clears the target.
+func (a *App) SetMonitorDiskIOTarget(sessionID string, mountPoint string) error {
+	ms, err := a.getMonitorSession(sessionID)
+	if err != nil {
+		return err
+	}
+	return ms.SetDiskIOTarget(mountPoint)
+}
+
+// SetMonitorProcessDialog reports whether the full process dialog is open so
+// the poll loop collects the complete process list independently of the tab.
+func (a *App) SetMonitorProcessDialog(sessionID string, active bool) error {
+	ms, err := a.getMonitorSession(sessionID)
+	if err != nil {
+		return err
+	}
+	ms.SetProcessDialogActive(active)
+	return nil
+}
+
 func (a *App) GetProcessDetail(sessionID string, pid int) (map[string]interface{}, error) {
 	ms, err := a.getMonitorSession(sessionID)
 	if err != nil {

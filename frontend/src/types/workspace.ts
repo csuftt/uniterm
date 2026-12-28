@@ -55,7 +55,7 @@ export type LayoutNode =
 
 // ── Tab types ──
 
-export type Tab = TerminalTab | SettingsTab | WorkspaceTab | SFTPTab | RDPTab | VNCTab | SPICETab | DBTab | MonitorTab | StartTab | K8sTab | ContainerTab | X11DesktopTab | NetscanTab | WebTab | ToolsTab | ManageTab
+export type Tab = TerminalTab | SettingsTab | WorkspaceTab | SFTPTab | RDPTab | VNCTab | SPICETab | DBTab | MonitorTab | MonitorProcessesTab | StartTab | K8sTab | ContainerTab | X11DesktopTab | NetscanTab | WebTab | ToolsTab | ManageTab
 
 // The management tab: where a management session is typed (the AI editing
 // uniTerm's own configuration, see services/manageAgent.ts). Like the start
@@ -170,6 +170,18 @@ export interface MonitorTab {
   id: string
   panelId: string
   name: string
+  locked?: boolean
+}
+
+// Standalone full-process view over an existing monitor session. Unlike
+// MonitorTab it owns no panel of its own: closing it only stops full-process
+// collection and must never tear down the shared monitor session/panel.
+export interface MonitorProcessesTab {
+  type: 'monitor-processes'
+  id: string
+  name: string
+  sessionId: string
+  sourcePanelId?: string
   locked?: boolean
 }
 

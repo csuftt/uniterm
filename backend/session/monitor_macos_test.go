@@ -94,10 +94,10 @@ func TestParseDarwinSwapUsageKB(t *testing.T) {
 
 func TestAssemblePerformanceDarwinAbsoluteCPUAndSwap(t *testing.T) {
 	s := NewMonitorSession("darwin-test")
-	s.state.cpuAbsPct = true
-	s.state.hasPrev = true
-	s.state.lastNetRx = 1000
-	s.state.lastNetTx = 2000
+	s.perfState.cpuAbsPct = true
+	s.perfState.hasPrev = true
+	s.perfState.lastNetRx = 1000
+	s.perfState.lastNetTx = 2000
 	var emitted []byte
 	s.onDataCallback = func(data []byte) { emitted = append(emitted, data...) }
 

@@ -148,3 +148,102 @@ func TestPSPreambleGuardsConsoleEncoding(t *testing.T) {
 		t.Fatalf("OutputEncoding assignment must be guarded for non-interactive channels: %q", psPreamble)
 	}
 }
+
+func TestWindowsLogicalDiskName(t *testing.T) {
+	cases := []struct {
+		mount string
+		want  string
+		ok    bool
+	}{
+		{`C:\`, "C:", true},
+		{"C:", "C:", true},
+		{"d:/", "D:", true},
+		{`C:\sub`, "", false},
+		{`\server\share`, "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, ok := windowsLogicalDiskName(c.mount)
+		if got != c.want || ok != c.ok {
+			t.Errorf("windowsLogicalDiskName(%q) = (%q,%v), want (%q,%v)", c.mount, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestBuildWindowsPerformanceScriptWithDiskIO(t *testing.T) {
+	withDisk := buildWindowsPerformanceScriptWithDiskIO(true, false, false, false, false, false, "C:")
+	for _, marker := range []string{"---S:CPU---", "---DISKIO---", "Name='C:'"} {
+		if !strings.Contains(withDisk, marker) {
+			t.Errorf("script with disk target missing %q", marker)
+		}
+	}
+	if strings.ContainsRune(withDisk, '`') {
+		t.Error("script must not contain backticks")
+	}
+	without := buildWindowsPerformanceScript(true, false, false, false, false, false)
+	if strings.Contains(without, "---DISKIO---") {
+		t.Error("no disk target must keep the existing performance script unchanged")
+	}
+}
+
+func TestParseWindowsDiskIOPayload(t *testing.T) {
+	target := &DiskIOTarget{MountPoint: `C:\`, Source: "C:", Device: "C:", Supported: true}
+	out := "\n---DISKIO---\n" +
+		"supported=1\nreadBytesPerSec=1024.5\nwriteBytesPerSec=512\n" +
+		"readOpsPerSec=10\nwriteOpsPerSec=5\nreadAwaitMs=2.5\nwriteAwaitMs=\n" +
+		"awaitMs=\naquSz=1.25\nutilPct=42.4\ninFlight=2\nreadBytesTotal=0\n" +
+		"writeBytesTotal=0\nsampleSec=3\n"
+	got := parseWindowsDiskIOPayload(target, out)
+	if !got.Supported || got.Device != "C:" || got.MountPoint != `C:\` {
+		t.Errorf("supported payload identity mismatch: %#v", got)
+	}
+	if got.ReadBytesPerSec != 1024.5 || got.WriteBytesPerSec != 512 ||
+		got.ReadOpsPerSec != 10 || got.WriteOpsPerSec != 5 ||
+		got.AquSz != 1.25 || got.UtilPct != 42.4 || got.InFlight != 2 || got.SampleSec != 3 {
+		t.Errorf("payload fields mismatch: %#v", got)
+	}
+	if got.ReadAwaitMs == nil || *got.ReadAwaitMs != 2.5 {
+		t.Errorf("readAwaitMs should parse: %#v", got.ReadAwaitMs)
+	}
+	if got.WriteAwaitMs != nil || got.AwaitMs != nil {
+		t.Errorf("blank awaits must stay nil: %#v", got)
+	}
+	// Unsupported target or missing marker reports supported=false.
+	if got := parseWindowsDiskIOPayload(&DiskIOTarget{MountPoint: `\srv\share`, Supported: false}, out); got.Supported {
+		t.Error("unsupported target should stay unsupported")
+	}
+	if got := parseWindowsDiskIOPayload(target, "---S:CPU---\nx=1\n"); got.Supported {
+		t.Error("missing DISKIO section should be unsupported")
+	}
+}
+
+func TestBuildWindowsTopProcessesScript(t *testing.T) {
+	script := buildWindowsTopProcessesScript(8)
+	for _, want := range []string{"Win32_PerfFormattedData_PerfProc_Process", "Select-Object -First 8", "Win32_Process", "CommandLine"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("top script missing %q", want)
+		}
+	}
+	if strings.ContainsRune(script, '`') {
+		t.Error("top script must not contain backticks")
+	}
+}
+
+func TestParseWindowsTopProcessOutput(t *testing.T) {
+	out := "123\t-\tR\t12.34\t5.67\tnginx\tnginx -g daemon off\r\n" +
+		"456\t-\tR\t0.5\t20.0\tjava\t\r\n" +
+		"bad line\n"
+	rows := parseWindowsTopProcessOutput(out)
+	if len(rows) != 2 {
+		t.Fatalf("want 2 rows, got %d: %#v", len(rows), rows)
+	}
+	if rows[0]["pid"] != 123 || rows[0]["cmd"] != "nginx -g daemon off" || rows[0]["name"] != "nginx" {
+		t.Errorf("row 0 mismatch: %#v", rows[0])
+	}
+	if rows[0]["cpu"] != 12.3 || rows[0]["mem"] != 5.7 {
+		t.Errorf("row 0 cpu/mem mismatch: %#v", rows[0])
+	}
+	if rows[1]["cmd"] != "java" {
+		t.Errorf("empty cmd should fall back to name: %#v", rows[1])
+	}
+}

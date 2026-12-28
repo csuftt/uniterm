@@ -115,7 +115,9 @@ function scrollToTab(tabId: string) {
 async function closeTab(id: string) {
   const tab = tabs.value.find(t => t.id === id)
   if (tab) {
-    const panelIds = tab.type === 'workspace' ? tab.panelIds : 'panelId' in tab ? [tab.panelId] : []
+    const panelIds = tab.type === 'monitor-processes'
+      ? []
+      : tab.type === 'workspace' ? tab.panelIds : 'panelId' in tab ? [tab.panelId] : []
 
     // Check for active transfers
     let activeCount = 0

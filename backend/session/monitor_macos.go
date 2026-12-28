@@ -110,15 +110,15 @@ func parseDarwinSystemInfoOutput(out string) map[string]interface{} {
 // script is written in POSIX sh (macOS default shell) so it runs directly.
 // Output is kept even when the remote omits an exit status.
 func (s *MonitorSession) execDarwin(script string) (string, error) {
-	session, err := s.client.NewSession()
+	out, err := s.runPosixScript(script, monitorCmdTimeout, monitorMaxOutputBytes)
 	if err != nil {
-		return "", err
-	}
-	defer session.Close()
-	out, err := session.Output(script)
-	if err != nil && len(out) == 0 {
-		log.Writef("monitor %s execDarwin: err=%v out=%q", s.ID(), err, string(out))
-		return "", err
+		// Preserve the existing tolerance for a remote that closes the channel
+		// without an exit status after printing a complete dataset, while still
+		// treating timeout/truncation as hard failures.
+		if len(out) == 0 || strings.Contains(err.Error(), "timed out") || strings.Contains(err.Error(), "exceeded") {
+			log.Writef("monitor %s execDarwin: err=%v out=%q", s.ID(), err, string(out))
+			return "", err
+		}
 	}
 	return string(out), nil
 }
@@ -131,7 +131,7 @@ func (s *MonitorSession) execDarwin(script string) (string, error) {
 // shared assemblePerformance builds the same "performance" payload as Linux.
 // Per-core CPU counters have no cheap absolute-counter source on macOS, so the
 // CORE section is omitted (the "all CPU" list simply stays empty).
-func (s *MonitorSession) collectDarwinPerformance() {
+func (s *MonitorSession) collectDarwinPerformanceWithTiming(target *DiskIOTarget, timing *MonitorTiming, started time.Time) {
 	cpuOn := s.sectionEnabled("cpu")
 	memOn := s.sectionEnabled("memory")
 	diskOn := s.sectionEnabled("disk")
@@ -199,16 +199,33 @@ echo "swap_usage=$sw"
 		script += "echo \"---NETRAW---\"\nnetstat -ib 2>/dev/null\n"
 	}
 
+	remoteStart := time.Now()
 	out, err := s.execDarwin(script)
+	if timing != nil {
+		timing.RemoteMs = durationMs(time.Since(remoteStart))
+	}
 	if err != nil {
 		log.Writef("monitor %s darwin performance poll failed: %v", s.ID(), err)
+		if timing != nil {
+			finalizeMonitorTiming(timing, started, 0, monitorTimingStatusError, err)
+			s.emitMonitorFrame(map[string]interface{}{"type": "performance", "timing": *timing})
+			s.reportTiming("performance", *timing)
+		}
 		return
 	}
+	parseStart := time.Now()
 	out = expandDarwinPerformanceRaw(out, allNet)
 	// macOS has no cumulative CPU-tick source (kern.cp_time is unavailable),
 	// so the CPU section already reports absolute percentages (cpu_total=100).
-	s.state.cpuAbsPct = true
-	s.assemblePerformance(out, cpuOn, memOn, diskOn, netOn)
+	s.perfState.cpuAbsPct = true
+	extras := map[string]interface{}{}
+	if target != nil {
+		// No block-layer stat source on macOS: report the target as unsupported
+		// rather than faking Linux %util/await semantics.
+		payload, _, _ := computeDiskIOPayload(target, nil, time.Time{}, nil, time.Now())
+		extras["diskIO"] = payload
+	}
+	s.assemblePerformanceWithTiming(out, cpuOn, memOn, diskOn, netOn, extras, timing, started, parseStart)
 }
 
 func isSectionMarker(line string) bool {

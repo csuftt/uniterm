@@ -49,6 +49,13 @@
         </div>
 
         <div v-if="cpuAlert.text.value" class="alert-hint" :class="cpuAlert.cssClass.value">{{ cpuAlert.text.value }}</div>
+        <div v-if="perfTiming" class="refresh-info perf-refresh-info" :class="{ 'is-error': perfTiming.status === 'error' }">
+          <span class="refresh-state">{{ t('monitor.refreshStatus') }}: {{ timingStatusLabel(t, perfTiming) }}</span>
+          <span>{{ t('monitor.refreshTime') }}: {{ perfRefreshTime }}</span>
+          <span v-if="perfDuration != null">{{ t('monitor.refreshDuration') }}: {{ formatTimingMs(perfDuration) }}</span>
+          <span v-if="perfTiming.seq != null">{{ t('monitor.refreshSeq') }}: {{ perfTiming.seq }}</span>
+          <span v-if="perfTiming.error" class="refresh-error" :title="perfTiming.error">{{ perfTiming.error }}</span>
+        </div>
 
         <!-- CPU load average -->
         <div class="load-row">
@@ -165,13 +172,60 @@
             </button>
           </div>
           <div v-if="diskLoading" class="detail-empty">{{ t('monitor.loading') }}</div>
-          <div v-for="d in sortedMountedDisks" v-else :key="d.name + d.mountPoint" class="detail-row disk">
-            <span class="detail-name" :title="d.name">{{ d.mountPoint || d.name }}</span>
+          <div v-for="d in sortedMountedDisks" v-else :key="d.name + d.mountPoint" class="detail-row disk clickable" role="button" tabindex="0"
+            @click="openDiskIO(d)"
+            @keydown.enter.prevent="openDiskIO(d)"
+          >
+            <span class="detail-name" :title="d.mountPoint || d.name">{{ d.mountPoint || d.name }}</span>
             <div class="detail-bar"><div class="detail-fill" :class="alerts.rawClass('disk', d.usage)" :style="{ width: fmtWidth(d.usage) }" /></div>
             <span class="detail-val" :class="alerts.rawClass('disk', d.usage)"><span class="mem-pct">{{ fmtPct(d.usage, false) }}</span> {{ d.used }} / {{ d.total }}</span>
           </div>
         </div>
         <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
+      </div>
+
+      <!-- Top processes -->
+      <div v-if="sec('processTop')" class="card process-top-card" :class="{ 'is-refreshing': awaitingTop }" @click="openProcessesTab">
+        <div class="top-card-head">
+          <span class="top-card-title">{{ t('monitor.processTop') }}</span>
+          <span class="top-card-action">{{ t('monitor.openProcessesTab') }}</span>
+        </div>
+        <div class="detail-list top-list">
+          <div class="detail-head top-head-row">
+            <button
+              class="top-sort-head"
+              :class="{ active: topSort === 'cpu' }"
+              :title="t('monitor.sortCpuDesc')"
+              @click.stop="setTopSort('cpu')"
+            >CPU</button>
+            <button
+              class="top-sort-head"
+              :class="{ active: topSort === 'mem' }"
+              :title="t('monitor.sortMemDesc')"
+              @click.stop="setTopSort('mem')"
+            >{{ t('monitor.mem') }}</button>
+            <span class="top-cmd-head">{{ t('monitor.cmd') }}</span>
+          </div>
+          <div v-if="!sortedTopProcesses.length" class="detail-empty">{{ t('monitor.noProcesses') }}</div>
+          <div
+            v-for="p in sortedTopProcesses"
+            v-else
+            :key="p.pid"
+            class="detail-row top-row"
+          >
+            <span class="top-cpu">{{ formatPercentVal(p.cpu) }}</span>
+            <span class="top-mem">{{ formatPercentVal(p.mem) }}</span>
+            <span class="top-cmd"><ProcessCommandCell :text="processCommand(p)" :row="p" @open-detail="openProcessesTab" /></span>
+          </div>
+        </div>
+        <div v-if="topTiming" class="refresh-info top-refresh-info" :class="{ 'is-error': topTiming.status === 'error' }">
+          <span class="refresh-state">{{ t('monitor.refreshStatus') }}: {{ timingStatusLabel(t, topTiming) }}</span>
+          <span>{{ t('monitor.refreshTime') }}: {{ topRefreshTime }}</span>
+          <span v-if="topDuration != null">{{ t('monitor.refreshDuration') }}: {{ formatTimingMs(topDuration) }}</span>
+          <span v-if="topTiming.seq != null">{{ t('monitor.refreshSeq') }}: {{ topTiming.seq }}</span>
+          <span v-if="topTiming.error" class="refresh-error" :title="topTiming.error">{{ topTiming.error }}</span>
+        </div>
+        <div v-if="awaitingTop" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
       <!-- Host clock -->
@@ -191,6 +245,46 @@
         <div v-if="awaitingSystem" class="card-loading"><span class="card-spinner" /></div>
       </div>
     </div>
+
+    <!-- Disk I/O detail dialog: opening starts targeted sampling for this mount;
+         closing stops it again. -->    <el-dialog
+      v-model="diskIODialogVisible"
+      append-to-body
+      :title="t('monitor.diskIO.title')"
+      width="34rem"
+      :style="{ maxWidth: '94vw' }"
+      @close="stopDiskIOSampling"
+      @closed="onDiskIODialogClosed"
+    >
+      <div v-if="diskIOTarget" class="disk-io-dialog">
+        <div class="disk-io-identity">
+          <div class="disk-io-meta-row">
+            <span class="disk-io-meta-label">{{ t('monitor.diskIO.mountPoint') }}</span>
+            <span class="disk-io-meta-value">{{ diskIOTarget.mountPoint || '-' }}</span>
+          </div>
+          <div class="disk-io-meta-row">
+            <span class="disk-io-meta-label">{{ t('monitor.diskIO.device') }}</span>
+            <span class="disk-io-meta-value">{{ diskIOTarget.device || '-' }}</span>
+          </div>
+          <div v-if="diskIOTarget.fstype || diskIOTarget.total" class="disk-io-meta-row">
+            <span class="disk-io-meta-label">{{ t('monitor.diskIO.capacity') }}</span>
+            <span class="disk-io-meta-value">
+              {{ [diskIOTarget.fstype, diskIOTarget.used, diskIOTarget.total].filter(Boolean).join(' · ') || '-' }}
+            </span>
+          </div>
+        </div>
+
+        <div v-if="!diskIOData" class="disk-io-hint">{{ t('monitor.diskIO.waiting') }}</div>
+        <div v-else-if="!diskIOData.supported" class="disk-io-hint">{{ t('monitor.diskIO.unavailable') }}</div>
+
+        <div class="disk-io-grid">
+          <div v-for="m in diskIOMetrics" :key="m.key" class="disk-io-metric">
+            <span class="disk-io-metric-label">{{ m.label }}</span>
+            <span class="disk-io-metric-value">{{ m.value }}</span>
+          </div>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -202,10 +296,26 @@ import { msg } from '../services/message'
 import { useCompanionStore } from '../stores/companionStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useSettingsStore } from '../stores/settingsStore'
+import { useTabStore } from '../stores/tabStore'
 import { monitorSectionEnabled } from '../types/settings'
 import { useMonitorAlerts, useAlertView } from '../composables/useMonitorAlerts'
 import { Events } from '@wailsio/runtime'
-import { SetMonitorActiveTab, SetMonitorPaused, GetDisks } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { SetMonitorActiveTab, SetMonitorPaused, GetDisks, SetMonitorDiskIOTarget } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { extractDiskIO, formatRate, formatNum, formatCount } from '../utils/monitorDisk'
+import type { DiskIOTarget } from '../utils/monitorDisk'
+import ProcessCommandCell from './ProcessCommandCell.vue'
+import { extractTopProcesses, sortTopProcesses } from '../utils/monitorProcesses'
+import type { MonitorProcess } from '../utils/monitorProcesses'
+import {
+  extractTiming,
+  fallbackTiming,
+  formatTimingMs,
+  formatTimingTime,
+  timingDurationMs,
+  timingStatusLabel,
+  timingTimestamp,
+  type MonitorTiming,
+} from '../utils/monitorTiming'
 const { t } = useI18n()
 const settingsStore = useSettingsStore()
 
@@ -223,6 +333,7 @@ function sec(key: string): boolean {
 }
 const companionStore = useCompanionStore()
 const panelStore = usePanelStore()
+const tabStore = useTabStore()
 
 const connecting = ref(false)
 const connectError = ref('')
@@ -237,12 +348,23 @@ const systemInfo = ref<Record<string, any> | null>(null)
 // cached cards that long made every switch look like a fresh load.
 const awaitingSystem = ref(false)
 const awaitingPerf = ref(false)
+// Top processes is fed by its own payload/timing and can arrive independently
+// of performance frames, so it keeps its own refreshing state.
+const awaitingTop = ref(false)
 let perfVeilTimer: ReturnType<typeof setTimeout> | null = null
+let topVeilTimer: ReturnType<typeof setTimeout> | null = null
 
 function clearPerfVeilTimer() {
   if (perfVeilTimer) {
     clearTimeout(perfVeilTimer)
     perfVeilTimer = null
+  }
+}
+
+function clearTopVeilTimer() {
+  if (topVeilTimer) {
+    clearTimeout(topVeilTimer)
+    topVeilTimer = null
   }
 }
 
@@ -266,6 +388,130 @@ const showDisks = ref(true)
 
 // Only directories with a mount point are shown in the disk detail list.
 const mountedDisks = computed(() => disks.value.filter((d: any) => d.mountPoint))
+
+// Top-processes compact panel: the backend supplies the CPU/memory union,
+// and the panel itself only ever sorts descending on CPU or memory.
+const topProcesses = ref<MonitorProcess[]>([])
+const topSort = ref<'cpu' | 'mem'>('cpu')
+const sortedTopProcesses = computed(() => sortTopProcesses(topProcesses.value, topSort.value))
+const perfTiming = ref<MonitorTiming | null>(null)
+const perfRefreshedAt = ref(0)
+const topTiming = ref<MonitorTiming | null>(null)
+const topRefreshedAt = ref(0)
+const perfDuration = computed(() => timingDurationMs(perfTiming.value))
+const topDuration = computed(() => timingDurationMs(topTiming.value))
+const perfRefreshTime = computed(() =>
+  formatTimingTime(timingTimestamp(perfTiming.value) ?? (perfRefreshedAt.value || null)))
+const topRefreshTime = computed(() =>
+  formatTimingTime(timingTimestamp(topTiming.value) ?? (topRefreshedAt.value || null)))
+
+function setTopSort(key: 'cpu' | 'mem') {
+  // A click always means "largest first"; no ascending or cleared state.
+  topSort.value = key
+}
+
+function processCommand(p: MonitorProcess): string {
+  return String(p.cmd || p.name || '-')
+}
+
+function formatPercentVal(value: unknown): string {
+  const n = Number(value)
+  return Number.isFinite(n) ? n.toFixed(1) + '%' : '-'
+}
+
+function openProcessesTab() {
+  const sid = sessionId.value
+  if (!sid) return
+  const panelId = companionStore.activeSshPanelId
+  const panel = panelId ? panelStore.getPanel(panelId) : null
+  const base = panel?.config?.name || panel?.title || ''
+  const title = base ? `${t('monitor.processesTabTitle')} - ${base}` : t('monitor.processesTabTitle')
+  tabStore.openMonitorProcessesTab(sid, title, panelId || undefined, panel?.tabId)
+}
+
+// Disk I/O detail dialog. Opening sets the target on the monitor session so
+// only that mount is sampled; closing clears it again.
+const diskIODialogVisible = ref(false)
+const diskIOTarget = ref<DiskIOTarget | null>(null)
+const lastDiskIO = ref<any>(null)
+let diskIOTargetSessionId = ''
+
+function diskDeviceOf(d: any): string {
+  return String(d?.device || d?.source || d?.name || '').trim()
+}
+
+function openDiskIO(d: any) {
+  const sid = sessionId.value
+  if (!sid) return
+  const nextMountPoint = String(d.mountPoint || '')
+  if (diskIOTargetSessionId !== sid || diskIOTarget.value?.mountPoint !== nextMountPoint) {
+    lastDiskIO.value = null
+  }
+  diskIOTargetSessionId = sid
+  diskIOTarget.value = {
+    mountPoint: String(d.mountPoint || ''),
+    device: diskDeviceOf(d),
+    name: d.name,
+    source: d.source,
+    total: d.total,
+    used: d.used,
+    usage: d.usage,
+    fstype: d.fsType || d.fstype,
+  }
+  if (diskIODialogVisible.value) startDiskIOSampling()
+  else diskIODialogVisible.value = true
+}
+
+function startDiskIOSampling() {
+  const sid = diskIOTargetSessionId
+  const target = diskIOTarget.value
+  if (!sid || !target) return
+  SetMonitorDiskIOTarget(sid, target.mountPoint).catch(() => {})
+}
+
+function stopDiskIOSampling() {
+  const sid = diskIOTargetSessionId
+  diskIOTargetSessionId = ''
+  if (!sid) return
+  SetMonitorDiskIOTarget(sid, '').catch(() => {})
+}
+
+function onDiskIODialogClosed() {
+  // A quick close-then-reopen fires the old dialog's closed event after the
+  // new target was already selected; only clear when it is really closed.
+  if (!diskIODialogVisible.value) clearDiskIOState()
+}
+
+function clearDiskIOState() {
+  diskIOTarget.value = null
+  lastDiskIO.value = null
+  diskIOTargetSessionId = ''
+}
+
+watch(diskIODialogVisible, (visible) => {
+  if (visible) startDiskIOSampling()
+  else stopDiskIOSampling()
+})
+
+const diskIOData = computed(() => extractDiskIO(lastDiskIO.value, diskIOTarget.value))
+
+const diskIOMetrics = computed(() => {
+  const s = diskIOData.value
+  const supported = !!s && s.supported
+  const rate = (v: number | null | undefined) => supported ? formatRate(v) : '--'
+  const numVal = (v: number | null | undefined, digits = 2) => supported ? formatNum(v, digits) : '--'
+  return [
+    { key: 'readRate', label: t('monitor.diskIO.readRate'), value: rate(s?.readBytesPerSec) },
+    { key: 'writeRate', label: t('monitor.diskIO.writeRate'), value: rate(s?.writeBytesPerSec) },
+    { key: 'readIops', label: t('monitor.diskIO.readIops'), value: numVal(s?.readOpsPerSec) },
+    { key: 'writeIops', label: t('monitor.diskIO.writeIops'), value: numVal(s?.writeOpsPerSec) },
+    { key: 'await', label: t('monitor.diskIO.await'), value: supported ? (s?.awaitMs == null ? '--' : `${formatNum(s.awaitMs, 2)} ms`) : '--' },
+    { key: 'aquSz', label: t('monitor.diskIO.aquSz'), value: numVal(s?.aquSz) },
+    { key: 'util', label: t('monitor.diskIO.util'), value: supported ? (s?.utilPct == null ? '--' : `${formatNum(s.utilPct, 1)}%`) : '--' },
+    { key: 'inFlight', label: t('monitor.diskIO.inFlight'), value: supported ? formatCount(s?.inFlight) : '--' },
+    { key: 'sampleSec', label: t('monitor.diskIO.sampleSec'), value: supported ? (s?.sampleSec == null ? '--' : `${formatNum(s.sampleSec, 2)} s`) : '--' },
+  ]
+})
 
 // Detail-list sorting: click a column header to cycle descending -> ascending
 // -> default (natural) order. Each list keeps its own state.
@@ -489,6 +735,9 @@ function bindListeners() {
       if (payload.type === 'performance') {
         clearPerfVeilTimer()
         awaitingPerf.value = false
+        const frameTiming = extractTiming(payload) ?? fallbackTiming({ now: Date.now() })
+        perfTiming.value = frameTiming
+        perfRefreshedAt.value = timingTimestamp(frameTiming) ?? Date.now()
         if (payload.cpu) {
           cpu.value = {
             usage: payload.cpu.usage || 0,
@@ -535,6 +784,7 @@ function bindListeners() {
           }
         }
         if (Array.isArray(payload.cpus)) cpus.value = payload.cpus
+        if ('diskIO' in payload) lastDiskIO.value = payload.diskIO ?? null
         // Physical memory only: swap is intentionally never fed to the alert
         // state machine. Frames are fed once, after all values are updated.
         alerts.feed({
@@ -542,6 +792,31 @@ function bindListeners() {
           ...(payload.memory ? { memory: payload.memory.usage } : {}),
           ...(payload.disk ? { disk: payload.disk.usage } : {}),
         })
+      }
+      // Top processes may ride along in the performance payload or arrive as
+      // its own frame; both shapes are accepted. Standalone topProcesses frames
+      // carry their own timing and refresh state, independent of performance.
+      const isTopFrame = payload.type === 'topProcesses' || payload.type === 'top_processes'
+      const top = extractTopProcesses(payload)
+      if (top) topProcesses.value = top
+      if (isTopFrame) {
+        const frameTiming = extractTiming(payload) ?? fallbackTiming({
+          rowCount: top?.length ?? topProcesses.value.length,
+          now: Date.now(),
+        })
+        topTiming.value = frameTiming
+        topRefreshedAt.value = timingTimestamp(frameTiming) ?? Date.now()
+        clearTopVeilTimer()
+        awaitingTop.value = false
+      } else if (top && payload.type === 'performance') {
+        const nextTiming = fallbackTiming({ rowCount: top.length, now: Date.now() })
+        topTiming.value = nextTiming
+        topRefreshedAt.value = timingTimestamp(nextTiming) ?? Date.now()
+        clearTopVeilTimer()
+        awaitingTop.value = false
+      }
+      if (payload.type === 'diskIO' && 'diskIO' in payload) {
+        lastDiskIO.value = payload.diskIO ?? null
       }
     } catch { /* ignore */ }
    })
@@ -570,6 +845,17 @@ function restoreCache(): boolean {
 watch(sessionId, (sid) => {
   // Different host: previous alert levels and streaks no longer apply.
   alerts.reset()
+  // Close per-host overlays and stop targeted disk sampling before the new
+  // session takes over; their data belongs to the previous host.
+  if (diskIODialogVisible.value) diskIODialogVisible.value = false
+  stopDiskIOSampling()
+  lastDiskIO.value = null
+  diskIOTarget.value = null
+  topProcesses.value = []
+  topTiming.value = null
+  topRefreshedAt.value = 0
+  perfTiming.value = null
+  perfRefreshedAt.value = 0
   // Restored cache is still the previous host's snapshot, so the perf cards
   // (CPU/memory/network/disk) always veil until this session reports in —
   // just not the system/clock cards, whose payload arrives only every 30s.
@@ -577,10 +863,13 @@ watch(sessionId, (sid) => {
   // within one poll tick (~3s) without a 30s blank on the static cards.
   const restored = restoreCache()
   awaitingPerf.value = true
+  awaitingTop.value = true
   clearPerfVeilTimer()
+  clearTopVeilTimer()
   // Safety net: a session that never pushes perf (paused / dead connection)
   // must not leave the cards veiled forever.
   perfVeilTimer = setTimeout(() => { awaitingPerf.value = false }, 8000)
+  topVeilTimer = setTimeout(() => { awaitingTop.value = false }, 8000)
 
   if (restored) {
     awaitingSystem.value = false
@@ -672,6 +961,9 @@ onMounted(() => {
 onUnmounted(() => {
   unsub?.()
   clearPerfVeilTimer()
+  clearTopVeilTimer()
+  if (diskIODialogVisible.value) diskIODialogVisible.value = false
+  stopDiskIOSampling()
   if (clockTimer) window.clearInterval(clockTimer)
   clockTimer = null
   if (diskRetryTimer) {
@@ -1033,6 +1325,188 @@ onUnmounted(() => {
   padding: 0.375rem 0;
   font-size: 0.6875rem;
   color: var(--text-muted);
+}
+
+.refresh-info {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+  padding-top: 0.375rem;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.625rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.refresh-info.is-error .refresh-state {
+  color: var(--error);
+}
+
+.refresh-info .refresh-error {
+  color: var(--error);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.detail-row.disk.clickable {
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  padding: 0.125rem 0.1875rem;
+  margin: 0 -0.1875rem;
+  transition: background 0.12s ease;
+}
+.detail-row.disk.clickable:hover,
+.detail-row.disk.clickable:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+/* Top-processes compact panel: CPU/memory are the only sortable headers and
+   use the red tint; the command line stays plain and truncated. */
+.process-top-card {
+  cursor: pointer;
+}
+.top-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.top-card-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.top-card-action {
+  font-size: 0.625rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.process-top-card:hover .top-card-action { color: var(--accent); }
+.top-list {
+  max-height: 13rem;
+  padding-top: 0;
+  border-top: none;
+}
+.top-head-row,
+.top-row {
+  display: grid;
+  grid-template-columns: 3rem 3rem minmax(0, 1fr);
+  gap: 0.375rem;
+  align-items: center;
+}
+.top-sort-head {
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 0.125rem 0.25rem;
+  font: inherit;
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.25;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
+  color: var(--accent);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.top-sort-head:hover { background: color-mix(in srgb, var(--accent) 26%, var(--bg-surface)); }
+.top-sort-head.active {
+  background: var(--error);
+  color: var(--on-accent);
+}
+.top-cmd-head {
+  font-size: 0.625rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+.top-row { font-size: 0.6875rem; }
+.top-cpu,
+.top-mem {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.top-cmd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+/* Disk I/O detail dialog */
+.disk-io-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+.disk-io-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.disk-io-meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.disk-io-meta-label {
+  width: 7rem;
+  flex-shrink: 0;
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+}
+.disk-io-meta-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.75rem;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  word-break: break-all;
+  user-select: text;
+}
+.disk-io-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.disk-io-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.disk-io-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  min-width: 0;
+}
+.disk-io-metric-label {
+  font-size: 0.625rem;
+  color: var(--text-muted);
+}
+.disk-io-metric-value {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Usage alerts: tint the whole card and its value/bar, plus a plain-text

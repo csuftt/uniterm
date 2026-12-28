@@ -14,6 +14,10 @@ import type { ConnectionConfig } from '../types/session'
 export interface CompanionEntry {
   sftpSessionId?: string
   monitorSessionId?: string
+  // SSH panel session that the current monitor session was created for. A
+  // reconnect replaces panel.sessionId; keeping this lets ensureMonitor drop
+  // the stale monitor session instead of reusing/leaking it across hosts.
+  monitorPanelSessionId?: string
   creatingSftp?: boolean
   creatingMonitor?: boolean
 }
@@ -84,6 +88,14 @@ export const useCompanionStore = defineStore('companion', () => {
   const tabStore = useTabStore()
 
   function getActiveSshPanelId(): string | null {
+    const activeTab = tabStore.activeTab
+    // A process workspace tab is a companion view of its originating SSH
+    // connection. Resolving sourcePanelId here keeps the monitor sidebar bound
+    // to the same host while the process tab is active.
+    if (activeTab?.type === 'monitor-processes' && activeTab.sourcePanelId) {
+      const sourcePanel = panelStore.getPanel(activeTab.sourcePanelId)
+      if (sourcePanel?.type === 'ssh') return activeTab.sourcePanelId
+    }
     const pid = tabStore.getActivePanelId()
     if (!pid) return null
     const panel = panelStore.getPanel(pid)
@@ -167,6 +179,13 @@ export const useCompanionStore = defineStore('companion', () => {
     if (!pid) return null
     return entries.value[pid]?.monitorSessionId ?? null
   })
+
+  // Stable lookup for companion views (e.g. the process workspace tab) that
+  // need to follow their source SSH panel across tab switches/reconnects.
+  function monitorSessionIdForPanel(panelId: string | null | undefined): string | null {
+    if (!panelId) return null
+    return entries.value[panelId]?.monitorSessionId ?? null
+  }
 
   // Companion file-panel transfer lists are stored in panelStore under a key
   // derived from the owning (SSH/WSL) panel id. Terminal tabs use the same
@@ -326,7 +345,23 @@ export const useCompanionStore = defineStore('companion', () => {
     const config = resolveConfig(sshPanelId)
     if (!config) return null
     const entry = ensureEntry(sshPanelId)
+    const panelSessionId = panelStore.getPanel(sshPanelId)?.sessionId ?? ''
+    const panelChanged = !!entry.monitorPanelSessionId && !!panelSessionId && entry.monitorPanelSessionId !== panelSessionId
+    if (panelChanged) {
+      // The SSH panel reconnected: the prior monitor session belongs to the
+      // old transport. Drop it so this panel (and any process tab following
+      // it) never receives frames from the previous connection.
+      if (entry.monitorSessionId) {
+        const stale = entry.monitorSessionId
+        entry.monitorSessionId = undefined
+        try { await CloseSession(stale) } catch { /* ignore */ }
+      }
+      entry.monitorPanelSessionId = panelSessionId
+    }
     if (entry.monitorSessionId && await sessionAlive(entry.monitorSessionId)) {
+      if (panelSessionId && entry.monitorPanelSessionId !== panelSessionId) {
+        entry.monitorPanelSessionId = panelSessionId
+      }
       return entry.monitorSessionId
     }
     if (entry.monitorSessionId) {
@@ -336,18 +371,39 @@ export const useCompanionStore = defineStore('companion', () => {
     if (entry.creatingMonitor) {
       for (let i = 0; i < 50; i++) {
         await new Promise(r => setTimeout(r, 100))
-        if (entry.monitorSessionId) return entry.monitorSessionId
+        if (entry.monitorSessionId && entry.monitorPanelSessionId === panelSessionId) return entry.monitorSessionId
         if (!entry.creatingMonitor) break
       }
-      return entry.monitorSessionId ?? null
+      if (entry.monitorSessionId && entry.monitorPanelSessionId === panelSessionId) return entry.monitorSessionId
+      if (entry.monitorSessionId) {
+        const stale = entry.monitorSessionId
+        entry.monitorSessionId = undefined
+        try { await CloseSession(stale) } catch { /* ignore */ }
+      }
     }
     entry.creatingMonitor = true
     try {
       config.type = 'monitor'
       const info = await CreateSession('monitor', config)
+      const currentPanelSessionId = panelStore.getPanel(sshPanelId)?.sessionId ?? ''
+      if (panelSessionId && currentPanelSessionId && currentPanelSessionId !== panelSessionId) {
+        // The panel reconnected while CreateSession was in flight; discard the
+        // session created for the previous transport.
+        try { await CloseSession(info.id) } catch { /* ignore */ }
+        entries.value = {
+          ...entries.value,
+          [sshPanelId]: { ...entries.value[sshPanelId], creatingMonitor: false },
+        }
+        return null
+      }
       entries.value = {
         ...entries.value,
-        [sshPanelId]: { ...entries.value[sshPanelId], monitorSessionId: info.id, creatingMonitor: false },
+        [sshPanelId]: {
+          ...entries.value[sshPanelId],
+          monitorSessionId: info.id,
+          monitorPanelSessionId: panelSessionId || entries.value[sshPanelId]?.monitorPanelSessionId,
+          creatingMonitor: false,
+        },
       }
       sessionStore.initSession(info.id)
       applyMonitorSections(info.id)
@@ -461,6 +517,7 @@ export const useCompanionStore = defineStore('companion', () => {
     filesConnected,
     currentSftpSessionId,
     currentMonitorSessionId,
+    monitorSessionIdForPanel,
     transferKey,
     sftpTransferKeyOf,
     ensureSftp,

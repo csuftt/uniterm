@@ -209,7 +209,7 @@ import { useOutputLog } from '../composables/useOutputLog'
 import { msg } from '../services/message'
 import { ElMessageBox } from 'element-plus'
 import { saveWorkspaceToConnections } from '../composables/savedWorkspace'
-import type { TerminalTab, SettingsTab, NetscanTab, SFTPTab, RDPTab, VNCTab, SPICETab, DBTab, MonitorTab, WorkspaceTab } from '../types/workspace'
+import type { TerminalTab, SettingsTab, NetscanTab, SFTPTab, RDPTab, VNCTab, SPICETab, DBTab, MonitorTab, MonitorProcessesTab, WorkspaceTab } from '../types/workspace'
 import { connectFileMenuKey, fileTransferProto, canOpenSshTerminal, asSshTerminalConfig } from '../utils/fileTransferUtils'
 import { connectionTypeIcon, connectionTypeIconOfKind, connectionDisplayIcon, connectionTypeColor, connectionTypeColorOfKind } from '../utils/connectionTypes'
 import DbTypeIcon from './icons/DbTypeIcon.vue'
@@ -230,7 +230,7 @@ import { isMobilePlatform } from '../utils/platform'
 import { SquareTerminal, FolderUp, X, ArrowDownUp, Lock, Radio, Save, Unlink, Copy, CopyPlus, SplitSquareHorizontal, Columns2, Rows2, RefreshCw, PanelTop, Pencil, LocateFixed, Palette, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, Terminal, ListX, PanelLeftClose, PanelRightClose, CirclePlay, CircleStop, ListVideo, Maximize, Unlock } from '@lucide/vue'
 
 const props = defineProps<{
-  tab: TerminalTab | SettingsTab | NetscanTab | SFTPTab | RDPTab | VNCTab | SPICETab | DBTab | MonitorTab | WorkspaceTab
+  tab: TerminalTab | SettingsTab | NetscanTab | SFTPTab | RDPTab | VNCTab | SPICETab | DBTab | MonitorTab | MonitorProcessesTab | WorkspaceTab
   shortcutIndex?: number
   isActive: boolean
   hasNotification?: boolean
@@ -377,7 +377,7 @@ const tabIcon = computed(() => {
   // Connection tabs with a backing panel resolve the connection's icon (its
   // dbType/containerRuntime picks the brand glyph); UI tab kinds fall back
   // to the registry entry for the tab kind itself.
-  if (t.panelId) {
+  if ('panelId' in t && t.panelId) {
     const panel = panelStore.getPanel(t.panelId)
     const cfgIcon = panel?.config ? connectionTypeIcon(panel.config) : undefined
     if (cfgIcon) return cfgIcon
@@ -396,7 +396,7 @@ const tabIconColor = computed(() => {
     if (t.type === 'sftp') return connectionTypeColorOfKind(fileTransferProto(panel?.config)) || connectionTypeColorOfKind('filetransfer')
     return connectionTypeColorOfKind(panel?.type) || connectionTypeColorOfKind('terminal')
   }
-  if (t.panelId) {
+  if ('panelId' in t && t.panelId) {
     const panel = panelStore.getPanel(t.panelId)
     const color = panel?.config ? connectionTypeColor(panel.config) : undefined
     if (color) return color
@@ -444,7 +444,8 @@ const showBroadcastIcon = computed(() =>
 
 
 const hasActiveTransfers = computed(() => {
-  if (props.tab.type === 'workspace') return false
+  if (props.tab.type === 'workspace' || props.tab.type === 'monitor-processes') return false
+  if (!('panelId' in props.tab)) return false
   const keys = [props.tab.panelId]
   // Terminal tabs also surface their companion file panel's transfers.
   if (props.tab.type === 'terminal') {
@@ -456,7 +457,7 @@ const hasActiveTransfers = computed(() => {
 })
 
 const isDisconnected = computed(() => {
-  if (props.tab.type === 'start' || props.tab.type === 'settings' || props.tab.type === 'netscan' || props.tab.type === 'manage') return false
+  if (props.tab.type === 'start' || props.tab.type === 'settings' || props.tab.type === 'netscan' || props.tab.type === 'manage' || props.tab.type === 'monitor-processes') return false
   // Tools likewise: a pure UI tab whose backing panel has no session, so the
   // session lookup below would permanently flag it "disconnected" (half-gray
   // tab label). (string compare: TabType's union predates the tools tab.)
@@ -465,7 +466,7 @@ const isDisconnected = computed(() => {
   // panel status maintained by BrowserTabContent — connected immediately when
   // no SSH tunnel is configured, once the proxy launched otherwise.
   if ((props.tab.type as string) === 'web') {
-    const p = panelStore.getPanel(props.tab.panelId)
+    const p = 'panelId' in props.tab ? panelStore.getPanel(props.tab.panelId) : null
     return !p || p.status === 'error' || p.status === 'disconnected'
   }
   // k8s main tab has no session; its connect status comes from the k8s store

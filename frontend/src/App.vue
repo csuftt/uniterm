@@ -132,6 +132,12 @@
               :key="activeTab.id"
               :session-id="getPanelSessionId(activeTab.panelId) || ''"
             />
+            <component :is="getTabComponent(MonitorProcessTab, activeTab.id)"
+              v-else-if="activeTab.type === 'monitor-processes'"
+              :key="activeTab.id"
+              :session-id="activeTab.sessionId"
+              :source-panel-id="activeTab.sourcePanelId || ''"
+            />
             <component :is="getTabComponent(K8sTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'k8s'"
               :key="activeTab.id"
@@ -301,6 +307,7 @@ const ElasticsearchTabContent = defineAsyncComponent(() => import('./components/
 const KafkaTabContent = defineAsyncComponent(() => import('./components/KafkaTabContent.vue'))
 const PulsarTabContent = defineAsyncComponent(() => import('./components/PulsarTabContent.vue'))
 const MonitorTabContent = defineAsyncComponent(() => import('./components/MonitorTabContent.vue'))
+const MonitorProcessTab = defineAsyncComponent(() => import('./components/MonitorProcessTab.vue'))
 const K8sTabContent = defineAsyncComponent(() => import('./components/K8sTabContent.vue'))
 const ContainerTabContent = defineAsyncComponent(() => import('./components/ContainerTabContent.vue'))
 const NetworkScanTabContent = defineAsyncComponent(() => import('./components/netscan/NetworkScanTabContent.vue'))
@@ -1701,7 +1708,7 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
     return
   }
   // Confirm before closing connected sessions to prevent accidental disconnect
-  if (tab && tab.type !== 'settings' && tab.type !== 'netscan' && !opts.skipConfirm) {
+  if (tab && tab.type !== 'settings' && tab.type !== 'netscan' && tab.type !== 'monitor-processes' && !opts.skipConfirm) {
     const panelIds = tab.type === 'workspace' ? tab.panelIds : 'panelId' in tab ? [tab.panelId] : []
     const hasConnected = panelIds.some(pid => {
       const p = panelStore.getPanel(pid)
@@ -1765,6 +1772,10 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
     // KeepAlive may keep the component mounted, so the poll timer + backend
     // connection in containerStore must be closed explicitly.
     containerStore.close(currentTab.id)
+  } else if (currentTab.type === 'monitor-processes') {
+    // Shared monitor session view: MonitorProcessTab stops full-process
+    // collection on deactivation/unmount; closing the tab must not close the
+    // monitor session or any panel.
   } else if (currentTab.type === 'workspace') {
     for (const pid of currentTab.panelIds) {
       collectSession(pid)
@@ -1878,7 +1889,7 @@ async function closeTabBatch(tabIds: string[]) {
   if (!targets.length) return
 
   const connectedCount = targets.reduce((n, tab) => {
-    if (tab.type === 'settings' || tab.type === 'tools' || tab.type === 'start' || tab.type === 'netscan' || tab.type === 'manage') return n
+    if (tab.type === 'settings' || tab.type === 'tools' || tab.type === 'start' || tab.type === 'netscan' || tab.type === 'manage' || tab.type === 'monitor-processes') return n
     const panelIds = tab.type === 'workspace' ? tab.panelIds : 'panelId' in tab ? [tab.panelId] : []
     const hit = panelIds.some(pid => {
       const p = panelStore.getPanel(pid)
@@ -2516,10 +2527,10 @@ watch(
   gap: 0.25rem;
 }
 
-/* The left dock rises level with the tab strip; the row's padding still
+/* The left dock reaches the very top of the window; the row's padding still
    keeps the gutter at its left and bottom. */
 .left-dock {
-  margin-top: 0.25rem;
+  margin-top: 0;
 }
 
 /* Center column between the left sidebar and the AI sidebar: active tab

@@ -7,6 +7,7 @@ export interface SavedTabEntry {
   // Tab kind as created by tabStore ('terminal' | 'sftp' | 'rdp' | 'vnc' |
   // 'spice' | 'database' | 'mongodb' | 'redis' | 'elasticsearch' | 'kafka' |
   // 'pulsar' | 'monitor' | 'k8s' | 'container' | 'x11-desktop' | 'workspace').
+  // Temporary view tabs (settings, tools, monitor-processes, …) are never saved.
   kind: string
   name: string
   // Host connection to re-resolve at restore time. Empty for self-contained

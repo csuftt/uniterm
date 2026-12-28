@@ -514,6 +514,7 @@ const MONITOR_SECTIONS: { key: string; labelKey: string }[] = [
   { key: 'allNet', labelKey: 'monitor.secAllNet' },
   { key: 'disk', labelKey: 'monitor.secDisk' },
   { key: 'allDisk', labelKey: 'monitor.secAllDisk' },
+  { key: 'processTop', labelKey: 'monitor.secProcessTop' },
   { key: 'clock', labelKey: 'monitor.secClock' },
 ]
 

@@ -29,6 +29,21 @@
         </div>
       </div>
       <div class="perf-main">
+        <div v-if="perfTiming" class="refresh-info perf-refresh-info" :class="{ 'is-error': perfTiming.status === 'error' }">
+          <span class="refresh-state">{{ t('monitor.refreshStatus') }}: {{ timingStatusLabel(t, perfTiming) }}</span>
+          <span>{{ t('monitor.refreshTime') }}: {{ perfRefreshTime }}</span>
+          <span v-if="perfDuration != null">{{ t('monitor.refreshDuration') }}: {{ formatTimingMs(perfDuration) }}</span>
+          <span v-if="perfTiming.seq != null">{{ t('monitor.refreshSeq') }}: {{ perfTiming.seq }}</span>
+          <span v-if="perfTiming.error" class="refresh-error" :title="perfTiming.error">{{ perfTiming.error }}</span>
+        </div>
+        <div v-if="topTiming" class="refresh-info top-refresh-info" :class="{ 'is-error': topTiming.status === 'error' }">
+          <span class="refresh-label">{{ t('monitor.processTop') }}</span>
+          <span class="refresh-state">{{ t('monitor.refreshStatus') }}: {{ timingStatusLabel(t, topTiming) }}</span>
+          <span>{{ t('monitor.refreshTime') }}: {{ topRefreshTime }}</span>
+          <span v-if="topDuration != null">{{ t('monitor.refreshDuration') }}: {{ formatTimingMs(topDuration) }}</span>
+          <span v-if="topTiming.seq != null">{{ t('monitor.refreshSeq') }}: {{ topTiming.seq }}</span>
+          <span v-if="topTiming.error" class="refresh-error" :title="topTiming.error">{{ topTiming.error }}</span>
+        </div>
         <div class="perf-big-value" :style="{ color: currentPerf.color }">{{ currentPerf.bigValue }}</div>
         <div v-if="activeAlertText" class="alert-hint" :class="activeAlertClass">{{ activeAlertText }}</div>
         <canvas ref="chartCanvas" class="perf-chart" />
@@ -117,6 +132,15 @@
           </div>
         </div>
         <div class="process-actions">
+          <span v-if="processTiming" class="refresh-info process-refresh-info" :class="{ 'is-error': processTiming.status === 'error' }" :title="processTiming.error || undefined">
+            <span class="refresh-state">{{ t('monitor.refreshStatus') }}: {{ timingStatusLabel(t, processTiming) }}</span>
+            <span v-if="processTiming.status !== 'error'">{{ t('monitor.refreshTime') }}: {{ processRefreshTime }}</span>
+            <span v-else-if="processRefreshedAt">{{ t('monitor.lastSuccessTime') }}: {{ processLastSuccessTime }}</span>
+            <span v-else>{{ t('monitor.noSuccessfulRefresh') }}</span>
+            <span v-if="processDuration != null">{{ t('monitor.refreshDuration') }}: {{ formatTimingMs(processDuration) }}</span>
+            <span v-if="processTiming.seq != null">{{ t('monitor.refreshSeq') }}: {{ processTiming.seq }}</span>
+            <span v-if="processTiming.error" class="refresh-error">{{ processTiming.error }}</span>
+          </span>
           <el-button :type="paused ? 'primary' : 'default'" @click="togglePause">
             {{ paused ? t('monitor.resume') : t('monitor.pause') }}
           </el-button>
@@ -131,20 +155,52 @@
         border
         height="calc(100% - 2.5rem)"
         class="process-table"
-        @sort-change="onProcessSortChange"
         @row-click="onProcessRowClick"
       >
-        <el-table-column prop="pid" label="PID" sortable="custom" :width="uiPx(80)" />
-        <el-table-column prop="name" :label="t('monitor.processName')" sortable="custom" />
-        <el-table-column prop="user" :label="t('monitor.user')" sortable="custom" :width="uiPx(100)" />
-        <el-table-column prop="state" :label="t('monitor.state')" sortable="custom" :width="uiPx(80)">
+        <el-table-column prop="pid" :width="uiPx(80)">
+          <template #header>
+            <ProcessSortHeader prop="pid" label="PID" :sort="processSortState" @toggle="toggleProcessSort" />
+          </template>
+        </el-table-column>
+        <el-table-column prop="name" :min-width="uiPx(130)" show-overflow-tooltip>
+          <template #header>
+            <ProcessSortHeader prop="name" :label="t('monitor.processName')" :sort="processSortState" @toggle="toggleProcessSort" />
+          </template>
+          <template #default="{ row }">{{ row.name || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="user" :width="uiPx(100)">
+          <template #header>
+            <ProcessSortHeader prop="user" :label="t('monitor.user')" :sort="processSortState" @toggle="toggleProcessSort" />
+          </template>
+        </el-table-column>
+        <el-table-column prop="state" :width="uiPx(80)">
+          <template #header>
+            <ProcessSortHeader prop="state" :label="t('monitor.state')" :sort="processSortState" @toggle="toggleProcessSort" />
+          </template>
           <template #default="{ row }">{{ row.state ? String(row.state)[0] : '-' }}</template>
         </el-table-column>
-        <el-table-column prop="cpu" :label="t('monitor.cpu')" sortable="custom" :width="uiPx(90)">
+        <el-table-column prop="cpu" :width="uiPx(90)">
+          <template #header>
+            <ProcessSortHeader prop="cpu" :label="t('monitor.cpu')" :sort="processSortState" @toggle="toggleProcessSort" />
+          </template>
           <template #default="{ row }">{{ row.cpu }}%</template>
         </el-table-column>
-        <el-table-column prop="mem" :label="t('monitor.mem')" sortable="custom" :width="uiPx(90)">
-          <template #default="{ row }">{{ row.mem }}%</template>
+        <el-table-column prop="mem" :width="uiPx(118)">
+          <template #header>
+            <ProcessSortHeader prop="mem" :label="t('monitor.mem')" :sort="processSortState" @toggle="toggleProcessSort" />
+          </template>
+          <template #default="{ row }">
+            <span>{{ row.mem }}%</span>
+            <span v-if="absoluteMem(row)" class="process-mem-abs">{{ absoluteMem(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="cmd" :min-width="uiPx(240)">
+          <template #header>
+            <ProcessSortHeader prop="cmd" :label="t('monitor.cmd')" :sort="processSortState" @toggle="toggleProcessSort" />
+          </template>
+          <template #default="{ row }">
+            <ProcessCommandCell :text="row.cmd || '-'" :row="row" @open-detail="onProcessRowClick" />
+          </template>
         </el-table-column>
         <el-table-column :label="''" :width="uiPx(86)" align="center" class-name="proc-act-cell">
           <template #default="{ row }">
@@ -574,11 +630,25 @@ import { useI18n } from '../i18n'
 import { useSettingsStore } from '../stores/settingsStore'
 import { monitorSectionEnabled } from '../types/settings'
 import { uiPx } from '../utils/uiScale'
+import { extractTopProcesses, filterProcesses, mergeProcessList, sortProcessList } from '../utils/monitorProcesses'
+import type { ProcessSortState } from '../utils/monitorProcesses'
+import {
+  extractTiming,
+  fallbackTiming,
+  formatTimingMs,
+  formatTimingTime,
+  timingDurationMs,
+  timingStatusLabel,
+  timingTimestamp,
+  type MonitorTiming,
+} from '../utils/monitorTiming'
 import { useMonitorAlerts, useAlertView } from '../composables/useMonitorAlerts'
 
 import Menu from './Menu.vue'
 import { Events } from '@wailsio/runtime'
 import MenuItem from './MenuItem.vue'
+import ProcessSortHeader from './ProcessSortHeader.vue'
+import ProcessCommandCell from './ProcessCommandCell.vue'
 
 const props = defineProps<{
   sessionId: string
@@ -645,6 +715,25 @@ const currentDisk = ref({ total: '', used: '', usage: 0 })
 const currentNet = ref({ rx: 0, tx: 0, rxTotal: 0, txTotal: 0 })
 const processList = ref<any[]>([])
 const processTableRef = ref<any>(null)
+// Per-payload refresh state: performance, topProcesses and the full process
+// list arrive as independent frames with their own timing blocks.
+const perfTiming = ref<MonitorTiming | null>(null)
+const topTiming = ref<MonitorTiming | null>(null)
+const processTiming = ref<MonitorTiming | null>(null)
+const perfRefreshedAt = ref(0)
+const topRefreshedAt = ref(0)
+const processRefreshedAt = ref(0)
+const topProcesses = ref<any[]>([])
+const perfDuration = computed(() => timingDurationMs(perfTiming.value))
+const topDuration = computed(() => timingDurationMs(topTiming.value))
+const processDuration = computed(() => timingDurationMs(processTiming.value))
+const perfRefreshTime = computed(() =>
+  formatTimingTime(timingTimestamp(perfTiming.value) ?? (perfRefreshedAt.value || null)))
+const topRefreshTime = computed(() =>
+  formatTimingTime(timingTimestamp(topTiming.value) ?? (topRefreshedAt.value || null)))
+const processRefreshTime = computed(() =>
+  formatTimingTime(timingTimestamp(processTiming.value) ?? (processRefreshedAt.value || null)))
+const processLastSuccessTime = computed(() => formatTimingTime(processRefreshedAt.value || null))
 
 // Merge a fresh full snapshot by PID. Reusing the unchanged row objects —
 // and the previous array itself when an entire frame is identical — keeps the
@@ -652,28 +741,7 @@ const processTableRef = ref<any>(null)
 // Without this, every 3s poll replaced thousands of objects, forcing a full
 // re-render and losing the user's place in the list.
 function mergeProcesses(next: any[]): any[] {
-  const prev = processList.value
-  if (prev.length !== next.length) return next
-  const prevByPid = new Map<number, any>()
-  for (const row of prev) prevByPid.set(row.pid, row)
-  let changed = false
-  const merged = next.map((row, i) => {
-    // Detect reordering even when the same rows come back (the backend sorts
-    // by CPU, so order can move without the object set changing).
-    if (prev[i].pid !== row.pid) changed = true
-    const old = prevByPid.get(row.pid)
-    if (!old) {
-      changed = true
-      return row
-    }
-    const keys = Object.keys(old)
-    if (keys.length !== Object.keys(row).length || keys.some(k => old[k] !== row[k])) {
-      changed = true
-      return row
-    }
-    return old
-  })
-  return changed ? merged : prev
+  return mergeProcessList(processList.value, next)
 }
 // False while the component is hidden by KeepAlive: the full process payload
 // is skipped instead of being rendered in a hidden pane.
@@ -964,36 +1032,32 @@ function fmtWidth(v: unknown): string {
 const PAGE_SIZE = 200
 const NEAR_BOTTOM_PX = 300
 
-const filteredProcesses = computed(() => {
-  const q = processSearch.value.trim().toLowerCase()
-  if (!q) return processList.value
-  return processList.value.filter((p: any) =>
-    String(p.name).toLowerCase().includes(q) ||
-    String(p.user).toLowerCase().includes(q) ||
-    String(p.pid).includes(q)
-  )
-})
+const filteredProcesses = computed(() => filterProcesses(processList.value, processSearch.value))
 
 // Client-side sort over the full (filtered) list; el-table's own sort would
-// only order the rendered slice.
-const processSortState = ref<{ prop: string; order: string } | null>(null)
+// only order the rendered slice. Every data column keeps both directions.
+const processSortState = ref<ProcessSortState | null>(null)
 
-function onProcessSortChange({ prop, order }: { prop: string; order: string | null }) {
-  processSortState.value = order ? { prop, order } : null
+function toggleProcessSort(prop: string) {
+  const current = processSortState.value
+  if (current?.prop === prop) {
+    processSortState.value = { prop, order: current.order === 'desc' ? 'asc' : 'desc' }
+  } else {
+    processSortState.value = { prop, order: 'desc' }
+  }
+  processVisiblePages.value = 1
 }
 
-const sortedProcesses = computed(() => {
-  const list = [...filteredProcesses.value]
-  const s = processSortState.value
-  if (!s) return list
-  const dir = s.order === 'descending' ? -1 : 1
-  return list.sort((a: any, b: any) => {
-    const av = a[s.prop]
-    const bv = b[s.prop]
-    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir
-    return String(av ?? '').localeCompare(String(bv ?? '')) * dir
-  })
-})
+function absoluteMem(row: any): string {
+  if (!row) return ''
+  const bytes = Number(row.memBytes ?? row.rssBytes)
+  if (Number.isFinite(bytes) && bytes > 0) return formatBytes(bytes)
+  const kb = Number(row.rssKB ?? row.rssKb ?? row.rssKBytes)
+  if (Number.isFinite(kb) && kb > 0) return formatBytes(kb * 1024)
+  return ''
+}
+
+const sortedProcesses = computed(() => sortProcessList(filteredProcesses.value, processSortState.value))
 
 const processVisiblePages = ref(1)
 const visibleProcesses = computed(() => sortedProcesses.value.slice(0, processVisiblePages.value * PAGE_SIZE))
@@ -1659,6 +1723,9 @@ function startLiveUpdates() {
         return
       }
       if (payload.type === 'performance') {
+        const frameTiming = extractTiming(payload) ?? fallbackTiming({ now: Date.now() })
+        perfTiming.value = frameTiming
+        perfRefreshedAt.value = timingTimestamp(frameTiming) ?? Date.now()
         if (payload.cpu) {
           currentCpu.value = payload.cpu
           pushHistory(cpuHistory.value, payload.cpu.usage || 0)
@@ -1686,8 +1753,20 @@ function startLiveUpdates() {
           ...(payload.memory ? { memory: payload.memory.usage } : {}),
           ...(payload.disk ? { disk: payload.disk.usage } : {}),
         })
+        const embeddedTop = extractTopProcesses(payload)
+        if (embeddedTop) topProcesses.value = embeddedTop
       }
-      if (payload.type === 'processes' && payload.processes) {
+      if (payload.type === 'topProcesses' || payload.type === 'top_processes') {
+        const top = extractTopProcesses(payload)
+        if (top) topProcesses.value = top
+        const frameTiming = extractTiming(payload) ?? fallbackTiming({
+          rowCount: top?.length ?? topProcesses.value.length,
+          now: Date.now(),
+        })
+        topTiming.value = frameTiming
+        topRefreshedAt.value = timingTimestamp(frameTiming) ?? Date.now()
+      }
+      if (payload.type === 'processes' && payload.processes && payload.timing?.status !== 'error') {
         if (payload.summary) {
           if (payload.summary.cpu) {
             processSummaryCpu.value = payload.summary.cpu
@@ -1702,6 +1781,16 @@ function startLiveUpdates() {
         // unchanged row keeps its object identity and el-table can reuse it.
         if (monitorActive.value && activeTab.value === 'processes') {
           processList.value = mergeProcesses(payload.processes)
+        }
+      }
+      if (payload.type === 'processes') {
+        const frameTiming = extractTiming(payload) ?? fallbackTiming({
+          rowCount: Array.isArray(payload.processes) ? payload.processes.length : undefined,
+          now: Date.now(),
+        })
+        processTiming.value = frameTiming
+        if (frameTiming.status !== 'error') {
+          processRefreshedAt.value = timingTimestamp(frameTiming) ?? Date.now()
         }
       }
       // Chart redraw is driven by the history watches below: pushHistory()
@@ -1745,6 +1834,13 @@ onMounted(() => {
 
 watch(() => props.sessionId, (sid) => {
   alerts.reset()
+  perfTiming.value = null
+  topTiming.value = null
+  processTiming.value = null
+  perfRefreshedAt.value = 0
+  topRefreshedAt.value = 0
+  processRefreshedAt.value = 0
+  topProcesses.value = []
   if (!sid) return
   // The panel binds its session id after the tab mounted. Re-send the state
   // now that the backend session exists; a hidden (deactivated) tab must stay
@@ -2095,6 +2191,55 @@ watch(activeTab, (tab) => {
 
 .process-actions {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.refresh-info {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.perf-main > .refresh-info {
+  padding-bottom: 0.25rem;
+}
+
+.perf-refresh-info + .top-refresh-info {
+  margin-top: -0.125rem;
+}
+
+.refresh-info .refresh-label {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.refresh-info.is-error .refresh-state {
+  color: var(--error);
+}
+
+.refresh-info .refresh-error {
+  color: var(--error);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.process-refresh-info {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  justify-content: flex-end;
+  max-width: 24rem;
 }
 
 .process-search {
@@ -2110,6 +2255,15 @@ watch(activeTab, (tab) => {
 
 .process-table :deep(.el-table__row) {
   cursor: pointer;
+}
+
+.process-mem-abs {
+  display: block;
+  margin-top: 0.0625rem;
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* System pane */

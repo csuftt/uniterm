@@ -126,6 +126,9 @@ export const CONNECTION_TYPES: ConnectionTypeInfo[] = [
   // Registry-only: monitor connections are opened from the SSH context menu,
   // not created in the form, and carry no default port.
   { type: 'monitor', label: 'Monitor', icon: Activity, category: 'other', connectMenuKey: 'sidebar.connectMonitor', formHidden: true },
+  // Processes workspace tab opened from the monitor sidebar's Top card; a
+  // temporary view over the shared monitor session, no own connection.
+  { type: 'monitor-processes', label: 'Processes', labelKey: 'monitor.processesTabTitle', icon: Activity, category: 'other', formHidden: true },
   // Pure UI tab kinds — no connection session behind them, icon/label only.
   { type: 'workspace', label: 'Workspace', icon: LayoutDashboard, category: 'other', formHidden: true, connectMenuKey: 'workspace.openSaved' },
   { type: 'settings', label: 'Settings', icon: Settings, category: 'other', formHidden: true },

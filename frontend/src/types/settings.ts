@@ -600,6 +600,7 @@ export const MONITOR_SECTION_DEFAULTS: Record<string, boolean> = {
   allNet: true,
   disk: true,
   allDisk: true,
+  processTop: true,
   clock: true,
 }
 

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, computed } from 'vue'
-import type { Tab, TerminalTab, WorkspaceTab, StartTab, ManageTab, PanelLayout, LayoutNode } from '../types/workspace'
+import type { Tab, TerminalTab, WorkspaceTab, StartTab, ManageTab, MonitorProcessesTab, PanelLayout, LayoutNode } from '../types/workspace'
 import type { IProgressState } from '@xterm/addon-progress'
 import { usePanelStore } from './panelStore'
 import { t } from '../i18n'
@@ -306,6 +306,35 @@ export const useTabStore = defineStore('tab', () => {
     return tab
   }
 
+  // Open (or reuse) the standalone process-list workspace tab for a monitor
+  // session. There is at most one such tab per session: repeated clicks from
+  // the sidebar's Top card activate the existing tab instead of spawning more.
+  function openMonitorProcessesTab(
+    sessionId: string,
+    name?: string,
+    sourcePanelId?: string,
+    afterTabId?: string,
+  ): MonitorProcessesTab {
+    const existing = tabState.tabs.find(
+      (t): t is MonitorProcessesTab => t.type === 'monitor-processes' && t.sessionId === sessionId
+    )
+    if (existing) {
+      tabState.activeTabId = existing.id
+      tabState.tabNotifications[existing.id] = false
+      return existing
+    }
+    const tab: MonitorProcessesTab = {
+      type: 'monitor-processes',
+      id: genId('monitor-processes-tab'),
+      name: name?.trim() || t('monitor.processesTabTitle'),
+      sessionId,
+      ...(sourcePanelId ? { sourcePanelId } : {}),
+    }
+    tabState.tabs.splice(insertIndexAfterTab(afterTabId), 0, tab)
+    tabState.activeTabId = tab.id
+    return tab
+  }
+
   function createWorkspaceTab(name: string, panelIds: string[], layout: PanelLayout): WorkspaceTab {
     const tab: WorkspaceTab = {
       type: 'workspace',
@@ -337,9 +366,11 @@ export const useTabStore = defineStore('tab', () => {
       }
     }
 
-    // Clear AI lock if locked panel was in this tab
+    // Clear AI lock if locked panel was in this tab. monitor-processes owns no
+    // panel: its session is shared, so closing it must not release/close panel
+    // resources or the monitor session.
     const removedPanelIds: string[] = (() => {
-      if (removed.type === 'start' || removed.type === 'manage') return []
+      if (removed.type === 'start' || removed.type === 'manage' || removed.type === 'monitor-processes') return []
       if (removed.type === 'workspace') return removed.panelIds
       return [removed.panelId]
     })()
@@ -974,6 +1005,7 @@ export const useTabStore = defineStore('tab', () => {
     replaceStartWithTab,
     createStartTab,
     createManageTab,
+    openMonitorProcessesTab,
     createWorkspaceTab,
     closeTab,
     setActiveTab,

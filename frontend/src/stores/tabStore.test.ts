@@ -345,3 +345,69 @@ describe('tabStore tab rename request', () => {
     expect(store.renamingTabId).toBeNull()
   })
 })
+
+describe('tabStore monitor-processes tabs', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    const store = useTabStore()
+    for (const tab of [...store.tabs]) store.closeTab(tab.id)
+  })
+
+  afterEach(() => {
+    const store = useTabStore()
+    for (const tab of [...store.tabs]) store.closeTab(tab.id)
+  })
+
+  it('creates beside the anchor, reuses an existing tab for the same session and activates it', () => {
+    const store = useTabStore()
+    const home = store.createStartTab()
+    const term = store.createTerminalTab('Term', 'panel-1')
+    store.setActiveTab(term.id)
+
+    const created = store.openMonitorProcessesTab('s1', 'Processes - host', 'panel-1', home.id)
+    expect(created).toMatchObject({
+      type: 'monitor-processes',
+      name: 'Processes - host',
+      sessionId: 's1',
+      sourcePanelId: 'panel-1',
+    })
+    expect(store.tabs.map(t => t.id)).toEqual([home.id, created.id, term.id])
+    expect(store.activeTabId).toBe(created.id)
+
+    // Switching away and clicking the sidebar card again reuses (and activates)
+    // the same tab instead of creating a duplicate for the same session.
+    store.setActiveTab(term.id)
+    const reused = store.openMonitorProcessesTab('s1', 'Different name')
+    expect(reused.id).toBe(created.id)
+    expect(reused).toMatchObject(created)
+    expect(store.tabs.filter(t => t.type === 'monitor-processes')).toHaveLength(1)
+    expect(store.activeTabId).toBe(created.id)
+
+    // A different monitor session gets its own tab.
+    const other = store.openMonitorProcessesTab('s2')
+    expect(other.id).not.toBe(created.id)
+    expect(other.name).toBeTruthy()
+    expect(other.sessionId).toBe('s2')
+    expect(store.activeTabId).toBe(other.id)
+    expect(store.tabs.filter(t => t.type === 'monitor-processes')).toHaveLength(2)
+  })
+
+  it('closing a monitor-processes tab never removes or closes the shared panel/session', () => {
+    const store = useTabStore()
+    const panelStore = usePanelStore()
+    const panel = panelStore.createPanel(null, 'ssh')
+    panelStore.bindSession(panel.id, 'sid-monitor')
+    const term = store.createTerminalTab('Shared', panel.id)
+    panelStore.movePanelToTab(panel.id, term.id)
+
+    const processTab = store.openMonitorProcessesTab('sid-monitor', 'Processes', panel.id, term.id)
+    const removedPanelIds = store.closeTab(processTab.id)
+
+    expect(removedPanelIds).toEqual([])
+    expect(store.tabs.some(t => t.id === processTab.id)).toBe(false)
+    expect(store.tabs.some(t => t.id === term.id)).toBe(true)
+    const stillThere = panelStore.getPanel(panel.id)
+    expect(stillThere).toBeTruthy()
+    expect(stillThere?.sessionId).toBe('sid-monitor')
+  })
+})

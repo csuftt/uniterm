@@ -1,14 +1,89 @@
 package session
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/ys-ll/uniterm/backend/log"
 )
+
+// cappedBuffer keeps at most limit bytes of command output so a runaway remote
+// command cannot allocate unbounded memory.
+type cappedBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	orig := len(p)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	remaining := c.limit - c.buf.Len()
+	if remaining > 0 {
+		if len(p) > remaining {
+			p = p[:remaining]
+			c.truncated = true
+		}
+		_, _ = c.buf.Write(p)
+	} else if len(p) > 0 {
+		c.truncated = true
+	}
+	return orig, nil
+}
+
+func (c *cappedBuffer) Truncated() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.truncated
+}
+
+func (c *cappedBuffer) Bytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]byte, c.buf.Len())
+	copy(out, c.buf.Bytes())
+	return out
+}
+
+// runPosixScript executes a bounded-time, bounded-output POSIX command.
+func (s *MonitorSession) runPosixScript(script string, timeout time.Duration, maxBytes int) ([]byte, error) {
+	if s.client == nil {
+		return nil, fmt.Errorf("monitor session is not connected")
+	}
+	session, err := s.client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	buf := &cappedBuffer{limit: maxBytes}
+	session.Stdout = buf
+	session.Stderr = io.Discard
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(timeout, func() {
+		timedOut.Store(true)
+		_ = session.Close()
+	})
+	defer timer.Stop()
+	runErr := session.Run(script)
+	if timedOut.Load() {
+		return buf.Bytes(), fmt.Errorf("remote command timed out after %s", timeout)
+	}
+	if buf.Truncated() {
+		return buf.Bytes(), fmt.Errorf("remote command output exceeded %d bytes", maxBytes)
+	}
+	return buf.Bytes(), runErr
+}
 
 type dfEntry struct {
 	Spec, FSType, Total, Used, Mount string
@@ -67,14 +142,13 @@ func safeIndex(arr []string, idx int) string {
 	return ""
 }
 
-func (s *MonitorSession) collectProcessesPosix() {
-	session, err := s.client.NewSession()
-	if err != nil {
-		return
-	}
-	defer session.Close()
-
-	script := `exec 2>/dev/null
+func buildPosixProcessesScript() string {
+	return `exec 2>/dev/null
+shell_pid=$$
+clk=$(getconf CLK_TCK 2>/dev/null)
+[ -z "$clk" ] && clk=100
+pagesize=$(getconf PAGESIZE 2>/dev/null)
+[ -z "$pagesize" ] && pagesize=4096
 cpu_line=$(head -1 /proc/stat)
 cpu_total=$(echo "$cpu_line" | awk '{print $2+$3+$4+$5+$6+$7+$8+$9}')
 cpu_idle=$(echo "$cpu_line" | awk '{print $5}')
@@ -96,26 +170,120 @@ proc_count=$(ps -e | wc -l)
 proc_count=$((proc_count > 0 ? proc_count - 1 : 0))
 cores=$(nproc || echo 1)
 [ -z "$cores" ] && cores=1
-ps -eo pid,ppid,user,stat,pcpu,pmem,comm,args --sort=-pcpu | tail -n +2 || true
+echo "---SHELLPID---"
+echo "$shell_pid"
+echo "---CLKTCK---"
+echo "$clk"
+echo "---PAGESIZE---"
+echo "$pagesize"
+echo "---PS---"
+ps -eo pid,ppid,user,stat,pcpu,pmem,comm,args 2>/dev/null | tail -n +2 || true
 echo "---SUMMARY---"
 printf '{"cpu_total":%s,"cpu_idle":%s,"cores":%s,"proc_count":%s,"mem_total":%s,"mem_avail":%s,"mem_cached":%s,"mem_buffers":%s,"load1":%s,"load5":%s,"load15":%s}\n' \
   "$cpu_total" "$cpu_idle" "$cores" "$proc_count" \
   "$mem_total" "$mem_avail" "$mem_cached" "$mem_buffers" \
-  $loadavg`
+  $loadavg
+echo "---PROCSTAT---"
+awk 'FNR == 1 { pid = FILENAME; sub(/^\/proc\//, "", pid); sub(/\/stat$/, "", pid) } { line = $0; sub(/^.*\) /, "", line); split(line, a, " "); if (a[12] != "" && a[13] != "" && a[20] != "") print pid, a[12], a[13], a[20], a[22] }' /proc/[0-9]*/stat 2>/dev/null || true`
+}
 
-	out, err := session.Output(script)
+type posixProcessSnapshot struct {
+	shellPID    int
+	clkTck      float64
+	pageSize    uint64
+	rows        []map[string]interface{}
+	summaryJSON string
+	samples     map[int]procCPUSample
+	rssPages    map[int]uint64
+}
+
+func parsePosixProcessSnapshot(out string) posixProcessSnapshot {
+	sections := splitMonitorSections(out)
+	snap := posixProcessSnapshot{
+		summaryJSON: strings.TrimSpace(sections["SUMMARY"]),
+		samples:     map[int]procCPUSample{},
+		rssPages:    map[int]uint64{},
+		pageSize:    4096,
+	}
+	snap.shellPID, _ = strconv.Atoi(strings.TrimSpace(sections["SHELLPID"]))
+	snap.clkTck, _ = strconv.ParseFloat(strings.TrimSpace(sections["CLKTCK"]), 64)
+	if snap.clkTck <= 0 {
+		snap.clkTck = 100
+	}
+	if ps, err := strconv.ParseUint(strings.TrimSpace(sections["PAGESIZE"]), 10, 64); err == nil && ps > 0 {
+		snap.pageSize = ps
+	}
+	snap.rows = filterCollectorProcesses(parseProcessRows(strings.TrimSpace(sections["PS"])), snap.shellPID)
+	for _, line := range strings.Split(sections["PROCSTAT"], "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) < 4 {
+			continue
+		}
+		pid, err := strconv.Atoi(f[0])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		utime, errU := strconv.ParseUint(f[1], 10, 64)
+		stime, errS := strconv.ParseUint(f[2], 10, 64)
+		startTime, errT := strconv.ParseUint(f[3], 10, 64)
+		if errU != nil || errS != nil || errT != nil {
+			continue
+		}
+		snap.samples[pid] = procCPUSample{ticks: utime + stime, startTime: startTime}
+		if len(f) >= 5 {
+			if rssPages, errR := strconv.ParseUint(f[4], 10, 64); errR == nil {
+				snap.rssPages[pid] = rssPages
+			}
+		}
+	}
+	return snap
+}
+
+// applyPosixProcessCPU replaces the lifetime-average ps %CPU with a current
+// delta computed from the two most recent /proc/<pid>/stat samples. The first
+// frame (and any new/reused/regressed PID) reports 0 and sets a new baseline;
+// a PID missing from /proc falls back to ps pcpu. RSS pages from the same
+// /proc/stat snapshot provide absolute memory without another remote command.
+func applyPosixProcessCPU(snap posixProcessSnapshot, state *monitorProcState, now time.Time) {
+	pcts, next := computeCurrentCPU(
+		snap.rows, snap.samples, state.lastProcStat, state.lastProcStatAt, now, snap.clkTck, false)
+	for _, row := range snap.rows {
+		pid := processRowInt(row, "pid")
+		if pct, ok := pcts[pid]; ok {
+			row["cpu"] = roundFloat(pct, 1)
+		}
+		if pages, ok := snap.rssPages[pid]; ok && snap.pageSize > 0 {
+			memBytes := pages * snap.pageSize
+			row["memBytes"] = memBytes
+			row["rssKB"] = memBytes / 1024
+		}
+	}
+	state.lastProcStat = next
+	state.lastProcStatAt = now
+	state.clkTck = snap.clkTck
+}
+
+func (s *MonitorSession) collectProcessesPosix() {
+	started := time.Now()
+	timing := makeMonitorTiming(s.procSeq.Add(1), started)
+	remoteStart := time.Now()
+	out, err := s.runPosixScript(buildPosixProcessesScript(), monitorCmdTimeout, fullProcessMaxOutputBytes)
+	timing.RemoteMs = durationMs(time.Since(remoteStart))
 	if err != nil {
+		log.Writef("monitor %s process poll failed: %v", s.ID(), err)
+		finalizeMonitorTiming(&timing, started, 0, monitorTimingStatusError, err)
+		s.emitMonitorFrame(map[string]interface{}{"type": "processes", "timing": timing})
+		s.reportTiming("processes", timing)
 		return
 	}
 
-	output := string(out)
-	parts := strings.Split(output, "---SUMMARY---\n")
-	procPart := strings.TrimSpace(parts[0])
+	parseStart := time.Now()
+	sampledAt := time.Now()
+	snap := parsePosixProcessSnapshot(string(out))
 
 	// Parse summary
 	summary := map[string]interface{}{}
-	if len(parts) > 1 {
-		summaryJSON := strings.TrimSpace(parts[1])
+	if snap.summaryJSON != "" {
 		var rawSummary struct {
 			CpuTotal   uint64  `json:"cpu_total"`
 			CpuIdle    uint64  `json:"cpu_idle"`
@@ -129,12 +297,12 @@ printf '{"cpu_total":%s,"cpu_idle":%s,"cores":%s,"proc_count":%s,"mem_total":%s,
 			Load5      float64 `json:"load5"`
 			Load15     float64 `json:"load15"`
 		}
-		if err := json.Unmarshal([]byte(summaryJSON), &rawSummary); err == nil {
+		if err := json.Unmarshal([]byte(snap.summaryJSON), &rawSummary); err == nil {
 			// Use dedicated process-tab counters — never touch performance state.
 			cpuUsage := 0.0
-			if s.state.hasProcPrev {
-				if totalDiff, ok := uintDelta(rawSummary.CpuTotal, s.state.lastProcCpuTotal); ok && totalDiff > 0 {
-					if idleDiff, ok := uintDelta(rawSummary.CpuIdle, s.state.lastProcCpuIdle); ok {
+			if s.procState.hasProcPrev {
+				if totalDiff, ok := uintDelta(rawSummary.CpuTotal, s.procState.lastProcCpuTotal); ok && totalDiff > 0 {
+					if idleDiff, ok := uintDelta(rawSummary.CpuIdle, s.procState.lastProcCpuIdle); ok {
 						cpuUsage = clampPct((float64(totalDiff) - float64(idleDiff)) / float64(totalDiff) * 100)
 					}
 				}
@@ -165,27 +333,30 @@ printf '{"cpu_total":%s,"cpu_idle":%s,"cores":%s,"proc_count":%s,"mem_total":%s,
 				"buffers": roundFloat(float64(rawSummary.MemBuffers)/1024/1024, 2),
 			}
 
-			s.state.lastProcCpuTotal = rawSummary.CpuTotal
-			s.state.lastProcCpuIdle = rawSummary.CpuIdle
-			s.state.hasProcPrev = true
+			s.procState.lastProcCpuTotal = rawSummary.CpuTotal
+			s.procState.lastProcCpuIdle = rawSummary.CpuIdle
+			s.procState.hasProcPrev = true
 		} else {
-			log.Writef("monitor %s process summary unmarshal failed: %v; summary: %.200s", s.ID(), err, summaryJSON)
+			log.Writef("monitor %s process summary unmarshal failed: %v; summary: %.200s", s.ID(), err, snap.summaryJSON)
 		}
 	}
 
-	// Parse processes
-	processes := parseProcessRows(procPart)
+	applyPosixProcessCPU(snap, &s.procState, sampledAt)
+	sortProcessRowsByCPU(snap.rows)
 
+	timing.ParseMs = durationMs(time.Since(parseStart))
+	finalizeMonitorTiming(&timing, started, len(snap.rows), monitorTimingStatusOK, nil)
 	payload := map[string]interface{}{
 		"type":      "processes",
-		"processes": processes,
+		"processes": snap.rows,
+		"timing":    timing,
 	}
 	if len(summary) > 0 {
 		payload["summary"] = summary
 	}
 
-	jsonData, _ := json.Marshal(payload)
-	s.emitData(jsonData)
+	s.reportTiming("processes", timing)
+	s.emitMonitorFrame(payload)
 }
 
 // parseProcessRows parses the body of a `ps -eo pid,ppid,user,stat,pcpu,pmem,comm,args`
@@ -1819,14 +1990,8 @@ exit 0`
 }
 
 func (s *MonitorSession) collectSystemInfoPosix() map[string]interface{} {
-	session, err := s.client.NewSession()
-	if err != nil {
-		return nil
-	}
-	defer session.Close()
-
 	script := `cat /etc/os-release 2>/dev/null | grep -E '^(PRETTY_NAME|VERSION_ID)=' || true; echo "---"; uname -r; echo "---"; hostname; echo "---"; readlink -f /etc/localtime 2>/dev/null | sed 's|/usr/share/zoneinfo/||' || date +%Z; echo "---"; uname -m; echo "---"; cat /proc/cpuinfo 2>/dev/null | grep 'model name' | head -1 || true; echo "---"; nproc; echo "---"; cat /proc/cpuinfo 2>/dev/null | grep 'cpu MHz' | head -1 || true; echo "---"; awk '/MemTotal:/{print $2}' /proc/meminfo; echo "---"; df -h / 2>/dev/null | awk 'NR==2{print $2}'; echo "---"; ip route get 1.1.1.1 2>/dev/null | grep -oP 'src \K\S+'; echo "---"; cat /proc/uptime 2>/dev/null | awk '{print int($1)}'; echo "---"; whoami 2>/dev/null || true; echo "---"; date +%s`
-	out, err := session.CombinedOutput(script)
+	out, err := s.runPosixScript(script, monitorCmdTimeout, monitorMaxOutputBytes)
 	if err != nil {
 		return nil
 	}
@@ -1891,13 +2056,7 @@ func (s *MonitorSession) collectSystemInfoPosix() map[string]interface{} {
 // section prints key=value lines under an "S:*" marker; the detail sections
 // (---CORE--- / ---NETCARDS---) keep their raw line format for the existing
 // parsers.
-func (s *MonitorSession) probePerformancePosix(cpuOn, memOn, diskOn, netOn, allCpu, allNet bool) ([]byte, error) {
-	session, err := s.client.NewSession()
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-
+func (s *MonitorSession) probePerformancePosix(cpuOn, memOn, diskOn, netOn, allCpu, allNet bool, target *DiskIOTarget) ([]byte, error) {
 	var script strings.Builder
 	script.WriteString("exec 2>/dev/null\n")
 	if cpuOn {
@@ -2013,6 +2172,577 @@ echo "net_tx=$net_tx"
 	if allNet {
 		script.WriteString("echo \"---NETCARDS---\"\nawk 'NR>2{split($1,a,\":\"); n=a[1]; if(n!=\"lo\") print n,$2,$10}' /proc/net/dev\n")
 	}
+	if target != nil && target.Supported && validDiskDeviceName(target.Device) {
+		// Target disk detail reads exactly one block device stat file in the
+		// same SSH channel as the performance probe.
+		script.WriteString("echo \"---DISKIOSTAT---\"\ncat /sys/class/block/" + target.Device + "/stat 2>/dev/null || true\n")
+	}
 
-	return session.Output(script.String())
+	return s.runPosixScript(script.String(), monitorCmdTimeout, monitorMaxOutputBytes)
+}
+
+// --- Disk I/O target mapping and block stat parsing ---
+
+type mountInfoEntry struct {
+	MajorMinor string
+	MountPoint string
+	FSType     string
+	Source     string
+}
+
+func isOctalDigit(b byte) bool { return b >= '0' && b <= '7' }
+
+// unescapeMountInfoPath decodes the octal escapes used by /proc/self/mountinfo.
+func unescapeMountInfoPath(s string) string {
+	if !strings.ContainsRune(s, 92) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == 92 && i+3 < len(s) {
+			d0, d1, d2 := s[i+1], s[i+2], s[i+3]
+			if isOctalDigit(d0) && isOctalDigit(d1) && isOctalDigit(d2) {
+				b.WriteByte((d0-'0')*64 + (d1-'0')*8 + (d2 - '0'))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func parseMountInfoLine(line string) (mountInfoEntry, bool) {
+	f := strings.Fields(line)
+	if len(f) < 9 {
+		return mountInfoEntry{}, false
+	}
+	sep := -1
+	for i := 6; i < len(f); i++ {
+		if f[i] == "-" {
+			sep = i
+			break
+		}
+	}
+	if sep < 0 || sep+2 >= len(f) {
+		return mountInfoEntry{}, false
+	}
+	return mountInfoEntry{
+		MajorMinor: f[2],
+		MountPoint: unescapeMountInfoPath(f[4]),
+		FSType:     f[sep+1],
+		Source:     unescapeMountInfoPath(f[sep+2]),
+	}, true
+}
+
+// selectMountInfoTarget picks the last matching entry for a mount point, which
+// is the topmost mount when several filesystems are stacked on one path.
+func selectMountInfoTarget(mountinfo, mountPoint string) (mountInfoEntry, bool) {
+	var found mountInfoEntry
+	ok := false
+	for _, line := range strings.Split(mountinfo, "\n") {
+		entry, valid := parseMountInfoLine(line)
+		if !valid {
+			continue
+		}
+		if entry.MountPoint == mountPoint {
+			found = entry
+			ok = true
+		}
+	}
+	return found, ok
+}
+
+func validMajorMinor(s string) bool {
+	idx := strings.IndexByte(s, ':')
+	if idx <= 0 || idx == len(s)-1 {
+		return false
+	}
+	for _, part := range []string{s[:idx], s[idx+1:]} {
+		for i := 0; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// validDiskDeviceName restricts the block device name before embedding it in
+// /sys/class/block/<device>/stat.
+func validDiskDeviceName(name string) bool {
+	if name == "" || len(name) > 128 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func lastPathComponent(s string) string {
+	s = strings.TrimRight(s, "/")
+	if idx := strings.LastIndexByte(s, '/'); idx >= 0 {
+		return s[idx+1:]
+	}
+	return s
+}
+
+// resolveDiskIOTarget maps a mount point to its block device. It runs only
+// when the disk detail target is chosen, never in the recurring poll loop.
+func (s *MonitorSession) resolveDiskIOTarget(mountPoint string) (*DiskIOTarget, error) {
+	target := &DiskIOTarget{MountPoint: mountPoint}
+	out, err := s.runPosixScript("cat /proc/self/mountinfo 2>/dev/null || true", monitorCmdTimeout, monitorMaxOutputBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read mountinfo: %w", err)
+	}
+	entry, ok := selectMountInfoTarget(string(out), mountPoint)
+	if !ok {
+		return target, nil
+	}
+	target.Source = entry.Source
+	target.FSType = entry.FSType
+	if !validMajorMinor(entry.MajorMinor) {
+		return target, nil
+	}
+	devOut, err := s.runPosixScript("readlink -f /sys/dev/block/"+entry.MajorMinor+" 2>/dev/null || true", monitorCmdTimeout, 4096)
+	if err != nil {
+		return nil, fmt.Errorf("resolve block device: %w", err)
+	}
+	device := lastPathComponent(strings.TrimSpace(string(devOut)))
+	if validDiskDeviceName(device) {
+		target.Device = device
+		target.Supported = true
+	}
+	return target, nil
+}
+
+// parseBlockStat parses the 11+ counters from /sys/class/block/<device>/stat
+// (same layout as /proc/diskstats after the device name).
+func parseBlockStat(out string) (diskIOStat, bool) {
+	f := strings.Fields(out)
+	if len(f) < 11 {
+		return diskIOStat{}, false
+	}
+	vals := make([]uint64, 11)
+	for i := 0; i < 11; i++ {
+		v, err := strconv.ParseUint(f[i], 10, 64)
+		if err != nil {
+			return diskIOStat{}, false
+		}
+		vals[i] = v
+	}
+	return diskIOStat{
+		readIOs:      vals[0],
+		readMerges:   vals[1],
+		readSectors:  vals[2],
+		readTicks:    vals[3],
+		writeIOs:     vals[4],
+		writeMerges:  vals[5],
+		writeSectors: vals[6],
+		writeTicks:   vals[7],
+		inFlight:     vals[8],
+		ioTicks:      vals[9],
+		timeInQueue:  vals[10],
+	}, true
+}
+
+// --- Lightweight Top processes (overview sidebar) ---
+
+func parseTopProcessRows(out string) []map[string]interface{} {
+	rows := []map[string]interface{}{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) < 7 {
+			continue
+		}
+		pid, err := strconv.Atoi(f[0])
+		if err != nil {
+			continue // header row or garbage
+		}
+		ppid, _ := strconv.Atoi(f[1])
+		cpu, errCpu := strconv.ParseFloat(f[4], 64)
+		mem, errMem := strconv.ParseFloat(f[5], 64)
+		if errCpu != nil || errMem != nil {
+			continue
+		}
+		rows = append(rows, map[string]interface{}{
+			"pid":   pid,
+			"ppid":  ppid,
+			"user":  f[2],
+			"state": f[3],
+			"cpu":   cpu,
+			"mem":   mem,
+			"name":  strings.Join(f[6:], " "),
+			"cmd":   "",
+		})
+	}
+	return rows
+}
+
+func parseTopProcessSections(out string) (cpuRows, memRows []map[string]interface{}) {
+	parts := strings.SplitN(out, "---MEMTOP---", 2)
+	cpuRows = parseTopProcessRows(safeIndex(parts, 0))
+	if len(parts) > 1 {
+		memRows = parseTopProcessRows(parts[1])
+	}
+	return cpuRows, memRows
+}
+
+func processRowInt(row map[string]interface{}, key string) int {
+	switch v := row[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	}
+	return 0
+}
+
+func processRowFloat(row map[string]interface{}, key string) float64 {
+	switch v := row[key].(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	}
+	return 0
+}
+
+func sortedProcessRows(rows []map[string]interface{}, metric string) []map[string]interface{} {
+	cp := make([]map[string]interface{}, len(rows))
+	copy(cp, rows)
+	sort.SliceStable(cp, func(i, j int) bool {
+		a, b := processRowFloat(cp[i], metric), processRowFloat(cp[j], metric)
+		if a != b {
+			return a > b
+		}
+		return processRowInt(cp[i], "pid") < processRowInt(cp[j], "pid")
+	})
+	return cp
+}
+
+// mergeTopProcesses returns the union of CPU Top N and memory Top N rows,
+// deduplicated by PID. Output order is deterministic (CPU desc, memory desc,
+// PID asc); the UI can re-sort either way.
+func mergeTopProcesses(cpuRows, memRows []map[string]interface{}, limit int) []map[string]interface{} {
+	if limit <= 0 {
+		return []map[string]interface{}{}
+	}
+	cpuTop := sortedProcessRows(cpuRows, "cpu")
+	if len(cpuTop) > limit {
+		cpuTop = cpuTop[:limit]
+	}
+	memTop := sortedProcessRows(memRows, "mem")
+	if len(memTop) > limit {
+		memTop = memTop[:limit]
+	}
+	seen := map[int]bool{}
+	out := make([]map[string]interface{}, 0, len(cpuTop)+len(memTop))
+	add := func(row map[string]interface{}) {
+		pid := processRowInt(row, "pid")
+		if seen[pid] {
+			return
+		}
+		seen[pid] = true
+		cp := make(map[string]interface{}, len(row)+1)
+		for k, v := range row {
+			cp[k] = v
+		}
+		if _, ok := cp["cmd"]; !ok {
+			cp["cmd"] = ""
+		}
+		out = append(out, cp)
+	}
+	for _, row := range cpuTop {
+		add(row)
+	}
+	for _, row := range memTop {
+		add(row)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ci, cj := processRowFloat(out[i], "cpu"), processRowFloat(out[j], "cpu")
+		if ci != cj {
+			return ci > cj
+		}
+		mi, mj := processRowFloat(out[i], "mem"), processRowFloat(out[j], "mem")
+		if mi != mj {
+			return mi > mj
+		}
+		return processRowInt(out[i], "pid") < processRowInt(out[j], "pid")
+	})
+	return out
+}
+
+func truncateRunes(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
+// applyTopProcessCommands attaches the command lines fetched only for the
+// selected Top PIDs. Processes without a readable cmdline fall back to their
+// comm name. Command lines are kept in session memory only.
+func applyTopProcessCommands(rows []map[string]interface{}, out string) {
+	cmds := map[int]string{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		idx := strings.IndexByte(line, 9)
+		if idx <= 0 {
+			continue
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(line[:idx]))
+		if err != nil {
+			continue
+		}
+		cmd := strings.TrimSpace(line[idx+1:])
+		if cmd != "" {
+			cmds[pid] = truncateRunes(cmd, 1024)
+		}
+	}
+	for _, row := range rows {
+		pid := processRowInt(row, "pid")
+		if cmd, ok := cmds[pid]; ok && cmd != "" {
+			row["cmd"] = cmd
+			continue
+		}
+		if name, ok := row["name"].(string); ok && name != "" {
+			row["cmd"] = name
+		} else {
+			row["cmd"] = ""
+		}
+	}
+}
+
+// buildTopProcessListScript scans ps once and keeps the CPU Top N and memory
+// Top N rows. The collector shell subtree is excluded before ranking (by PID
+// ancestry passed as the shell PID into awk), so the ps/awk/tail processes of
+// this collector cannot occupy a Top slot while the user's own bash/ps stay.
+func buildTopProcessListScript(limit int) string {
+	return fmt.Sprintf(`exec 2>/dev/null
+echo "---SHELLPID---"
+echo "$$"
+echo "---CPUTOP---"
+ps -eo pid,ppid,user,stat,pcpu,pmem,comm 2>/dev/null | awk -v limit=%d -v shell=$$ '
+function underShell(pid,   p, depth) {
+  if (pid == shell) return 1
+  p = pid
+  depth = 0
+  while ((p in ppid) && depth++ < 64) {
+    p = ppid[p]
+    if (p == shell) return 1
+  }
+  return 0
+}
+function insert(kind, row, pid, value, i, j) {
+  for (i = 1; i <= limit; i++) {
+    if (!(kind SUBSEP i in topValue) || value > topValue[kind, i] || (value == topValue[kind, i] && pid < topPid[kind, i])) break
+  }
+  if (i > limit) return
+  for (j = limit; j > i; j--) {
+    topValue[kind, j] = topValue[kind, j - 1]
+    topPid[kind, j] = topPid[kind, j - 1]
+    topRow[kind, j] = topRow[kind, j - 1]
+  }
+  topValue[kind, i] = value
+  topPid[kind, i] = pid
+  topRow[kind, i] = row
+}
+BEGIN {
+  shell = shell + 0
+}
+{
+  if ($1 !~ /^[0-9]+$/) next
+  pid = $1 + 0
+  ppid[pid] = $2 + 0
+  raw[pid] = $0
+  cpu[pid] = $5 + 0
+  mem[pid] = $6 + 0
+}
+END {
+  for (pid in raw) {
+    if (underShell(pid)) continue
+    insert("cpu", raw[pid], pid, cpu[pid])
+    insert("mem", raw[pid], pid, mem[pid])
+  }
+  for (i = 1; i <= limit; i++) if (("cpu" SUBSEP i) in topRow) print topRow["cpu", i]
+  print "---MEMTOP---"
+  for (i = 1; i <= limit; i++) if (("mem" SUBSEP i) in topRow) print topRow["mem", i]
+}'
+`, limit)
+}
+
+// buildTopProcessDetailScript fetches command lines and /proc/<pid>/stat CPU
+// samples (utime, stime, starttime) for the selected Top PIDs only.
+func buildTopProcessDetailScript(pids []int) string {
+	parts := make([]string, len(pids))
+	for i, pid := range pids {
+		parts[i] = strconv.Itoa(pid)
+	}
+	return "exec 2>/dev/null\n" +
+		"clk=$(getconf CLK_TCK 2>/dev/null)\n" +
+		"[ -z \"$clk\" ] && clk=100\n" +
+		"for pid in " + strings.Join(parts, " ") + "; do\n" +
+		"    utime=\"\"; stime=\"\"; starttime=\"\"\n" +
+		"    if [ -r \"/proc/$pid/stat\" ]; then\n" +
+		"        vals=$(awk '{ line = $0; sub(/^.*\\) /, \"\", line); split(line, a, \" \"); print a[12], a[13], a[20] }' \"/proc/$pid/stat\" 2>/dev/null)\n" +
+		"        set -- $vals\n" +
+		"        utime=${1:-}; stime=${2:-}; starttime=${3:-}\n" +
+		"    fi\n" +
+		"    cmd=$(tr '\\0' ' ' < \"/proc/$pid/cmdline\" 2>/dev/null | tr '\\r\\n\\t' '   ' | head -c 1024)\n" +
+		"    printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$pid\" \"$clk\" \"$utime\" \"$stime\" \"$starttime\" \"$cmd\"\n" +
+		"done\n"
+}
+
+// parseTopProcessOutput parses the new marker-delimited list output and falls
+// back to the legacy CPU---MEMTOP layout when markers are absent.
+func parseTopProcessOutput(out string) (shellPID int, cpuRows, memRows []map[string]interface{}) {
+	sections := splitMonitorSections(out)
+	if _, ok := sections["CPUTOP"]; ok {
+		shellPID, _ = strconv.Atoi(strings.TrimSpace(sections["SHELLPID"]))
+		cpuRows = parseTopProcessRows(sections["CPUTOP"])
+		memRows = parseTopProcessRows(sections["MEMTOP"])
+		return shellPID, cpuRows, memRows
+	}
+	cpuRows, memRows = parseTopProcessSections(out)
+	return 0, cpuRows, memRows
+}
+
+// parseTopProcessDetail parses lines produced by buildTopProcessDetailScript:
+// pid<TAB>clk<TAB>utime<TAB>stime<TAB>starttime<TAB>cmdline.
+func parseTopProcessDetail(out string) (samples map[int]procCPUSample, cmds map[int]string, clkTck float64) {
+	samples = map[int]procCPUSample{}
+	cmds = map[int]string{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		f := strings.SplitN(line, "\t", 6)
+		if len(f) < 6 {
+			continue
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(f[0]))
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if c, err := strconv.ParseFloat(strings.TrimSpace(f[1]), 64); err == nil && c > 0 {
+			clkTck = c
+		}
+		utime, errU := strconv.ParseUint(strings.TrimSpace(f[2]), 10, 64)
+		stime, errS := strconv.ParseUint(strings.TrimSpace(f[3]), 10, 64)
+		startTime, errT := strconv.ParseUint(strings.TrimSpace(f[4]), 10, 64)
+		if errU == nil && errS == nil && errT == nil {
+			samples[pid] = procCPUSample{ticks: utime + stime, startTime: startTime}
+		}
+		if cmd := strings.TrimSpace(f[5]); cmd != "" {
+			cmds[pid] = truncateRunes(cmd, 1024)
+		}
+	}
+	return samples, cmds, clkTck
+}
+
+// applyTopProcessDetail attaches command lines and replaces ps's lifetime
+// average CPU with a current /proc delta where a valid previous sample exists.
+// The first frame/new PID/reused PID/regressed counter reports 0 while a fresh
+// baseline is established; ps pcpu is only used when no /proc sample exists.
+func applyTopProcessDetail(rows []map[string]interface{}, samples map[int]procCPUSample, cmds map[int]string, state *monitorTopState, now time.Time, clkTck float64) {
+	for _, row := range rows {
+		pid := processRowInt(row, "pid")
+		if cmd := cmds[pid]; cmd != "" {
+			row["cmd"] = cmd
+			continue
+		}
+		if name, ok := row["name"].(string); ok && name != "" {
+			row["cmd"] = name
+		} else {
+			row["cmd"] = ""
+		}
+	}
+	pcts, next := computeCurrentCPU(rows, samples, state.lastProcSamples, state.lastProcAt, now, clkTck, false)
+	for _, row := range rows {
+		pid := processRowInt(row, "pid")
+		if pct, ok := pcts[pid]; ok {
+			row["cpu"] = roundFloat(pct, 1)
+		}
+	}
+	state.lastProcSamples = next
+	state.lastProcAt = now
+}
+
+func sortTopProcessRows(rows []map[string]interface{}) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		ci, cj := processRowFloat(rows[i], "cpu"), processRowFloat(rows[j], "cpu")
+		if ci != cj {
+			return ci > cj
+		}
+		mi, mj := processRowFloat(rows[i], "mem"), processRowFloat(rows[j], "mem")
+		if mi != mj {
+			return mi > mj
+		}
+		return processRowInt(rows[i], "pid") < processRowInt(rows[j], "pid")
+	})
+}
+
+func (s *MonitorSession) collectTopProcessesPosixTimed(timing *MonitorTiming) ([]map[string]interface{}, error) {
+	n := topProcessLimit
+	remoteStart := time.Now()
+	out, err := s.runPosixScript(buildTopProcessListScript(n), monitorCmdTimeout, monitorMaxOutputBytes)
+	timing.RemoteMs = durationMs(time.Since(remoteStart))
+	if err != nil {
+		return nil, err
+	}
+	parseStart := time.Now()
+	shellPID, cpuRows, memRows := parseTopProcessOutput(string(out))
+	cpuRows = filterCollectorProcesses(cpuRows, shellPID)
+	memRows = filterCollectorProcesses(memRows, shellPID)
+	rows := mergeTopProcesses(cpuRows, memRows, n)
+	timing.ParseMs = durationMs(time.Since(parseStart))
+	if len(rows) == 0 {
+		return rows, nil
+	}
+	pids := make([]int, 0, len(rows))
+	for _, row := range rows {
+		pids = append(pids, processRowInt(row, "pid"))
+	}
+	remoteStart = time.Now()
+	detailOut, err := s.runPosixScript(buildTopProcessDetailScript(pids), monitorCmdTimeout, monitorMaxOutputBytes)
+	timing.RemoteMs = roundFloat(timing.RemoteMs+durationMs(time.Since(remoteStart)), 2)
+	if err != nil {
+		return nil, err
+	}
+	parseStart = time.Now()
+	samples, cmds, clk := parseTopProcessDetail(string(detailOut))
+	if clk <= 0 {
+		clk = 100
+	}
+	applyTopProcessDetail(rows, samples, cmds, &s.topState, time.Now(), clk)
+	sortTopProcessRows(rows)
+	timing.ParseMs = roundFloat(timing.ParseMs+durationMs(time.Since(parseStart)), 2)
+	return rows, nil
 }

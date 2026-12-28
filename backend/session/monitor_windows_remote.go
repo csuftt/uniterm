@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,14 +93,20 @@ func (s *MonitorSession) runPS(script string, combined bool) ([]byte, error) {
 	})
 	defer timer.Stop()
 
-	var out []byte
+	buf := &cappedBuffer{limit: fullProcessMaxOutputBytes}
+	session.Stdout = buf
 	if combined {
-		out, err = session.CombinedOutput(cmd)
+		session.Stderr = buf
 	} else {
-		out, err = session.Output(cmd)
+		session.Stderr = io.Discard
 	}
+	err = session.Run(cmd)
+	out := buf.Bytes()
 	if timedOut.Load() {
 		return nil, fmt.Errorf("powershell timed out after %s", psCommandTimeout)
+	}
+	if buf.Truncated() {
+		return nil, fmt.Errorf("powershell output exceeded %d bytes", fullProcessMaxOutputBytes)
 	}
 	return normalizeWindowsPSResult(out, err)
 }
@@ -235,6 +242,10 @@ func (s *MonitorSession) collectSystemInfoWindows() map[string]interface{} {
 // --- Performance ---
 
 func buildWindowsPerformanceScript(cpuOn, memOn, diskOn, netOn, allCpu, allNet bool) string {
+	return buildWindowsPerformanceScriptWithDiskIO(cpuOn, memOn, diskOn, netOn, allCpu, allNet, "")
+}
+
+func buildWindowsPerformanceScriptWithDiskIO(cpuOn, memOn, diskOn, netOn, allCpu, allNet bool, logicalDisk string) string {
 	var b strings.Builder
 	b.WriteString("$os = Get-WmiObject Win32_OperatingSystem\n")
 	b.WriteString("$cores = 0\n")
@@ -336,7 +347,40 @@ Write-Output '---NETCARDS---'
 foreach ($l in $netLines) { Write-Output $l }
 `)
 	}
+	if logicalDisk != "" {
+		b.WriteString(buildWindowsDiskIOScript(logicalDisk))
+	}
 	return b.String()
+}
+
+// buildWindowsDiskIOScript appends one logical-disk perf counter lookup to the
+// performance script. Only counters for the selected drive are emitted.
+func buildWindowsDiskIOScript(logicalDisk string) string {
+	return fmt.Sprintf(`
+$inv = [Globalization.CultureInfo]::InvariantCulture
+Write-Output '---DISKIO---'
+$d = Get-WmiObject Win32_PerfFormattedData_PerfDisk_LogicalDisk -Filter "Name='%s'" | Select-Object -First 1
+if ($d) {
+  Write-Output 'supported=1'
+  Write-Output ('readBytesPerSec=' + ([double]$d.DiskReadBytesPersec).ToString($inv))
+  Write-Output ('writeBytesPerSec=' + ([double]$d.DiskWriteBytesPersec).ToString($inv))
+  Write-Output ('readOpsPerSec=' + ([double]$d.DiskReadsPersec).ToString($inv))
+  Write-Output ('writeOpsPerSec=' + ([double]$d.DiskWritesPersec).ToString($inv))
+  if ([double]$d.DiskReadsPersec -gt 0 -and $d.AvgDiskSecPerRead -ne $null) { Write-Output ('readAwaitMs=' + ([double]$d.AvgDiskSecPerRead * 1000).ToString($inv)) } else { Write-Output 'readAwaitMs=' }
+  if ([double]$d.DiskWritesPersec -gt 0 -and $d.AvgDiskSecPerWrite -ne $null) { Write-Output ('writeAwaitMs=' + ([double]$d.AvgDiskSecPerWrite * 1000).ToString($inv)) } else { Write-Output 'writeAwaitMs=' }
+  $ops = [double]$d.DiskReadsPersec + [double]$d.DiskWritesPersec
+  if ($ops -gt 0) {
+    $await = (([double]$d.AvgDiskSecPerRead * [double]$d.DiskReadsPersec) + ([double]$d.AvgDiskSecPerWrite * [double]$d.DiskWritesPersec)) / $ops * 1000
+    Write-Output ('awaitMs=' + $await.ToString($inv))
+  } else { Write-Output 'awaitMs=' }
+  Write-Output ('aquSz=' + ([double]$d.AvgDiskQueueLength).ToString($inv))
+  Write-Output ('utilPct=' + ([double]$d.PercentDiskTime).ToString($inv))
+  Write-Output ('inFlight=' + [string][int]$d.CurrentDiskQueueLength)
+  Write-Output ('readBytesTotal=0')
+  Write-Output ('writeBytesTotal=0')
+  Write-Output ('sampleSec=%d')
+}
+`, logicalDisk, performancePollSec)
 }
 
 // --- Processes ---
@@ -368,11 +412,19 @@ Write-Output $json
 `
 
 func (s *MonitorSession) collectProcessesWindows() {
+	started := time.Now()
+	timing := makeMonitorTiming(s.procSeq.Add(1), started)
+	remoteStart := time.Now()
 	out, err := s.runPSScript(windowsProcessesScript)
+	timing.RemoteMs = durationMs(time.Since(remoteStart))
 	if err != nil {
 		log.Writef("monitor %s windows process poll failed: %v", s.ID(), err)
+		finalizeMonitorTiming(&timing, started, 0, monitorTimingStatusError, err)
+		s.emitMonitorFrame(map[string]interface{}{"type": "processes", "timing": timing})
+		s.reportTiming("processes", timing)
 		return
 	}
+	parseStart := time.Now()
 	text := normalizeCRLF(out)
 	parts := strings.Split(text, "---SUMMARY---\n")
 	procPart := strings.TrimSpace(parts[0])
@@ -398,9 +450,9 @@ func (s *MonitorSession) collectProcessesWindows() {
 				cores = rawSummary.Cores
 			}
 			cpuUsage := 0.0
-			if s.state.hasProcPrev {
-				if totalDiff, ok := uintDelta(rawSummary.CpuTotal, s.state.lastProcCpuTotal); ok && totalDiff > 0 {
-					if idleDiff, ok := uintDelta(rawSummary.CpuIdle, s.state.lastProcCpuIdle); ok {
+			if s.procState.hasProcPrev {
+				if totalDiff, ok := uintDelta(rawSummary.CpuTotal, s.procState.lastProcCpuTotal); ok && totalDiff > 0 {
+					if idleDiff, ok := uintDelta(rawSummary.CpuIdle, s.procState.lastProcCpuIdle); ok {
 						cpuUsage = clampPct((float64(totalDiff) - float64(idleDiff)) / float64(totalDiff) * 100)
 					}
 				}
@@ -428,9 +480,9 @@ func (s *MonitorSession) collectProcessesWindows() {
 				"cached":  roundFloat(float64(rawSummary.MemCached)/1024/1024, 2),
 				"buffers": roundFloat(float64(rawSummary.MemBuffers)/1024/1024, 2),
 			}
-			s.state.lastProcCpuTotal = rawSummary.CpuTotal
-			s.state.lastProcCpuIdle = rawSummary.CpuIdle
-			s.state.hasProcPrev = true
+			s.procState.lastProcCpuTotal = rawSummary.CpuTotal
+			s.procState.lastProcCpuIdle = rawSummary.CpuIdle
+			s.procState.hasProcPrev = true
 		} else {
 			log.Writef("monitor %s windows process summary unmarshal failed: %v; summary: %.200s", s.ID(), err, summaryJSON)
 		}
@@ -438,11 +490,11 @@ func (s *MonitorSession) collectProcessesWindows() {
 
 	now := time.Now()
 	elapsed := 0.0
-	if !s.state.lastProcCpuAt.IsZero() {
-		elapsed = now.Sub(s.state.lastProcCpuAt).Seconds()
+	if !s.procState.lastProcCpuAt.IsZero() {
+		elapsed = now.Sub(s.procState.lastProcCpuAt).Seconds()
 	}
-	if s.state.lastProcCpu == nil {
-		s.state.lastProcCpu = map[int]uint64{}
+	if s.procState.lastProcCpu == nil {
+		s.procState.lastProcCpu = map[int]uint64{}
 	}
 	next := map[int]uint64{}
 	processes := make([]map[string]interface{}, 0)
@@ -468,7 +520,7 @@ func (s *MonitorSession) collectProcessesWindows() {
 		// The System Idle Process (pid 0) reports idle time as CPU time; a
 		// delta over it would show the machine's idle percentage as load.
 		if pid != 0 && elapsed > 0.1 {
-			if prev, ok := s.state.lastProcCpu[pid]; ok && ct >= prev {
+			if prev, ok := s.procState.lastProcCpu[pid]; ok && ct >= prev {
 				cpuPct = float64(ct-prev) / 1e7 / elapsed * 100
 			}
 		}
@@ -478,19 +530,21 @@ func (s *MonitorSession) collectProcessesWindows() {
 		}
 		next[pid] = ct
 		processes = append(processes, map[string]interface{}{
-			"pid":   pid,
-			"ppid":  ppid,
-			"user":  "-",
-			"state": "R",
-			"cpu":   roundFloat(cpuPct, 1),
-			"mem":   roundFloat(memPct, 1),
-			"name":  name,
-			"cmd":   cmd,
+			"pid":      pid,
+			"ppid":     ppid,
+			"user":     "-",
+			"state":    "R",
+			"cpu":      roundFloat(cpuPct, 1),
+			"mem":      roundFloat(memPct, 1),
+			"memBytes": ws,
+			"rssKB":    ws / 1024,
+			"name":     name,
+			"cmd":      cmd,
 		})
 	}
-	s.state.lastProcCpu = next
-	s.state.lastProcCpuAt = now
-	s.state.lastProcCores = cores
+	s.procState.lastProcCpu = next
+	s.procState.lastProcCpuAt = now
+	s.procState.lastProcCores = cores
 
 	sort.Slice(processes, func(i, j int) bool {
 		ci, _ := processes[i]["cpu"].(float64)
@@ -503,15 +557,18 @@ func (s *MonitorSession) collectProcessesWindows() {
 		return pi < pj
 	})
 
+	timing.ParseMs = durationMs(time.Since(parseStart))
+	finalizeMonitorTiming(&timing, started, len(processes), monitorTimingStatusOK, nil)
 	payload := map[string]interface{}{
 		"type":      "processes",
 		"processes": processes,
+		"timing":    timing,
 	}
 	if len(summary) > 0 {
 		payload["summary"] = summary
 	}
-	jsonData, _ := json.Marshal(payload)
-	s.emitData(jsonData)
+	s.reportTiming("processes", timing)
+	s.emitMonitorFrame(payload)
 }
 
 func (s *MonitorSession) getProcessDetailWindows(pid int) (map[string]interface{}, error) {
@@ -1089,4 +1146,182 @@ func (s *MonitorSession) getHardwareLanWindows() ([]LanField, error) {
 		fields = append(fields, LanField{Key: "Default Gateway IP", Value: v})
 	}
 	return fields, nil
+}
+
+// --- Disk I/O detail and lightweight Top processes (Windows) ---
+
+// windowsLogicalDiskName maps a drive mount path ("C:\") to its logical-disk
+// perf counter instance name ("C:"). Subdirectories and UNC paths have no
+// equivalent logical disk counter and are rejected.
+func windowsLogicalDiskName(mount string) (string, bool) {
+	mount = strings.TrimSpace(mount)
+	if len(mount) < 2 || mount[1] != ':' {
+		return "", false
+	}
+	c := mount[0]
+	if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+		return "", false
+	}
+	for i := 2; i < len(mount); i++ {
+		if mount[i] != 92 && mount[i] != '/' {
+			return "", false
+		}
+	}
+	return strings.ToUpper(mount[:2]), true
+}
+
+func windowsDiskIOTarget(mountPoint string) *DiskIOTarget {
+	target := &DiskIOTarget{MountPoint: mountPoint, Source: mountPoint}
+	if logical, ok := windowsLogicalDiskName(mountPoint); ok {
+		target.Device = logical
+		target.Source = logical
+		target.Supported = true
+	}
+	return target
+}
+
+func parseKVFloat(kv map[string]string, key string) float64 {
+	v, _ := strconv.ParseFloat(strings.TrimSpace(kv[key]), 64)
+	return v
+}
+
+func parseKVOptionalFloat(kv map[string]string, key string) *float64 {
+	raw := strings.TrimSpace(kv[key])
+	if raw == "" {
+		return nil
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return nil
+	}
+	v = roundFloat(v, 2)
+	return &v
+}
+
+// parseWindowsDiskIOPayload converts the DISKIO section emitted by the
+// performance script into the shared DiskIOPayload shape. Missing counters or
+// unsupported targets report supported=false.
+func parseWindowsDiskIOPayload(target *DiskIOTarget, out string) DiskIOPayload {
+	payload := DiskIOPayload{}
+	if target != nil {
+		payload.MountPoint = target.MountPoint
+		payload.Source = target.Source
+		payload.FSType = target.FSType
+		payload.Device = target.Device
+	}
+	if target == nil || !target.Supported {
+		return payload
+	}
+	lines := extractSectionRawLines(out, "DISKIO")
+	if len(lines) == 0 {
+		return payload
+	}
+	kv := map[string]string{}
+	for _, line := range lines {
+		if idx := strings.IndexByte(line, '='); idx > 0 {
+			kv[line[:idx]] = strings.TrimSpace(line[idx+1:])
+		}
+	}
+	if kv["supported"] != "1" {
+		return payload
+	}
+	payload.Supported = true
+	payload.ReadBytesPerSec = roundFloat(parseKVFloat(kv, "readBytesPerSec"), 2)
+	payload.WriteBytesPerSec = roundFloat(parseKVFloat(kv, "writeBytesPerSec"), 2)
+	payload.ReadOpsPerSec = roundFloat(parseKVFloat(kv, "readOpsPerSec"), 2)
+	payload.WriteOpsPerSec = roundFloat(parseKVFloat(kv, "writeOpsPerSec"), 2)
+	payload.ReadAwaitMs = parseKVOptionalFloat(kv, "readAwaitMs")
+	payload.WriteAwaitMs = parseKVOptionalFloat(kv, "writeAwaitMs")
+	payload.AwaitMs = parseKVOptionalFloat(kv, "awaitMs")
+	payload.AquSz = roundFloat(parseKVFloat(kv, "aquSz"), 2)
+	payload.UtilPct = roundFloat(clampPct(parseKVFloat(kv, "utilPct")), 1)
+	payload.InFlight = uint64(parseKVFloat(kv, "inFlight"))
+	payload.ReadBytesTotal = uint64(parseKVFloat(kv, "readBytesTotal"))
+	payload.WriteBytesTotal = uint64(parseKVFloat(kv, "writeBytesTotal"))
+	payload.SampleSec = roundFloat(parseKVFloat(kv, "sampleSec"), 2)
+	if payload.SampleSec <= 0 {
+		payload.SampleSec = performancePollSec
+	}
+	return payload
+}
+
+// buildWindowsTopProcessesScript picks CPU Top N and WorkingSet Top N from the
+// formatted perf provider (no command lines for the full process list), then
+// reads CommandLine only for the small selected PID union.
+func buildWindowsTopProcessesScript(limit int) string {
+	return fmt.Sprintf(`
+$inv = [Globalization.CultureInfo]::InvariantCulture
+$os = Get-WmiObject Win32_OperatingSystem
+$memTotalKB = [int64]$os.TotalVisibleMemorySize
+if ($memTotalKB -lt 1) { $memTotalKB = 1 }
+$all = @(Get-WmiObject Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.IDProcess -ne 0 -and $_.Name -ne '_Total' -and $_.Name -ne 'Idle' })
+$cpuTop = @($all | Sort-Object PercentProcessorTime -Descending | Select-Object -First %d)
+$memTop = @($all | Sort-Object WorkingSet -Descending | Select-Object -First %d)
+$seen = @{}
+foreach ($p in @($cpuTop + $memTop)) {
+  $procId = [int]$p.IDProcess
+  if ($seen.ContainsKey($procId)) { continue }
+  $seen[$procId] = $true
+  $cpu = [double]$p.PercentProcessorTime
+  $ws = [double]$p.WorkingSet
+  $mem = 0.0
+  if ($memTotalKB -gt 0) { $mem = $ws / ([double]$memTotalKB * 1024) * 100 }
+  $name = [string]$p.Name
+  $cmd = $name
+  $wp = Get-WmiObject Win32_Process -Filter ("ProcessId=" + $procId)
+  if ($wp -and $wp.CommandLine) { $cmd = [string]$wp.CommandLine }
+  $cmd = $cmd.Replace([string][char]13, ' ').Replace([string][char]10, ' ').Replace([string][char]9, ' ')
+  $name = $name.Replace([string][char]9, ' ')
+  Write-Output ([string]$procId + [string][char]9 + '-' + [string][char]9 + 'R' + [string][char]9 + $cpu.ToString($inv) + [string][char]9 + $mem.ToString($inv) + [string][char]9 + $name + [string][char]9 + $cmd)
+}
+`, limit, limit)
+}
+
+func parseWindowsTopProcessOutput(out string) []map[string]interface{} {
+	rows := []map[string]interface{}{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		f := strings.SplitN(line, "\t", 7)
+		if len(f) < 7 {
+			continue
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(f[0]))
+		if err != nil {
+			continue
+		}
+		cpu, _ := strconv.ParseFloat(strings.TrimSpace(f[3]), 64)
+		mem, _ := strconv.ParseFloat(strings.TrimSpace(f[4]), 64)
+		name := strings.TrimSpace(f[5])
+		cmd := strings.TrimSpace(f[6])
+		if cmd == "" {
+			cmd = name
+		}
+		rows = append(rows, map[string]interface{}{
+			"pid":   pid,
+			"ppid":  0,
+			"user":  strings.TrimSpace(f[1]),
+			"state": strings.TrimSpace(f[2]),
+			"cpu":   roundFloat(cpu, 1),
+			"mem":   roundFloat(mem, 1),
+			"name":  name,
+			"cmd":   cmd,
+		})
+	}
+	return rows
+}
+
+func (s *MonitorSession) collectTopProcessesWindowsTimed(timing *MonitorTiming) ([]map[string]interface{}, error) {
+	remoteStart := time.Now()
+	out, err := s.runPSScript(buildWindowsTopProcessesScript(topProcessLimit))
+	timing.RemoteMs = durationMs(time.Since(remoteStart))
+	if err != nil {
+		return nil, err
+	}
+	parseStart := time.Now()
+	rows := parseWindowsTopProcessOutput(normalizeCRLF(out))
+	timing.ParseMs = durationMs(time.Since(parseStart))
+	return rows, nil
 }
