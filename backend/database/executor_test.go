@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +100,54 @@ func TestExecuteScript_ErrorKeepsEarlierResults(t *testing.T) {
 	}
 	if len(res.Results) != 1 || res.Results[0].Title != "" || len(res.Results[0].Rows) != 1 {
 		t.Fatalf("results: %+v", res.Results)
+	}
+}
+
+func TestScanToAnyColPreservesJavaScriptUnsafeIntegers(t *testing.T) {
+	const unsafe int64 = 165247159271165952
+
+	got := scanToAnyCol(unsafe, false)
+	if got != "165247159271165952" {
+		t.Fatalf("unsafe integer = %#v, want exact decimal string", got)
+	}
+
+	if got := scanToAnyCol(int64(javascriptSafeInteger), false); got != javascriptSafeInteger {
+		t.Fatalf("safe integer = %#v, want numeric int64", got)
+	}
+	if got := scanToAnyCol(uint64(javascriptSafeInteger)+1, false); got != "9007199254740992" {
+		t.Fatalf("unsafe uint64 = %#v, want exact decimal string", got)
+	}
+}
+
+func TestExecuteQuerySerializesLargeIntegerAsExactString(t *testing.T) {
+	p, db := newScriptTestDB(t)
+	if _, err := db.Exec(`CREATE TABLE ids (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ids (id) VALUES (165247159271165952)`); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := ExecuteQuery(p, db, "main", "SELECT id FROM ids")
+	if err != nil {
+		t.Fatalf("ExecuteQuery: %v", err)
+	}
+	if len(result.Rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(result.Rows))
+	}
+	if got := result.Rows[0]["id"]; got != "165247159271165952" {
+		t.Fatalf("query value = %#v, want exact decimal string", got)
+	}
+
+	payload, err := QueryResultToJSON(result)
+	if err != nil {
+		t.Fatalf("QueryResultToJSON: %v", err)
+	}
+	json := string(payload)
+	if !strings.Contains(json, `"id":"165247159271165952"`) {
+		t.Fatalf("JSON payload lost the exact integer: %s", json)
+	}
+	if strings.Contains(json, `"id":165247159271165952`) {
+		t.Fatalf("JSON payload still emits an unsafe numeric literal: %s", json)
 	}
 }

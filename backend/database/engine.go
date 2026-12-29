@@ -402,6 +402,11 @@ func scanToAny(v any) any {
 	return scanToAnyCol(v, false)
 }
 
+// javascriptSafeInteger is the largest integer JavaScript can represent
+// exactly as a Number. Values outside this range must cross the Wails JSON
+// boundary as strings or their decimal digits can change in the browser.
+const javascriptSafeInteger int64 = 1<<53 - 1
+
 // scanToAnyCol is scanToAny with the column's Guid flag (see guidColumns).
 func scanToAnyCol(v any, guid bool) any {
 	if v == nil {
@@ -411,6 +416,16 @@ func scanToAnyCol(v any, guid bool) any {
 		return s
 	}
 	switch s := v.(type) {
+	case int64:
+		if s < -javascriptSafeInteger || s > javascriptSafeInteger {
+			return strconv.FormatInt(s, 10)
+		}
+		return s
+	case uint64:
+		if s > uint64(javascriptSafeInteger) {
+			return strconv.FormatUint(s, 10)
+		}
+		return s
 	case []byte:
 		return formatBytes(s, guid)
 	default:
