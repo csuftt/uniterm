@@ -329,7 +329,7 @@
   "terminal.suggestionHistory": "歷史",
   "terminal.suggestionQuickCommand": "快捷命令",
   "input.selectAll": "全選",
-  "ai.title": "uniTerm AI",
+  "ai.title": "AI 助理",
   "ai.newSession": "新增工作階段",
   "ai.recentSessions": "最近工作階段",
   "ai.renameSession": "重新命名會話",

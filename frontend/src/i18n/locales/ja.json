@@ -328,7 +328,7 @@
   "terminal.suggestionHistory": "履歴",
   "terminal.suggestionQuickCommand": "クイックコマンド",
   "input.selectAll": "すべて選択",
-  "ai.title": "uniTerm AI",
+  "ai.title": "AI アシスタント",
   "ai.newSession": "新規セッション",
   "ai.recentSessions": "最近のセッション",
   "ai.renameSession": "セッション名を変更",

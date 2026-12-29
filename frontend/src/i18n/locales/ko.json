@@ -328,7 +328,7 @@
   "terminal.suggestionHistory": "기록",
   "terminal.suggestionQuickCommand": "빠른 명령",
   "input.selectAll": "모두 선택",
-  "ai.title": "uniTerm AI",
+  "ai.title": "AI 도우미",
   "ai.newSession": "새 세션",
   "ai.recentSessions": "최근 세션",
   "ai.renameSession": "세션 이름 바꾸기",
